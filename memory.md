@@ -18,7 +18,7 @@ Detalhe estável: [`.specify/memory/baseline.md`](.specify/memory/baseline.md) �
 | Repo GitLab  | `https://gitlab.com/Kadu207/inova-crm-ai` (mirror)                                                                                  |
 | VPS          | `gestaoti@128.140.77.31` · **SSH `:65025`** · path `/opt/inova-crm-ai` · [`docs/operations/vps-ssh.md`](docs/operations/vps-ssh.md) |
 | Portas host  | **9400–9419** — [`docs/ports.md`](docs/ports.md)                                                                                    |
-| Gate         | PASS — Spec 034 completo (`2026-11-18T12-31-21-174Z`) · prod loaded `8d5c61d4170c`                                                  |
+| Gate         | PASS — Specs 035–037 agenda + omni (`2026-11-27T03-00-43-212Z`) · deploy em andamento                                               |
 | Images CI    | Prod loaded: **`8d5c61d4170c`** (run `44305899101`) · Chatwoot **v4.19.1** · TG inbox id=3 · WA Evolution **open**                  |
 | Plano Mestre | 1.2                                                                                                                                 |
 
@@ -51,6 +51,9 @@ Detalhe estável: [`.specify/memory/baseline.md`](.specify/memory/baseline.md) �
 | **032** | Telegram via Chatwoot                             | **DONE** · gate `2026-10-27T03-47-39-321Z` · prod `cf8a42e175c8` · inbox **CRM Telegram** id=3 · bot `@InovaCRMAtendimentoBot` ([`docs/chatwoot-telegram-setup.md`](docs/chatwoot-telegram-setup.md))                        |
 | **033** | Mensagens omnichannel (WA/TG)                     | **DONE** · gate `2026-11-17T17-59-58-044Z` · migrate `conversation_messages` · UI filtro + fio · [`docs/operations/omnichannel-atendimento.md`](docs/operations/omnichannel-atendimento.md)                                  |
 | **034** | Agent-assist IA em `/atendimento`                 | **DONE** · gate `2026-11-18T12-31-21-174Z` · painel + Nest→ai-crm + `ai_suggestions` + outbox `ai.assist.requested` / `ai.suggestion.created` · [`specs/034-omnichannel-agent-assist/`](specs/034-omnichannel-agent-assist/) |
+| **035** | Completeness WA/TG/IG/site + grupos               | **DONE** código · gate `2026-11-27T03-00-43-212Z` · [`specs/035-omni-completeness/`](specs/035-omni-completeness/) · widget [`website-chat-widget.md`](docs/operations/website-chat-widget.md)                               |
+| **036** | Agenda nativa `/agenda`                           | **DONE** código · mesmo gate · [`specs/036-agenda-nativa/`](specs/036-agenda-nativa/)                                                                                                                                        |
+| **037** | Google/Outlook OAuth                              | **DONE** código · 503 até `GOOGLE_*` / `MICROSOFT_*` · [`specs/037-calendar-oauth/`](specs/037-calendar-oauth/)                                                                                                              |
 | **027** | Meta Cloud API / WABA                             | **BLOCKED** — checklist [`docs/operations/waba-credentials-checklist.md`](docs/operations/waba-credentials-checklist.md)                                                                                                     |
 
 **Próximo produto:** Spec **027** (Meta/WABA) quando credenciais prontas — gatilho: “WABA pronto — executar Spec 027”.  

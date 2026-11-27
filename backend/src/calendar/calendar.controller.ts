@@ -1,0 +1,69 @@
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { UserRole } from '@prisma/client';
+import { CalendarService } from './calendar.service';
+import {
+  CreateCalendarEventDto,
+  ExchangeCalendarCodeDto,
+  UpdateCalendarEventDto,
+} from './dto/calendar.dto';
+import { CurrentUser, TenantId } from '../common/decorators/tenant.decorator';
+import { JwtPayload, Roles } from '../common/constants';
+
+@ApiTags('calendar')
+@ApiBearerAuth()
+@Controller('calendar')
+export class CalendarController {
+  constructor(private readonly calendar: CalendarService) {}
+
+  @Get('events')
+  list(@TenantId() tenantId: string, @Query('from') from?: string, @Query('to') to?: string) {
+    return this.calendar.list(tenantId, from, to);
+  }
+
+  @Post('events')
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
+  create(@TenantId() tenantId: string, @Body() dto: CreateCalendarEventDto) {
+    return this.calendar.create(tenantId, dto);
+  }
+
+  @Patch('events/:id')
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
+  update(
+    @TenantId() tenantId: string,
+    @Param('id') id: string,
+    @Body() dto: UpdateCalendarEventDto,
+  ) {
+    return this.calendar.update(tenantId, id, dto);
+  }
+
+  @Delete('events/:id')
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
+  remove(@TenantId() tenantId: string, @Param('id') id: string) {
+    return this.calendar.remove(tenantId, id);
+  }
+
+  @Get('connect/:provider')
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
+  @ApiOperation({ summary: 'OAuth URL for Google or Outlook (Spec 037)' })
+  connect(@Param('provider') provider: string) {
+    return this.calendar.connectUrl(provider);
+  }
+
+  @Post('oauth/exchange')
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
+  exchange(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload | undefined,
+    @Body() dto: ExchangeCalendarCodeDto,
+  ) {
+    const userId = user?.sub ?? 'api';
+    return this.calendar.exchange(tenantId, userId, dto.provider, dto.code);
+  }
+
+  @Post('sync')
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
+  sync(@TenantId() tenantId: string, @CurrentUser() user: JwtPayload | undefined) {
+    return this.calendar.sync(tenantId, user?.sub ?? 'api');
+  }
+}

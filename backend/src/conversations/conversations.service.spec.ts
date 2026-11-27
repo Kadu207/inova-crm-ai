@@ -3,6 +3,7 @@ import { ConversationStatus } from '@prisma/client';
 import { ConversationsService } from './conversations.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { EventsService } from '../events/events.service';
+import { StorageService } from '../storage/storage.service';
 
 const tenantId = 'tenant-1';
 
@@ -36,6 +37,7 @@ describe('ConversationsService syncFromChatwoot', () => {
         ConversationsService,
         { provide: PrismaService, useValue: prisma },
         { provide: EventsService, useValue: { publish: jest.fn().mockResolvedValue(undefined) } },
+        { provide: StorageService, useValue: { putObject: jest.fn() } },
       ],
     }).compile();
 

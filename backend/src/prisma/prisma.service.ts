@@ -115,6 +115,12 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
   get conversationMessage() {
     return this.client.conversationMessage;
   }
+  get calendarEvent() {
+    return this.client.calendarEvent;
+  }
+  get calendarAccount() {
+    return this.client.calendarAccount;
+  }
   get aiSuggestion() {
     return this.client.aiSuggestion;
   }

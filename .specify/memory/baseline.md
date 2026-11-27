@@ -3,7 +3,7 @@
 **Última atualização:** 2026-11-18  
 **Versão do sistema:** **1.1.5** — ver [`docs/historico-versoes.md`](../../docs/historico-versoes.md)  
 **Plano Mestre:** 1.2  
-**Quality Gate:** PASS — Spec 034 agent-assist completo (`2026-11-18T12-31-21-174Z`)  
+**Quality Gate:** PASS — Specs 035–037 (`2026-11-27T03-00-43-212Z`)  
 **Harness:** ativo — [`memory.md`](../../memory.md) · [`docs/agents.md`](../../docs/agents.md) · [`AGENTS.md`](../../AGENTS.md)
 
 ## Estado
@@ -24,6 +24,7 @@
 | **032 Telegram via Chatwoot**      | **DONE** prod — inbox **CRM Telegram** id=3 · `@InovaCRMAtendimentoBot` · webhook OK · membros OK · 1º `/start` E2E pendente no fio CRM                                                                 |
 | **033 Mensagens omnichannel**      | **DONE** prod — load `be886795d2e7` + migrate OK · n8n reimport · Chatwoot **v4.19.1** · remap `api`→`whatsapp` · guia [`omnichannel-atendimento.md`](../../docs/operations/omnichannel-atendimento.md) |
 | **034 Agent-assist**               | **DONE** prod — load `8d5c61d4170c` + migrate `ai_suggestions` (SQL as `inova` + resolve) · AI/workers rebuilt · [`specs/034-omnichannel-agent-assist/`](../../specs/034-omnichannel-agent-assist/)     |
+| **035–037 Agenda + canais**        | **DONE** código · gate `2026-11-27T03-00-43-212Z` · deploy pendente neste commit · IG e widget do site esperam credencial/snippet                                                                       |
 | **027 Meta Cloud API**             | READY docs · **BLOCKED** até WABA                                                                                                                                                                       |
 | Evolution WhatsApp (QR)            | **open** `crm-whatsapp` (2026-11-18) · webhook inbox → `crm_evolution_api:8080` · transitório até Spec 027                                                                                              |
 | n8n → API                          | `API_BASE_URL=http://api:3000` · token sync OK · lead-inbound + sync-conversation ativos                                                                                                                |

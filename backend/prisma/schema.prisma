@@ -182,6 +182,8 @@ model Tenant {
   conversations           Conversation[]
   conversationMessages    ConversationMessage[]
   aiSuggestions           AiSuggestion[]
+  calendarEvents          CalendarEvent[]
+  calendarAccounts        CalendarAccount[]
   auditLogs               AuditLog[]
   proposals               Proposal[]
   contracts               Contract[]
@@ -531,6 +533,8 @@ model Conversation {
   chatwootAccountId Int?              @map("chatwoot_account_id")
   status           ConversationStatus @default(OPEN)
   channel          String?
+  isGroup          Boolean            @default(false) @map("is_group")
+  title            String?
   lastMessageAt    DateTime?          @map("last_message_at")
   createdAt        DateTime           @default(now()) @map("created_at")
   updatedAt        DateTime           @updatedAt @map("updated_at")
@@ -538,14 +542,67 @@ model Conversation {
   tenant      Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   contact     Contact?               @relation(fields: [contactId], references: [id], onDelete: SetNull)
   lead        Lead?                  @relation(fields: [leadId], references: [id], onDelete: SetNull)
-  messages    ConversationMessage[]
-  suggestions AiSuggestion[]
+  messages       ConversationMessage[]
+  suggestions    AiSuggestion[]
+  calendarEvents CalendarEvent[]
 
   @@unique([tenantId, chatwootId])
   @@index([tenantId])
   @@index([tenantId, leadId])
   @@index([tenantId, channel])
+  @@index([tenantId, isGroup])
   @@map("conversations")
+}
+
+/// Spec 036/037 — native agenda + external calendar mirror
+model CalendarEvent {
+  id             String    @id @default(cuid())
+  tenantId       String    @map("tenant_id")
+  title          String
+  startsAt       DateTime  @map("starts_at")
+  endsAt         DateTime  @map("ends_at")
+  allDay         Boolean   @default(false) @map("all_day")
+  /// meeting | follow_up | task
+  type           String    @default("meeting")
+  notes          String?
+  assignedToId   String?   @map("assigned_to_id")
+  conversationId String?   @map("conversation_id")
+  leadId         String?   @map("lead_id")
+  taskId         String?   @map("task_id")
+  /// google | outlook | crm
+  provider       String    @default("crm")
+  externalId     String?   @map("external_id")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, provider, externalId])
+  @@index([tenantId])
+  @@index([tenantId, startsAt])
+  @@map("calendar_events")
+}
+
+/// OAuth connection per user (refresh token stays server-side)
+model CalendarAccount {
+  id           String    @id @default(cuid())
+  tenantId     String    @map("tenant_id")
+  userId       String    @map("user_id")
+  /// google | outlook
+  provider     String
+  accessToken  String    @map("access_token")
+  refreshToken String?   @map("refresh_token")
+  expiresAt    DateTime? @map("expires_at")
+  email        String?
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, userId, provider])
+  @@index([tenantId])
+  @@map("calendar_accounts")
 }
 
 /// Chatwoot message_created rows (WhatsApp / Telegram / other inboxes)

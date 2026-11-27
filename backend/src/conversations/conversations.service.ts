@@ -1,28 +1,48 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { Conversation, ConversationStatus } from '@prisma/client';
+import { Conversation, ConversationStatus, Prisma } from '@prisma/client';
 import { notDeleted } from '../common/soft-delete';
 import { resolveChatwootIdentity } from '../common/chatwoot-channel';
 import { PrismaService } from '../prisma/prisma.service';
 import { EventsService } from '../events/events.service';
+import { StorageService } from '../storage/storage.service';
 import {
   CreateConversationDto,
   SyncConversationDto,
   UpdateConversationDto,
 } from './dto/conversation.dto';
 
+const LAG_DEGRADED_MINUTES = 60;
+
+export type BackfillMessageInput = {
+  chatwootConversationId: number;
+  chatwootMessageId: number;
+  channel?: string;
+  direction?: string;
+  body?: string;
+  sentAt?: string;
+  isGroup?: boolean;
+  title?: string;
+  contentType?: string;
+  dataBase64?: string;
+  fileName?: string;
+};
+
 @Injectable()
 export class ConversationsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly events: EventsService,
+    private readonly storage: StorageService,
   ) {}
 
   findAll(tenantId: string, channel?: string) {
     const normalized = channel?.trim().toLowerCase();
+    const groupOnly = normalized === 'groups' || normalized === 'grupo';
     return this.prisma.conversation.findMany({
       where: {
         tenantId,
-        ...(normalized && normalized !== 'all' ? { channel: normalized } : {}),
+        ...(groupOnly ? { isGroup: true } : {}),
+        ...(normalized && normalized !== 'all' && !groupOnly ? { channel: normalized } : {}),
       },
       orderBy: { lastMessageAt: 'desc' },
       include: {
@@ -30,6 +50,94 @@ export class ConversationsService {
           select: { id: true, name: true, phone: true, email: true, telegramUsername: true },
         },
         lead: { select: { id: true, title: true, status: true } },
+      },
+    });
+  }
+
+  async syncHealth(tenantId: string) {
+    const rows = await this.prisma.conversationMessage.groupBy({
+      by: ['channel'],
+      where: { tenantId },
+      _count: { _all: true },
+      _max: { sentAt: true },
+    });
+    const latest = rows.reduce<Date | null>((acc, row) => {
+      const sent = row._max.sentAt;
+      if (!sent) return acc;
+      if (!acc || sent > acc) return sent;
+      return acc;
+    }, null);
+    const lagMinutes = latest ? Math.round((Date.now() - latest.getTime()) / 60000) : null;
+    return {
+      channels: rows.map((row) => ({
+        channel: row.channel ?? 'unknown',
+        messages: row._count._all,
+        latestAt: row._max.sentAt,
+      })),
+      lagMinutes,
+      degraded: lagMinutes != null && lagMinutes > LAG_DEGRADED_MINUTES,
+    };
+  }
+
+  async backfill(tenantId: string, messages: BackfillMessageInput[]) {
+    let created = 0;
+    let skipped = 0;
+    for (const msg of messages) {
+      const existing = await this.prisma.conversationMessage.findFirst({
+        where: { tenantId, chatwootMessageId: msg.chatwootMessageId },
+      });
+      if (existing) {
+        skipped += 1;
+        continue;
+      }
+      const conv = await this.ensureBackfillConversation(tenantId, msg);
+      let attachments: Prisma.InputJsonValue | undefined;
+      if (msg.dataBase64) {
+        const key = `${tenantId}/conversations/${conv.id}/${msg.chatwootMessageId}-${msg.fileName || 'file'}`;
+        const body = Buffer.from(msg.dataBase64, 'base64');
+        await this.storage.putObject(key, body, msg.contentType || 'application/octet-stream');
+        attachments = [{ storageKey: key, fileName: msg.fileName }] as Prisma.InputJsonValue;
+      }
+      await this.prisma.conversationMessage.create({
+        data: {
+          tenantId,
+          conversationId: conv.id,
+          chatwootMessageId: msg.chatwootMessageId,
+          direction: msg.direction === 'outbound' ? 'outbound' : 'inbound',
+          channel: msg.channel ?? conv.channel,
+          body: msg.body ?? null,
+          contentType: msg.contentType ?? 'text',
+          attachments,
+          sentAt: msg.sentAt ? new Date(msg.sentAt) : new Date(),
+        },
+      });
+      created += 1;
+    }
+    return { created, skipped };
+  }
+
+  private async ensureBackfillConversation(tenantId: string, msg: BackfillMessageInput) {
+    const existing = await this.prisma.conversation.findFirst({
+      where: { tenantId, chatwootId: msg.chatwootConversationId },
+    });
+    if (existing) {
+      if (msg.isGroup && !existing.isGroup) {
+        await this.prisma.conversation.update({
+          where: { id: existing.id },
+          data: { isGroup: true, title: msg.title ?? existing.title },
+        });
+      }
+      return existing;
+    }
+    return this.prisma.conversation.create({
+      data: {
+        tenantId,
+        chatwootId: msg.chatwootConversationId,
+        channel: msg.channel ?? 'chatwoot',
+        isGroup: Boolean(msg.isGroup),
+        title: msg.title,
+        status: 'OPEN',
+        lastMessageAt: msg.sentAt ? new Date(msg.sentAt) : new Date(),
       },
     });
   }

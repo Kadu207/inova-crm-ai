@@ -38,6 +38,7 @@ import { CustomFieldsModule } from './custom-fields/custom-fields.module';
 import { BlueprintModule } from './blueprint/blueprint.module';
 import { CoqlModule } from './coql/coql.module';
 import { ReportsModule } from './reports/reports.module';
+import { CalendarModule } from './calendar/calendar.module';
 import { PlatformModule } from './platform/platform.module';
 import { RedisThrottlerStorage } from './common/security/redis-throttler.storage';
 
@@ -103,6 +104,7 @@ import { RedisThrottlerStorage } from './common/security/redis-throttler.storage
     BlueprintModule,
     CoqlModule,
     ReportsModule,
+    CalendarModule,
   ],
   providers: [
     {

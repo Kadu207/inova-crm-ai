@@ -11,7 +11,7 @@ import { apiFetch } from '@/lib/api';
 
 const CHATWOOT_URL = process.env.NEXT_PUBLIC_CHATWOOT_URL ?? 'https://chat-crm.inovatitech.com.br';
 
-type ChannelFilter = 'all' | 'whatsapp' | 'telegram';
+type ChannelFilter = 'all' | 'whatsapp' | 'telegram' | 'instagram' | 'web' | 'groups';
 
 type ConversationRow = {
   id: string;
@@ -91,7 +91,9 @@ function channelLabel(channel?: string | null): string {
       // Legacy Evolution rows before Spec 033 channel remap
       return 'WhatsApp';
     case 'web':
-      return 'Web';
+      return 'Site';
+    case 'groups':
+      return 'Grupo';
     case 'sms':
       return 'SMS';
     case 'chatwoot':
@@ -126,6 +128,9 @@ const FILTERS: { id: ChannelFilter; label: string }[] = [
   { id: 'all', label: 'Todos' },
   { id: 'whatsapp', label: 'WhatsApp' },
   { id: 'telegram', label: 'Telegram' },
+  { id: 'instagram', label: 'Instagram' },
+  { id: 'web', label: 'Site' },
+  { id: 'groups', label: 'Grupos' },
 ];
 
 export function AtendimentoClient() {
@@ -142,6 +147,14 @@ export function AtendimentoClient() {
   const [aiDraft, setAiDraft] = useState<string | null>(null);
   const [aiNextStep, setAiNextStep] = useState<string | null>(null);
   const [copyHint, setCopyHint] = useState<string | null>(null);
+  const [syncDegraded, setSyncDegraded] = useState(false);
+
+  useEffect(() => {
+    void (async () => {
+      const result = await apiFetch<{ degraded?: boolean }>('/conversations/sync-health');
+      if (result.ok) setSyncDegraded(Boolean(result.data.degraded));
+    })();
+  }, []);
 
   const loadList = useCallback(async (channel: ChannelFilter) => {
     const path =
@@ -322,6 +335,12 @@ export function AtendimentoClient() {
           <ErrorState message={error} onRetry={() => void loadList(filter)} />
         </div>
       ) : null}
+      {syncDegraded ? (
+        <p className="mb-3 text-sm text-warn">
+          Sincronização de mensagens atrasada. Novas mensagens do Chatwoot devem aparecer em até 1
+          minuto; se persistir, rode o backfill operacional.
+        </p>
+      ) : null}
 
       <div className="mb-4 flex flex-wrap gap-2">
         {FILTERS.map((f) => (
@@ -483,14 +502,42 @@ export function AtendimentoClient() {
                         .join(' · ')}
                     </p>
                   </div>
-                  <a
-                    href={CHATWOOT_URL}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="btn-primary px-2 py-1 text-xs"
-                  >
-                    Responder no Chatwoot
-                  </a>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className="btn-ghost px-2 py-1 text-xs"
+                      onClick={() => {
+                        const start = new Date();
+                        start.setHours(start.getHours() + 1, 0, 0, 0);
+                        const end = new Date(start.getTime() + 30 * 60 * 1000);
+                        void apiFetch('/calendar/events', {
+                          method: 'POST',
+                          body: {
+                            title: `Follow-up ${detail.contact?.name || 'conversa'}`,
+                            startsAt: start.toISOString(),
+                            endsAt: end.toISOString(),
+                            type: 'follow_up',
+                            conversationId: detail.id,
+                          },
+                        }).then((result) => {
+                          setCopyHint(
+                            result.ok ? 'Follow-up na agenda (daqui a 1h).' : result.error.message,
+                          );
+                          window.setTimeout(() => setCopyHint(null), 2500);
+                        });
+                      }}
+                    >
+                      Agendar follow-up
+                    </button>
+                    <a
+                      href={CHATWOOT_URL}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn-primary px-2 py-1 text-xs"
+                    >
+                      Responder no Chatwoot
+                    </a>
+                  </div>
                 </div>
 
                 <div className="mb-3 border-b border-line pb-3">

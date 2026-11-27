@@ -12,6 +12,7 @@ import {
   normalizeChatwootAttachments,
   resolveChatwootIdentity,
   resolveChatwootMessageDirection,
+  detectInboundGroup,
 } from '../common/chatwoot-channel';
 import { EventsService } from '../events/events.service';
 import {
@@ -238,6 +239,8 @@ export class LeadsService {
         leadId: lead.id,
         channel: identity.channel,
         channelProvided: Boolean(dto.channel?.trim()),
+        isGroup: detectInboundGroup(dto),
+        title: dto.name?.trim() || undefined,
       });
       await this.persistInboundMessage(tenantId, conversationId, identity.channel, dto);
     }
@@ -516,6 +519,8 @@ export class LeadsService {
       leadId: string;
       channel: string;
       channelProvided: boolean;
+      isGroup?: boolean;
+      title?: string;
     },
   ): Promise<string> {
     const existing = await this.prisma.conversation.findFirst({
@@ -531,6 +536,7 @@ export class LeadsService {
           lastMessageAt: new Date(),
           ...(input.accountId != null ? { chatwootAccountId: input.accountId } : {}),
           ...(input.channelProvided ? { channel: input.channel } : {}),
+          ...(input.isGroup ? { isGroup: true, title: input.title } : {}),
         },
       });
       return existing.id;
@@ -544,6 +550,8 @@ export class LeadsService {
         contactId: input.contactId,
         leadId: input.leadId,
         channel: input.channel,
+        isGroup: Boolean(input.isGroup),
+        title: input.title,
         status: 'OPEN',
         lastMessageAt: new Date(),
       },

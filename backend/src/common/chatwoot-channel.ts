@@ -128,3 +128,14 @@ export function normalizeChatwootAttachments(raw?: unknown): ChatwootAttachmentM
   }
   return out.length > 0 ? out : undefined;
 }
+
+/** Evolution groups use @g.us. Explicit flag from n8n also counts. */
+export function detectInboundGroup(input: {
+  isGroup?: boolean | null;
+  senderIdentifier?: string | null;
+  whatsappExternalId?: string | null;
+}): boolean {
+  if (input.isGroup === true) return true;
+  const id = `${input.senderIdentifier ?? ''} ${input.whatsappExternalId ?? ''}`;
+  return id.includes('@g.us');
+}

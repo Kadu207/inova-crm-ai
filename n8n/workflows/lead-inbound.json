@@ -76,6 +76,12 @@
               "type": "string"
             },
             {
+              "id": "isGroup",
+              "name": "isGroup",
+              "value": "={{ ($json.body?.conversation?.meta?.sender?.type === 'group') || ($json.body?.sender?.identifier || '').toString().includes('@g.us') || ($json.body?.conversation?.additional_attributes?.is_group === true) }}",
+              "type": "boolean"
+            },
+            {
               "id": "channel",
               "name": "channel",
               "value": "={{ $json.body?.conversation?.channel || $json.conversation?.channel || $json.body?.inbox?.channel_type || $json.inbox?.channel_type || $json.body?.channel || '' }}",
@@ -160,7 +166,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ source: 'chatwoot', event: $json.event, accountId: $json.accountId, conversationId: $json.conversationId, name: $json.senderName, phone: $json.senderPhone, email: $json.senderEmail, whatsappExternalId: $json.whatsappExternalId || undefined, senderIdentifier: $json.senderIdentifier || undefined, channel: $json.channel || undefined, telegramUsername: $json.telegramUsername || undefined, message: $json.messageContent, messageId: $json.messageId || undefined, messageType: $json.messageType === '' ? undefined : $json.messageType, contentType: $json.contentType || undefined, sentAt: $json.sentAt || undefined, private: $json.isPrivate === true, attachments: Array.isArray($json.attachments) && $json.attachments.length ? $json.attachments : undefined }) }}",
+        "jsonBody": "={{ JSON.stringify({ source: 'chatwoot', event: $json.event, accountId: $json.accountId, conversationId: $json.conversationId, name: $json.senderName, phone: $json.senderPhone, email: $json.senderEmail, whatsappExternalId: $json.whatsappExternalId || undefined, senderIdentifier: $json.senderIdentifier || undefined, channel: $json.channel || undefined, isGroup: $json.isGroup === true, telegramUsername: $json.telegramUsername || undefined, message: $json.messageContent, messageId: $json.messageId || undefined, messageType: $json.messageType === '' ? undefined : $json.messageType, contentType: $json.contentType || undefined, sentAt: $json.sentAt || undefined, private: $json.isPrivate === true, attachments: Array.isArray($json.attachments) && $json.attachments.length ? $json.attachments : undefined }) }}",
         "options": {}
       },
       "id": "lead-http",

@@ -179,6 +179,12 @@ export class InboundLeadDto {
   @IsBoolean()
   private?: boolean;
 
+  /** WhatsApp group (@g.us) or explicit Chatwoot group flag */
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  isGroup?: boolean;
+
   /** Attachment metadata from Chatwoot (file_type / data_url) — not downloaded */
   @ApiPropertyOptional({ type: 'array', items: { type: 'object' } })
   @IsOptional()

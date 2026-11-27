@@ -17,9 +17,29 @@ export class ConversationsController {
   constructor(private readonly conversationsService: ConversationsService) {}
 
   @Get()
-  @ApiQuery({ name: 'channel', required: false, description: 'whatsapp | telegram | all' })
+  @ApiQuery({
+    name: 'channel',
+    required: false,
+    description: 'whatsapp | telegram | instagram | web | groups | all',
+  })
   findAll(@TenantId() tenantId: string, @Query('channel') channel?: string) {
     return this.conversationsService.findAll(tenantId, channel);
+  }
+
+  @Get('sync-health')
+  @ApiOperation({ summary: 'Message lag by channel (Spec 035)' })
+  syncHealth(@TenantId() tenantId: string) {
+    return this.conversationsService.syncHealth(tenantId);
+  }
+
+  @Post('backfill')
+  @Roles(UserRole.ADMIN, UserRole.MANAGER)
+  @ApiOperation({ summary: 'Idempotent message backfill from Chatwoot export' })
+  backfill(
+    @TenantId() tenantId: string,
+    @Body() body: { messages: Parameters<ConversationsService['backfill']>[1] },
+  ) {
+    return this.conversationsService.backfill(tenantId, body.messages ?? []);
   }
 
   @Post('sync')
