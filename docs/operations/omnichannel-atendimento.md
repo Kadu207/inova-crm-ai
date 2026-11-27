@@ -3,7 +3,8 @@
 **Specs:** 032 (Telegram) · 033 (mensagens) · playbook ops 2026-11-18 · Spec **034** (agent-assist, fila)  
 **UI CRM:** https://crm.inovatitech.com.br/atendimento  
 **Chatwoot:** https://chat-crm.inovatitech.com.br  
-**Bot Telegram:** [@InovaCRMAtendimentoBot](https://t.me/InovaCRMAtendimentoBot)
+**Bot Telegram:** [@InovaCRMAtendimentoBot](https://t.me/InovaCRMAtendimentoBot)  
+**Instagram:** [@tiinova](https://www.instagram.com/tiinova/) — inbox Chatwoot ainda depende do checklist Meta
 
 ## Playbook de atendimento Inova TI (Fase 1)
 

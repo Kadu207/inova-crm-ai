@@ -1,12 +1,14 @@
 # Instagram DM — checklist (Chatwoot)
 
+Conta Instagram da Inova TI: **[@tiinova](https://www.instagram.com/tiinova/)**.
+
 Canal entra só pelo Chatwoot `chat-crm`. O CRM já normaliza `Channel::Instagram` para `instagram` e mostra o filtro **Instagram** em `/atendimento`.
 
 Enquanto as credenciais Meta não existirem, o inbox fica desligado. WhatsApp Evolution, Telegram e o widget do site não dependem deste checklist.
 
 ## Conta
 
-- [ ] Instagram profissional ligado a uma Página do Facebook da Inova TI
+- [ ] Conta **@tiinova** profissional, ligada a uma Página do Facebook da Inova TI
 - [ ] App Meta com produto Instagram + permissão `instagram_manage_messages`
 - [ ] Usuário de teste ou app em modo live
 
