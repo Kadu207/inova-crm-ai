@@ -21,6 +21,21 @@ export class CreateInvoiceDto {
   @Min(0)
   amount!: number;
 
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  clientName?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  location?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  description?: string;
+
   @ApiPropertyOptional({ enum: InvoiceStatus })
   @IsOptional()
   @IsEnum(InvoiceStatus)

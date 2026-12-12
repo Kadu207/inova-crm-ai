@@ -720,6 +720,9 @@ model Invoice {
   contractId String?       @map("contract_id")
   companyId  String?       @map("company_id")
   number     String
+  clientName String?       @map("client_name")
+  location   String?
+  description String?
   status     InvoiceStatus @default(DRAFT)
   amount     Decimal       @default(0) @db.Decimal(15, 2)
   dueDate    DateTime?     @map("due_date")

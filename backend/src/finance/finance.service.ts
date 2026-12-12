@@ -34,6 +34,9 @@ export class FinanceService {
       data: {
         tenantId,
         number: dto.number,
+        clientName: dto.clientName,
+        location: dto.location,
+        description: dto.description,
         amount: new Prisma.Decimal(dto.amount),
         status: dto.status ?? InvoiceStatus.DRAFT,
         contractId: dto.contractId,
