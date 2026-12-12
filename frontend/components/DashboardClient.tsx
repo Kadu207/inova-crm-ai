@@ -8,7 +8,7 @@ import { KpiStat } from '@/components/KpiStat';
 import { LoadingState } from '@/components/LoadingState';
 import { PageHeader } from '@/components/PageHeader';
 import { StatusBadge } from '@/components/StatusBadge';
-import { apiFetch, getApiBaseUrl } from '@/lib/api';
+import { apiFetch } from '@/lib/api';
 
 type DashboardSummary = {
   leadsActive: number;
@@ -109,7 +109,7 @@ export function DashboardClient() {
       <PageHeader
         eyebrow="Principal"
         title="Dashboard"
-        description={`Vis\u00e3o geral do tenant \u2014 API: ${getApiBaseUrl()}`}
+        description="Visão geral comercial da Inova TI."
       />
       {summary === null && !error ? <LoadingState /> : null}
       {error ? <ErrorState message={error} /> : null}

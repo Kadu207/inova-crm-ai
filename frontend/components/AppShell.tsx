@@ -128,9 +128,9 @@ export function AppShell({ children }: AppShellProps) {
           </div>
           <div className="flex shrink-0 items-center gap-2 text-sm text-smoke sm:gap-3">
             <span className="hidden max-w-[12rem] truncate md:inline lg:max-w-xs">
-              {session?.tenantSlug ?? 'tenant'} · {session?.userName}
+              {session?.tenantName ?? 'Inova TI'} · {session?.userName}
             </span>
-            <span className="truncate text-xs md:hidden">{session?.tenantSlug}</span>
+            <span className="truncate text-xs md:hidden">{session?.tenantName ?? 'Inova TI'}</span>
             <button type="button" onClick={logout} className="btn-ghost px-3 py-1.5 text-xs">
               Sair
             </button>

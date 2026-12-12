@@ -15,7 +15,7 @@ test.describe('smoke', () => {
     const page = await context.newPage();
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto('/login');
-    await expect(page.getByLabel('Tenant (slug)')).toBeVisible();
+    await expect(page.getByLabel('Tenant')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Entrar' })).toBeVisible();
     const box = await page.getByRole('button', { name: 'Entrar' }).boundingBox();
     expect(box?.width).toBeGreaterThan(200);

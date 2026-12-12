@@ -3,13 +3,13 @@
 import { FormEvent, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { BrandLogo } from '@/components/BrandLogo';
-import { getApiBaseUrl, loginRequest } from '@/lib/api';
+import { loginRequest } from '@/lib/api';
 import { setSession } from '@/lib/auth';
 
 export default function LoginPage() {
   const router = useRouter();
   const [tenantSlug, setTenantSlug] = useState('inova');
-  const [email, setEmail] = useState('admin@inovatitech.com.br');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -36,12 +36,12 @@ export default function LoginPage() {
         <div className="mb-6 text-center sm:mb-8">
           <h1 className="sr-only">Inova CRM AI — Login</h1>
           <BrandLogo />
-          <p className="mt-2 text-sm text-smoke">Acesse sua conta do tenant</p>
+          <p className="mt-2 text-sm text-smoke">Acesse o CRM da Inova TI</p>
         </div>
         <form className="card-panel space-y-4" onSubmit={onSubmit}>
           <div>
             <label htmlFor="tenantSlug" className="mb-1 block text-sm text-smoke">
-              Tenant (slug)
+              Tenant
             </label>
             <input
               id="tenantSlug"
@@ -89,7 +89,6 @@ export default function LoginPage() {
           <button type="submit" className="btn-primary w-full" disabled={loading}>
             {loading ? 'Entrando…' : 'Entrar'}
           </button>
-          <p className="text-center text-xs text-faint">API: {getApiBaseUrl()}</p>
         </form>
       </div>
     </div>

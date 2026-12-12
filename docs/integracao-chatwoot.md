@@ -89,7 +89,7 @@ WhatsApp dual-path (ADR 005):
 
 Ambos terminam no Chatwoot; CRM continua com `source=CHATWOOT`. Evolution **não** chama a API Nest diretamente.
 
-Agent humano (account demo / id 1): criar com `chatwoot/scripts/create_agent.rb` — usuário `agent@demo.inovatitech.com.br` (role `agent`) + admins vinculados.
+Agent humano (account 1): criar com `chatwoot/scripts/create_agent.rb` — e-mail real da Inova TI (role `agent`) + admins vinculados. Não usar conta demo.
 
 ## Webhooks assinados
 

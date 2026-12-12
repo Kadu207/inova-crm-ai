@@ -410,11 +410,6 @@ export function AdminSaaSClient() {
           </table>
         </div>
       )}
-
-      <p className="mt-4 text-xs text-faint">
-        API: GET/POST /saas/tenants · PATCH /saas/tenants/:id/status · PATCH
-        /saas/tenants/:id/quotas
-      </p>
     </>
   );
 }

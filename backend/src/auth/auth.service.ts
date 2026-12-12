@@ -64,18 +64,13 @@ export class AuthService {
   }
 
   async login(dto: LoginDto): Promise<AuthResponseDto> {
-    // Compat: tenant legado `demo` foi renomeado para `inova`.
-    const tenantSlug =
-      dto.tenantSlug.trim().toLowerCase() === 'demo' ? 'inova' : dto.tenantSlug.trim();
-    const email =
-      dto.email.trim().toLowerCase() === 'admin@demo.inovatitech.com.br'
-        ? 'admin@inovatitech.com.br'
-        : dto.email.trim();
+    const tenantSlug = dto.tenantSlug.trim().toLowerCase();
+    const email = dto.email.trim().toLowerCase();
 
     const tenant = await this.prisma.tenant.findUnique({
       where: { slug: tenantSlug },
     });
-    if (!tenant) {
+    if (!tenant || tenant.status === 'SUSPENDED' || tenant.status === 'CANCELLED') {
       throw new UnauthorizedException('Invalid credentials');
     }
 

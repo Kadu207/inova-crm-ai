@@ -115,7 +115,7 @@ Script: [`chatwoot/scripts/seed_atendimento_playbook.rb`](../../chatwoot/scripts
 1. Abra https://chat-crm.inovatitech.com.br
 2. Inbox **CRM WhatsApp Evolution** → mensagens do número pareado (Evolution `crm-whatsapp`).
 3. Inbox **CRM Telegram** → conversas do bot `@InovaCRMAtendimentoBot`.
-4. Agentes precisam estar em **inbox_members** (account 1: admin, `inovatidev@gmail.com`, `agent@demo…`).
+4. Agentes precisam estar em **inbox_members** (account 1).
 
 ### 3) Fluxo de dados
 

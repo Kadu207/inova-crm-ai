@@ -1,13 +1,13 @@
 # Create/ensure human agent on Chatwoot account for CRM.
 # ENV:
-#   AGENT_EMAIL (default: agent@demo.inovatitech.com.br)
-#   AGENT_NAME (default: Agent Demo CRM)
+#   AGENT_EMAIL (default: atendimento@inovatitech.com.br)
+#   AGENT_NAME (default: Atendimento Inova TI)
 #   AGENT_PASSWORD (required unless agent exists)
 #   ACCOUNT_ID (default: 1)
 #   AGENT_ROLE: agent|administrator (default: agent)
 
-email = ENV.fetch('AGENT_EMAIL', 'agent@demo.inovatitech.com.br')
-name = ENV.fetch('AGENT_NAME', 'Agent Demo CRM')
+email = ENV.fetch('AGENT_EMAIL', 'atendimento@inovatitech.com.br')
+name = ENV.fetch('AGENT_NAME', 'Atendimento Inova TI')
 account_id = Integer(ENV.fetch('ACCOUNT_ID', '1'))
 role = ENV.fetch('AGENT_ROLE', 'agent')
 password = ENV['AGENT_PASSWORD']

@@ -19,7 +19,7 @@ const hasCreds = Boolean(INOVA_PASSWORD && DEMO_PASSWORD);
 
 async function login(page: Page, input: { slug: string; email: string; password: string }) {
   await page.goto('/login');
-  await page.getByLabel('Tenant (slug)').fill(input.slug);
+  await page.getByLabel('Tenant').fill(input.slug);
   await page.getByLabel('E-mail').fill(input.email);
   await page.getByLabel('Senha').fill(input.password);
   await page.getByRole('button', { name: 'Entrar' }).click();
