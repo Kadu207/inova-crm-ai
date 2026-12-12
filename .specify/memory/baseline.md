@@ -1,6 +1,6 @@
 # Baseline — Inova CRM AI
 
-**Última atualização:** 2026-11-18  
+**Última atualização:** 2026-12-12  
 **Versão do sistema:** **1.1.5** — ver [`docs/historico-versoes.md`](../../docs/historico-versoes.md)  
 **Plano Mestre:** 1.2  
 **Quality Gate:** PASS — Specs 035–037 (`2026-11-27T03-00-43-212Z`)  
@@ -12,7 +12,7 @@
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Fases 0–7 + Delivery               | DONE                                                                                                                                                                                                    |
 | Produto 019–025 + Admin/Bulk/RAM   | DONE                                                                                                                                                                                                    |
-| Deploy API/FE via CI → docker load | DONE em prod: **`646fccfd8671`** (CI run `45931867881`, 2026-11-26) · agenda + canais omni                                                                                                              |
+| Deploy API/FE via CI → docker load | DONE em prod: **`35dc65b4cf55`** (CI run `48930584564`, 2026-12-12) · financeiro + listas · login sem demo                                                                                              |
 | Swap `/swapfile-inova`             | DONE (4G ativo)                                                                                                                                                                                         |
 | **Harness Cursor**                 | **DONE** — agents/skills/rule + memory/agentes                                                                                                                                                          |
 | **026 Zoho Blueprint/COQL**        | **DONE** (v1.1.0)                                                                                                                                                                                       |
@@ -24,11 +24,14 @@
 | **032 Telegram via Chatwoot**      | **DONE** prod — inbox **CRM Telegram** id=3 · `@InovaCRMAtendimentoBot` · webhook OK · membros OK · 1º `/start` E2E pendente no fio CRM                                                                 |
 | **033 Mensagens omnichannel**      | **DONE** prod — load `be886795d2e7` + migrate OK · n8n reimport · Chatwoot **v4.19.1** · remap `api`→`whatsapp` · guia [`omnichannel-atendimento.md`](../../docs/operations/omnichannel-atendimento.md) |
 | **034 Agent-assist**               | **DONE** prod — load `8d5c61d4170c` + migrate `ai_suggestions` (SQL as `inova` + resolve) · AI/workers rebuilt · [`specs/034-omnichannel-agent-assist/`](../../specs/034-omnichannel-agent-assist/)     |
-| **035–037 Agenda + canais**        | **DONE** prod — load `646fccfd8671` + migrate `20261126120000_agenda_omni_channels` · IG/widget aguardam credencial e snippet no site                                                                   |
+| **035–037 Agenda + canais**        | **DONE** prod — load `646fccfd8671` + migrate agenda · IG **@tiinova** e widget do site ainda sem inbox                                                                                                 |
+| **Financeiro serviços**            | **DONE** prod `35dc65b4cf55` — `/financeiro` cliente, local, descrição, valor · migrate `20261212010000_invoice_service_fields`                                                                         |
+| **Catálogo site**                  | 10 produtos + 7 serviços inseridos no tenant `inova` (preço 0)                                                                                                                                          |
+| **Demo**                           | tenant `cliente-demo` **SUSPENDED** · usuário demo inativo · agente Chatwoot `agent@demo` sem membership                                                                                                |
 | **027 Meta Cloud API**             | READY docs · **BLOCKED** até WABA                                                                                                                                                                       |
-| Evolution WhatsApp (QR)            | **open** `crm-whatsapp` (2026-11-18) · webhook inbox → `crm_evolution_api:8080` · transitório até Spec 027                                                                                              |
+| Evolution WhatsApp (QR)            | recebe mensagens · Chatwoot parou de gravar em **2026-12-04** (Rails 500) · recreate **healthy** 2026-12-12 · buraco não reimportado                                                                    |
 | n8n → API                          | `API_BASE_URL=http://api:3000` · token sync OK · lead-inbound + sync-conversation ativos                                                                                                                |
-| Chatwoot CRM PID                   | healthy · audit OK 2026-11-18 (~13% PID)                                                                                                                                                                |
+| Chatwoot CRM                       | rails/sidekiq recriados **healthy** 2026-12-12                                                                                                                                                          |
 | Swarm Inova-TI Chatwoot            | **scale 0 (0/0)** — pausado (vxlan); CRM `chat-crm` intacto                                                                                                                                             |
 | Webhook secrets tenant             | Seed OK — tenants `inova`, `rls-test-a`, `rls-test-b`                                                                                                                                                   |
 

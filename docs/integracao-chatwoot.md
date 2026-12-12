@@ -72,7 +72,7 @@ Setup completo: [chatwoot/README.md](../chatwoot/README.md).
 
 Campo `Tenant.chatwootAccountId` (único). O n8n envia `X-Chatwoot-Account-Id` com o `account.id` do webhook; a API resolve o `tenantId`.
 
-Seed demo: `SEED_CHATWOOT_ACCOUNT_ID=1` (account Chatwoot padrão).
+Account Chatwoot do CRM: `SEED_CHATWOOT_ACCOUNT_ID=1` (Inova TI). O tenant `cliente-demo` está suspenso.
 
 ## Canais suportados
 

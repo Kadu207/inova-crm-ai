@@ -4,8 +4,8 @@
 Atualizar após gate PASS, deploy VPS, ou mudança de Spec ativa.  
 Detalhe estável: [`.specify/memory/baseline.md`](.specify/memory/baseline.md) · Constituição: [`.specify/memory/constitution.md`](.specify/memory/constitution.md) · Catálogo de agentes: [`docs/agents.md`](docs/agents.md)
 
-**Última atualização:** 2026-11-18  
-**Versão produto:** **1.1.5**  
+**Última atualização:** 2026-12-12  
+**Versão produto:** **1.1.5** · prod `35dc65b4cf55`  
 **Harness:** ativo (`docs/agents.md` + `AGENTS.md` + `.cursor/agents` + rule `inova-crm-harness`)
 
 ---
@@ -18,8 +18,8 @@ Detalhe estável: [`.specify/memory/baseline.md`](.specify/memory/baseline.md) �
 | Repo GitLab  | `https://gitlab.com/Kadu207/inova-crm-ai` (mirror)                                                                                  |
 | VPS          | `gestaoti@128.140.77.31` · **SSH `:65025`** · path `/opt/inova-crm-ai` · [`docs/operations/vps-ssh.md`](docs/operations/vps-ssh.md) |
 | Portas host  | **9400–9419** — [`docs/ports.md`](docs/ports.md)                                                                                    |
-| Gate         | PASS — Specs 035–037 (`2026-11-27T03-00-43-212Z`) · prod loaded `646fccfd8671`                                                      |
-| Images CI    | Prod loaded: **`646fccfd8671`** (run `45931867881`) · agenda + filtros IG/Site/Grupos                                               |
+| Gate         | PASS — Specs 035–037 (`2026-11-27T03-00-43-212Z`) · prod `35dc65b4cf55` (financeiro + listas)                                       |
+| Images CI    | Prod loaded: **`35dc65b4cf55`** (run `48930584564`, 2026-12-12) · login sem demo · busca de cadastros · serviços realizados         |
 | Plano Mestre | 1.2                                                                                                                                 |
 
 ### Stack
@@ -52,12 +52,17 @@ Detalhe estável: [`.specify/memory/baseline.md`](.specify/memory/baseline.md) �
 | **033** | Mensagens omnichannel (WA/TG)                     | **DONE** · gate `2026-11-17T17-59-58-044Z` · migrate `conversation_messages` · UI filtro + fio · [`docs/operations/omnichannel-atendimento.md`](docs/operations/omnichannel-atendimento.md)                                                                          |
 | **034** | Agent-assist IA em `/atendimento`                 | **DONE** · gate `2026-11-18T12-31-21-174Z` · painel + Nest→ai-crm + `ai_suggestions` + outbox `ai.assist.requested` / `ai.suggestion.created` · [`specs/034-omnichannel-agent-assist/`](specs/034-omnichannel-agent-assist/)                                         |
 | **035** | Completeness WA/TG/IG/site + grupos               | **DONE** prod `646fccfd8671` · Instagram **@tiinova** (inbox Meta pendente) · [`docs/operations/instagram-credentials-checklist.md`](docs/operations/instagram-credentials-checklist.md) · widget [`website-chat-widget.md`](docs/operations/website-chat-widget.md) |
-| **036** | Agenda nativa `/agenda`                           | **DONE** código · mesmo gate · [`specs/036-agenda-nativa/`](specs/036-agenda-nativa/)                                                                                                                                                                                |
+| **036** | Agenda nativa `/agenda`                           | **DONE** prod · [`specs/036-agenda-nativa/`](specs/036-agenda-nativa/)                                                                                                                                                                                               |
 | **037** | Google/Outlook OAuth                              | **DONE** código · 503 até `GOOGLE_*` / `MICROSOFT_*` · [`specs/037-calendar-oauth/`](specs/037-calendar-oauth/)                                                                                                                                                      |
 | **027** | Meta Cloud API / WABA                             | **BLOCKED** — checklist [`docs/operations/waba-credentials-checklist.md`](docs/operations/waba-credentials-checklist.md)                                                                                                                                             |
 
-**Próximo produto:** Spec **027** (Meta/WABA) quando credenciais prontas — gatilho: “WABA pronto — executar Spec 027”.  
-**Próximo ops:** playbook Fase 1 DONE (labels/macros/greeting + E2E TG no CRM); checklist WABA; Chatwoot audit periódico.
+**Login oficial:** tenant `inova` · `admin@inovatitech.com.br`. Alias `demo` e tenant **Cliente Demo** desativados (2026-12-12).  
+**Catálogo:** 10 produtos e 7 serviços do site, preço R$ 0 até completar modelos e valores.  
+**Financeiro:** `/financeiro` lança serviço com cliente, local, descrição e valor.  
+**Mensagens:** última gravada no CRM em **2026-12-04**. Rails do Chatwoot recriado **healthy** em 2026-12-12 (estava HTTP 500). Buraco 4–12/12 não reimportado (cron Evolution com ID divergente). Telegram: webhook OK, última mensagem **2026-11-18**, fila do bot vazia.
+
+**Próximo produto:** Spec **027** (Meta/WABA) quando credenciais prontas — gatilho: “WABA pronto — executar Spec 027”. Instagram **@tiinova** ainda sem inbox.  
+**Próximo ops:** confirmar mensagem WA nova após o recreate; modelos/preços de equipamentos; Chatwoot audit periódico.
 
 ---
 
@@ -67,7 +72,7 @@ Inventário: [`docs/operations/vps-chatwoot-instances.md`](docs/operations/vps-c
 
 | Instância      | Domínio                             | Estado 2026-09-29                                                                                                                 |
 | -------------- | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| CRM            | `chat-crm` · `127.0.0.1:9403`       | healthy v4.19.1 · Evolution `crm-whatsapp` **open** · TG inbox id=3 webhook OK (2026-11-18)                                       |
+| CRM            | `chat-crm` · `127.0.0.1:9403`       | v4.19.1 · rails/sidekiq recriados **healthy** 2026-12-12 · Evolution recebe WA · TG webhook OK, sem msg nova desde 2026-11-18     |
 | Casa da Paz    | `casadapaz-chat` · `127.0.0.1:3001` | bind OK (última verificação)                                                                                                      |
 | Swarm Inova-TI | `chat.inovatitech.com.br`           | **scale 0 (0/0)** — pausado (vxlan); recovery → 1/1: [`swarm-vxlan-chatwoot-fix.md`](docs/operations/swarm-vxlan-chatwoot-fix.md) |
 

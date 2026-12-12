@@ -1,7 +1,7 @@
 # Histórico de versões — Inova CRM AI
 
 **Produto:** Inova CRM AI  
-**Versão atual do sistema:** **1.1.5** (2026-11-17)  
+**Versão atual do sistema:** **1.1.5** · imagem prod **`35dc65b4cf55`** (2026-12-12)  
 **Plano Mestre:** 1.2  
 **Fonte de verdade operacional:** [`.specify/memory/baseline.md`](../.specify/memory/baseline.md)
 
@@ -36,7 +36,10 @@ Convenção SemVer do produto:
 2026-09-22  v1.1.2  Audit F-01..F-10 em prod + WA reconnect
 2026-09-29  v1.1.3  Spec 031 FTS + idempotência + retry
 2026-10-27  v1.1.4  Spec 032 Telegram via Chatwoot
-2026-11-17  v1.1.5  Spec 033 mensagens omnichannel   ← ATUAL
+2026-11-17  v1.1.5  Spec 033 mensagens omnichannel
+2026-11-18  v1.1.5  Spec 034 agent-assist + playbook WA/TG
+2026-11-26  v1.1.5  Specs 035–037 agenda, canais, OAuth calendário
+2026-12-12  v1.1.5  Financeiro de serviços, catálogo do site, login sem demo  ← PROD `35dc65b4cf55`
 depois      v1.2.0  Spec 027 Meta Cloud API (WABA) ← FILA (BLOCKED)
 ```
 

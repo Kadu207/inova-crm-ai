@@ -153,17 +153,18 @@ docker exec inova-crm-postgres psql -U inova -d crm -c \
   "SELECT channel, direction, COUNT(*) FROM conversation_messages GROUP BY 1,2 ORDER BY 1,2;"
 ```
 
-## Estado prod (2026-11-18)
+## Estado prod (2026-12-12)
 
 | Item         | Valor                                                                                                   |
 | ------------ | ------------------------------------------------------------------------------------------------------- |
-| Chatwoot     | `v4.19.1` · healthy · PID ok                                                                            |
-| WA Evolution | instância `crm-whatsapp` · **open** · inbox id **2**                                                    |
-| Telegram     | inbox id **3** · bot `InovaCRMAtendimentoBot` · webhook OK                                              |
-| CRM messages | canal `whatsapp` + `telegram` · E2E TG conv `322` espelhada no CRM (2026-11-18)                         |
-| Playbook ops | labels/team/macros + greetings WA/TG · seed `seed_atendimento_playbook.rb`                              |
+| Chatwoot     | `v4.19.1` · rails/sidekiq recriados **healthy** (estava HTTP 500 / `getnameinfo`)                       |
+| WA Evolution | instância `crm-whatsapp` recebe mensagens · inbox id **2** · CRM parou em **2026-12-04** até o recreate |
+| Telegram     | inbox id **3** · webhook OK · `pending_update_count=0` · última mensagem no CRM **2026-11-18**          |
+| Buraco       | 4–12/12 não reimportado: cron `syncChatwootLostMessages` parou por divergência de ID                    |
+| Playbook ops | labels/team/macros WA/TG · seed `seed_atendimento_playbook.rb`                                          |
 | n8n          | `lead-inbound` + `sync-conversation` ativos                                                             |
-| Fase 2 IA    | Spec **034** em implementação — painel Sugestão IA em `/atendimento` (Nest → ai-crm; envio só Chatwoot) |
+| Fase 2 IA    | Spec **034** em prod — painel Sugestão IA em `/atendimento` (envio só Chatwoot)                         |
+| Instagram    | conta **@tiinova** · inbox ainda não criada                                                             |
 
 ## Nota — resposta agente no WhatsApp (Evolution)
 
