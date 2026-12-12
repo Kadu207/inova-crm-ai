@@ -5,6 +5,7 @@ import { FormEvent, useState } from 'react';
 type CompanyCreateModalProps = {
   open: boolean;
   busy?: boolean;
+  error?: string | null;
   onClose: () => void;
   onSubmit: (input: {
     name: string;
@@ -14,7 +15,13 @@ type CompanyCreateModalProps = {
   }) => void;
 };
 
-export function CompanyCreateModal({ open, busy, onClose, onSubmit }: CompanyCreateModalProps) {
+export function CompanyCreateModal({
+  open,
+  busy,
+  error,
+  onClose,
+  onSubmit,
+}: CompanyCreateModalProps) {
   const [name, setName] = useState('');
   const [document, setDocument] = useState('');
   const [website, setWebsite] = useState('');
@@ -90,6 +97,7 @@ export function CompanyCreateModal({ open, busy, onClose, onSubmit }: CompanyCre
               placeholder="Opcional"
             />
           </label>
+          {error ? <p className="text-sm text-bad">{error}</p> : null}
           <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
             <button type="button" className="btn-ghost" onClick={onClose} disabled={busy}>
               Cancelar

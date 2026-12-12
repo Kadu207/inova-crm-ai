@@ -7,6 +7,7 @@ type CompanyOption = { id: string; name: string };
 type ContactCreateModalProps = {
   open: boolean;
   busy?: boolean;
+  error?: string | null;
   companies: CompanyOption[];
   onClose: () => void;
   onSubmit: (input: {
@@ -21,6 +22,7 @@ type ContactCreateModalProps = {
 export function ContactCreateModal({
   open,
   busy,
+  error,
   companies,
   onClose,
   onSubmit,
@@ -118,6 +120,7 @@ export function ContactCreateModal({
               ))}
             </select>
           </label>
+          {error ? <p className="text-sm text-bad">{error}</p> : null}
           <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
             <button type="button" className="btn-ghost" onClick={onClose} disabled={busy}>
               Cancelar

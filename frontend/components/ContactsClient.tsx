@@ -33,14 +33,18 @@ function metaLine(c: ContactRow): string {
 export function ContactsClient() {
   const [items, setItems] = useState<ContactRow[] | null>(null);
   const [companies, setCompanies] = useState<CompanyOption[]>([]);
+  const [total, setTotal] = useState(0);
+  const [query, setQuery] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
 
-  async function load() {
+  async function load(search = query) {
+    const params = new URLSearchParams({ pageSize: '100' });
+    if (search.trim()) params.set('q', search.trim());
     const [contactsResult, companiesResult] = await Promise.all([
-      apiFetch<ContactRow[] | ListEnvelope<ContactRow>>('/contacts'),
-      apiFetch<CompanyOption[] | ListEnvelope<CompanyOption>>('/companies'),
+      apiFetch<ContactRow[] | ListEnvelope<ContactRow>>(`/contacts?${params.toString()}`),
+      apiFetch<CompanyOption[] | ListEnvelope<CompanyOption>>('/companies?pageSize=100'),
     ]);
     if (!contactsResult.ok) {
       setError(contactsResult.error.message);
@@ -49,6 +53,11 @@ export function ContactsClient() {
     }
     setError(null);
     setItems(unwrapList(contactsResult.data));
+    setTotal(
+      Array.isArray(contactsResult.data)
+        ? contactsResult.data.length
+        : (contactsResult.data.meta?.total ?? 0),
+    );
     if (companiesResult.ok) {
       setCompanies(unwrapList(companiesResult.data).map((c) => ({ id: c.id, name: c.name })));
     }
@@ -106,6 +115,28 @@ export function ContactsClient() {
           </button>
         }
       />
+      <form
+        className="mb-4 flex gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void load(query);
+        }}
+      >
+        <input
+          className="input-field"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Buscar contato"
+        />
+        <button type="submit" className="btn-ghost">
+          Buscar
+        </button>
+      </form>
+      {total > 0 ? (
+        <p className="mb-3 text-xs text-faint">
+          {rows.length} de {total}
+        </p>
+      ) : null}
       {error ? (
         <div className="mb-3">
           <ErrorState message={error} />
@@ -165,8 +196,12 @@ export function ContactsClient() {
       <ContactCreateModal
         open={createOpen}
         busy={creating}
+        error={createOpen ? error : null}
         companies={companies}
-        onClose={() => setCreateOpen(false)}
+        onClose={() => {
+          setCreateOpen(false);
+          setError(null);
+        }}
         onSubmit={(input) => void handleCreate(input)}
       />
     </>

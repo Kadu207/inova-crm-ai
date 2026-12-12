@@ -5,11 +5,12 @@ import { FormEvent, useState } from 'react';
 type LeadCreateModalProps = {
   open: boolean;
   busy?: boolean;
+  error?: string | null;
   onClose: () => void;
   onSubmit: (input: { title: string; notes?: string; source: string }) => void;
 };
 
-export function LeadCreateModal({ open, busy, onClose, onSubmit }: LeadCreateModalProps) {
+export function LeadCreateModal({ open, busy, error, onClose, onSubmit }: LeadCreateModalProps) {
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
   const [source, setSource] = useState('MANUAL');
@@ -79,6 +80,7 @@ export function LeadCreateModal({ open, busy, onClose, onSubmit }: LeadCreateMod
               placeholder="Opcional"
             />
           </label>
+          {error ? <p className="text-sm text-bad">{error}</p> : null}
           <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
             <button type="button" className="btn-ghost" onClick={onClose} disabled={busy}>
               Cancelar

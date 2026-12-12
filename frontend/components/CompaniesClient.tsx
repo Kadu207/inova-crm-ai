@@ -28,12 +28,18 @@ function metaLine(c: CompanyRow): string {
 
 export function CompaniesClient() {
   const [items, setItems] = useState<CompanyRow[] | null>(null);
+  const [total, setTotal] = useState(0);
+  const [query, setQuery] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
 
-  async function load() {
-    const result = await apiFetch<CompanyRow[] | ListEnvelope<CompanyRow>>('/companies');
+  async function load(search = query) {
+    const params = new URLSearchParams({ pageSize: '100' });
+    if (search.trim()) params.set('q', search.trim());
+    const result = await apiFetch<CompanyRow[] | ListEnvelope<CompanyRow>>(
+      `/companies?${params.toString()}`,
+    );
     if (!result.ok) {
       setError(result.error.message);
       setItems([]);
@@ -41,6 +47,7 @@ export function CompaniesClient() {
     }
     setError(null);
     setItems(unwrapList(result.data));
+    setTotal(Array.isArray(result.data) ? result.data.length : (result.data.meta?.total ?? 0));
   }
 
   useEffect(() => {
@@ -94,6 +101,28 @@ export function CompaniesClient() {
           </button>
         }
       />
+      <form
+        className="mb-4 flex gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void load(query);
+        }}
+      >
+        <input
+          className="input-field"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Buscar empresa"
+        />
+        <button type="submit" className="btn-ghost">
+          Buscar
+        </button>
+      </form>
+      {total > 0 ? (
+        <p className="mb-3 text-xs text-faint">
+          {rows.length} de {total}
+        </p>
+      ) : null}
       {error ? (
         <div className="mb-3">
           <ErrorState message={error} />
@@ -153,7 +182,11 @@ export function CompaniesClient() {
       <CompanyCreateModal
         open={createOpen}
         busy={creating}
-        onClose={() => setCreateOpen(false)}
+        error={createOpen ? error : null}
+        onClose={() => {
+          setCreateOpen(false);
+          setError(null);
+        }}
         onSubmit={(input) => void handleCreate(input)}
       />
     </>

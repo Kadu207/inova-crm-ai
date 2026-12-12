@@ -83,7 +83,7 @@ export function LeadsClient() {
   const [creating, setCreating] = useState(false);
 
   async function load() {
-    const result = await apiFetch<LeadRow[] | ListEnvelope<LeadRow>>('/leads');
+    const result = await apiFetch<LeadRow[] | ListEnvelope<LeadRow>>('/leads?pageSize=100');
     if (!result.ok) {
       setError(result.error.message);
       setItems([]);
@@ -96,7 +96,7 @@ export function LeadsClient() {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const result = await apiFetch<LeadRow[] | ListEnvelope<LeadRow>>('/leads');
+      const result = await apiFetch<LeadRow[] | ListEnvelope<LeadRow>>('/leads?pageSize=100');
       if (cancelled) return;
       if (!result.ok) {
         setError(result.error.message);
@@ -197,7 +197,11 @@ export function LeadsClient() {
       <LeadCreateModal
         open={createOpen}
         busy={creating}
-        onClose={() => setCreateOpen(false)}
+        error={createOpen ? error : null}
+        onClose={() => {
+          setCreateOpen(false);
+          setError(null);
+        }}
         onSubmit={(input) => void createLead(input)}
       />
       <AdvancedSearchPanel<LeadRow>
