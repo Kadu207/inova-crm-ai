@@ -159,7 +159,8 @@ describe('LeadsService', () => {
       event: 'message_created',
     });
 
-    expect(result.id).toBe('lead-1');
+    expect(result).not.toBeNull();
+    expect(result?.id).toBe('lead-1');
     expect(prisma.lead.create).not.toHaveBeenCalled();
     expect(prisma.lead.updateMany).toHaveBeenCalled();
     expect(events.publish).toHaveBeenCalledWith(
@@ -195,7 +196,8 @@ describe('LeadsService', () => {
       conversationId: 99,
     });
 
-    expect(result.id).toBe('lead-wa');
+    expect(result).not.toBeNull();
+    expect(result?.id).toBe('lead-wa');
     expect(prisma.contact.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         whatsappExternalId: '5511999999999',
@@ -234,7 +236,8 @@ describe('LeadsService', () => {
       conversationId: 7,
     });
 
-    expect(result.source).toBe(LeadSource.CHATWOOT);
+    expect(result).not.toBeNull();
+    expect(result?.source).toBe(LeadSource.CHATWOOT);
     expect(prisma.contact.findFirst).toHaveBeenCalledWith({
       where: expect.objectContaining({
         tenantId,
