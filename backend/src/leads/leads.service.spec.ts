@@ -372,22 +372,14 @@ describe('LeadsService', () => {
   });
 
   it('inbound skips private and activity messages', async () => {
-    prisma.contact.findFirst.mockResolvedValue({
-      id: 'contact-1',
-      name: 'Alice',
-      whatsappExternalId: '5511999999999',
-    });
-    prisma.contact.update.mockResolvedValue({
-      id: 'contact-1',
-      name: 'Alice',
-      whatsappExternalId: '5511999999999',
+    prisma.conversation.findFirst.mockResolvedValue({
+      id: 'conv-1',
+      contactId: 'contact-1',
+      leadId: 'lead-1',
     });
     prisma.lead.findFirst.mockResolvedValue(mockLead);
-    prisma.lead.updateMany.mockResolvedValue({ count: 1 });
-    prisma.conversation.findFirst.mockResolvedValue({ id: 'conv-1' });
-    prisma.conversation.update.mockResolvedValue({ id: 'conv-1' });
 
-    await service.inboundFromChatwoot(tenantId, {
+    const privateResult = await service.inboundFromChatwoot(tenantId, {
       name: 'Alice',
       whatsappExternalId: '5511999999999',
       message: 'nota interna',
@@ -397,9 +389,10 @@ describe('LeadsService', () => {
       conversationId: 42,
       channel: 'Channel::Whatsapp',
     });
+    expect(privateResult?.id).toBe('lead-1');
     expect(prisma.conversationMessage.create).not.toHaveBeenCalled();
 
-    await service.inboundFromChatwoot(tenantId, {
+    const activityResult = await service.inboundFromChatwoot(tenantId, {
       name: 'Alice',
       whatsappExternalId: '5511999999999',
       message: 'activity',
@@ -408,7 +401,107 @@ describe('LeadsService', () => {
       conversationId: 42,
       channel: 'Channel::Whatsapp',
     });
+    expect(activityResult?.id).toBe('lead-1');
     expect(prisma.conversationMessage.create).not.toHaveBeenCalled();
+    expect(prisma.contact.create).not.toHaveBeenCalled();
+    expect(prisma.lead.create).not.toHaveBeenCalled();
+    expect(prisma.lead.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('inbound web second message in same conversation reuses contact and open lead', async () => {
+    // Anonymous web visitor: no phone, email or external id. The existing
+    // conversation is the only stable identity between messages.
+    prisma.conversation.findFirst.mockResolvedValue({
+      id: 'conv-web',
+      contactId: 'contact-web',
+      leadId: 'lead-web',
+    });
+    prisma.contact.findFirst.mockResolvedValue({
+      id: 'contact-web',
+      name: 'little-snowflake-964',
+      phone: null,
+      email: null,
+    });
+    prisma.contact.update.mockResolvedValue({
+      id: 'contact-web',
+      name: 'little-snowflake-964',
+      phone: null,
+      email: null,
+    });
+    prisma.lead.findFirst
+      .mockResolvedValueOnce({
+        ...mockLead,
+        id: 'lead-web',
+        contactId: 'contact-web',
+        title: 'Lead Chatwoot: little-snowflake-964 — primeira mensagem',
+        source: LeadSource.CHATWOOT,
+      })
+      .mockResolvedValueOnce({
+        ...mockLead,
+        id: 'lead-web',
+        contactId: 'contact-web',
+        title: 'Lead Chatwoot: little-snowflake-964 — segunda mensagem',
+        source: LeadSource.CHATWOOT,
+      });
+    prisma.lead.updateMany.mockResolvedValue({ count: 1 });
+    prisma.conversation.update.mockResolvedValue({ id: 'conv-web' });
+
+    const result = await service.inboundFromChatwoot(tenantId, {
+      name: 'little-snowflake-964',
+      channel: 'Channel::WebWidget',
+      message: 'segunda mensagem',
+      messageId: 1002,
+      messageType: 0,
+      event: 'message_created',
+      conversationId: 394,
+    });
+
+    expect(result?.id).toBe('lead-web');
+    expect(prisma.contact.create).not.toHaveBeenCalled();
+    expect(prisma.lead.create).not.toHaveBeenCalled();
+    expect(prisma.lead.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'lead-web', tenantId } }),
+    );
+    expect(events.publish).toHaveBeenCalledWith(
+      tenantId,
+      'lead.updated',
+      expect.objectContaining({ leadId: 'lead-web', deduped: true }),
+    );
+  });
+
+  it('inbound automatic widget event without conversation lead creates nothing', async () => {
+    prisma.conversation.findFirst.mockResolvedValue(null);
+
+    const result = await service.inboundFromChatwoot(tenantId, {
+      name: 'little-snowflake-964',
+      channel: 'Channel::WebWidget',
+      message: 'Seja notificado por e-mail',
+      messageType: 2,
+      contentType: 'input_email',
+      event: 'message_created',
+      conversationId: 394,
+    });
+
+    expect(result).toBeNull();
+    expect(prisma.contact.create).not.toHaveBeenCalled();
+    expect(prisma.lead.create).not.toHaveBeenCalled();
+    expect(prisma.conversationMessage.create).not.toHaveBeenCalled();
+  });
+
+  it('inbound non-message webhook event creates no lead', async () => {
+    prisma.conversation.findFirst.mockResolvedValue(null);
+
+    const result = await service.inboundFromChatwoot(tenantId, {
+      name: 'little-snowflake-964',
+      channel: 'Channel::WebWidget',
+      message: 'primeira mensagem',
+      event: 'conversation_created',
+      conversationId: 394,
+    });
+
+    expect(result).toBeNull();
+    expect(prisma.contact.create).not.toHaveBeenCalled();
+    expect(prisma.lead.create).not.toHaveBeenCalled();
   });
 
   it('convert creates opportunity and marks CONVERTED', async () => {
