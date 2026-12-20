@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { UserRole } from '@prisma/client';
+import { CalendarEventStatus, UserRole } from '@prisma/client';
 import { CalendarService } from './calendar.service';
 import {
   CreateCalendarEventDto,
@@ -17,30 +17,46 @@ export class CalendarController {
   constructor(private readonly calendar: CalendarService) {}
 
   @Get('events')
-  list(@TenantId() tenantId: string, @Query('from') from?: string, @Query('to') to?: string) {
-    return this.calendar.list(tenantId, from, to);
+  list(
+    @TenantId() tenantId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('assignedToId') assignedToId?: string,
+    @Query('status') status?: CalendarEventStatus,
+  ) {
+    return this.calendar.list(tenantId, from, to, { assignedToId, status });
   }
 
   @Post('events')
   @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
-  create(@TenantId() tenantId: string, @Body() dto: CreateCalendarEventDto) {
-    return this.calendar.create(tenantId, dto);
+  create(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload | undefined,
+    @Body() dto: CreateCalendarEventDto,
+  ) {
+    return this.calendar.create(tenantId, dto, user?.sub);
   }
 
   @Patch('events/:id')
   @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
   update(
     @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload | undefined,
     @Param('id') id: string,
     @Body() dto: UpdateCalendarEventDto,
   ) {
-    return this.calendar.update(tenantId, id, dto);
+    return this.calendar.update(tenantId, id, dto, user?.sub);
   }
 
   @Delete('events/:id')
   @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
-  remove(@TenantId() tenantId: string, @Param('id') id: string) {
-    return this.calendar.remove(tenantId, id);
+  @ApiOperation({ summary: 'Cancel an appointment, preserving history (status CANCELLED)' })
+  remove(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload | undefined,
+    @Param('id') id: string,
+  ) {
+    return this.calendar.remove(tenantId, id, user?.sub);
   }
 
   @Get('connect/:provider')

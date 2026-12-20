@@ -1,3 +1,4 @@
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { CalendarService } from './calendar.service';
 
 describe('CalendarService', () => {
@@ -6,15 +7,22 @@ describe('CalendarService', () => {
       findMany: jest.fn().mockResolvedValue([]),
       create: jest.fn().mockImplementation(({ data }) => Promise.resolve({ id: 'ev-1', ...data })),
       findFirst: jest.fn(),
-      update: jest.fn(),
+      update: jest
+        .fn()
+        .mockImplementation(({ where, data }) => Promise.resolve({ id: where.id, ...data })),
       delete: jest.fn(),
       upsert: jest.fn(),
     },
-    task: { findMany: jest.fn().mockResolvedValue([]) },
+    task: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn() },
+    user: { findFirst: jest.fn().mockResolvedValue({ id: 'user-1' }) },
+    lead: { findFirst: jest.fn().mockResolvedValue({ id: 'lead-1' }) },
+    conversation: { findFirst: jest.fn().mockResolvedValue({ id: 'conv-1' }) },
     calendarAccount: { findMany: jest.fn(), upsert: jest.fn() },
   };
   const config = { get: jest.fn().mockReturnValue(undefined) };
   const service = new CalendarService(prisma as never, config as never);
+
+  beforeEach(() => jest.clearAllMocks());
 
   it('creates a CRM event scoped by tenant', async () => {
     const row = await service.create('tenant-a', {
@@ -29,6 +37,114 @@ describe('CalendarService', () => {
         data: expect.objectContaining({ tenantId: 'tenant-a', conversationId: 'conv-1' }),
       }),
     );
+  });
+
+  it('creates a technical appointment with the new fields and audit actor', async () => {
+    const row = await service.create(
+      'tenant-a',
+      {
+        title: 'Instalar câmeras',
+        startsAt: '2026-11-27T13:00:00.000Z',
+        endsAt: '2026-11-27T15:00:00.000Z',
+        status: 'REQUESTED',
+        serviceType: 'INSTALLATION',
+        priority: 'HIGH',
+        address: 'Rua A, 100',
+        travelMinutes: 30,
+        assignedToId: 'user-1',
+        leadId: 'lead-1',
+      } as never,
+      'user-1',
+    );
+    expect(row).toMatchObject({
+      status: 'REQUESTED',
+      serviceType: 'INSTALLATION',
+      priority: 'HIGH',
+      address: 'Rua A, 100',
+      travelMinutes: 30,
+      assignedToId: 'user-1',
+      createdById: 'user-1',
+      updatedById: 'user-1',
+    });
+  });
+
+  it('rejects endsAt before startsAt', async () => {
+    await expect(
+      service.create('tenant-a', {
+        title: 'X',
+        startsAt: '2026-11-27T11:00:00.000Z',
+        endsAt: '2026-11-27T10:00:00.000Z',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('rejects a technician from another tenant', async () => {
+    prisma.user.findFirst.mockResolvedValueOnce(null);
+    await expect(
+      service.create('tenant-a', {
+        title: 'X',
+        startsAt: '2026-11-27T10:00:00.000Z',
+        endsAt: '2026-11-27T11:00:00.000Z',
+        assignedToId: 'user-other-tenant',
+      } as never),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.calendarEvent.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects a lead from another tenant', async () => {
+    prisma.lead.findFirst.mockResolvedValueOnce(null);
+    await expect(
+      service.create('tenant-a', {
+        title: 'X',
+        startsAt: '2026-11-27T10:00:00.000Z',
+        endsAt: '2026-11-27T11:00:00.000Z',
+        leadId: 'lead-other-tenant',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('blocks overlapping appointments for the same technician, counting travel', async () => {
+    // Existing 10:00-11:00; candidate 11:15-12:00 with 30min travel
+    // occupies from 10:45, overlapping the existing appointment.
+    prisma.calendarEvent.findMany.mockResolvedValueOnce([
+      {
+        id: 'ev-existing',
+        title: 'Visita anterior',
+        startsAt: new Date('2026-11-27T10:00:00.000Z'),
+        endsAt: new Date('2026-11-27T11:00:00.000Z'),
+        travelMinutes: 0,
+      },
+    ]);
+    await expect(
+      service.create('tenant-a', {
+        title: 'Nova visita',
+        startsAt: '2026-11-27T11:15:00.000Z',
+        endsAt: '2026-11-27T12:00:00.000Z',
+        travelMinutes: 30,
+        assignedToId: 'user-1',
+      } as never),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.calendarEvent.create).not.toHaveBeenCalled();
+  });
+
+  it('allows back-to-back appointments when travel fits', async () => {
+    prisma.calendarEvent.findMany.mockResolvedValueOnce([
+      {
+        id: 'ev-existing',
+        title: 'Visita anterior',
+        startsAt: new Date('2026-11-27T10:00:00.000Z'),
+        endsAt: new Date('2026-11-27T11:00:00.000Z'),
+        travelMinutes: 0,
+      },
+    ]);
+    const row = await service.create('tenant-a', {
+      title: 'Nova visita',
+      startsAt: '2026-11-27T11:30:00.000Z',
+      endsAt: '2026-11-27T12:00:00.000Z',
+      travelMinutes: 30,
+      assignedToId: 'user-1',
+    } as never);
+    expect(row.title).toBe('Nova visita');
   });
 
   it('lists tasks with due dates in the same window', async () => {
@@ -47,5 +163,46 @@ describe('CalendarService', () => {
     );
     expect(result.tasks).toHaveLength(1);
     expect(result.tasks[0]?.type).toBe('task');
+  });
+
+  it('filters the list by technician and status', async () => {
+    await service.list('tenant-a', '2026-11-23T00:00:00.000Z', '2026-11-30T00:00:00.000Z', {
+      assignedToId: 'user-1',
+      status: 'CONFIRMED' as never,
+    });
+    expect(prisma.calendarEvent.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ assignedToId: 'user-1', status: 'CONFIRMED' }),
+      }),
+    );
+  });
+
+  it('rejects an invalid status transition', async () => {
+    prisma.calendarEvent.findFirst.mockResolvedValueOnce({
+      id: 'ev-1',
+      tenantId: 'tenant-a',
+      status: 'COMPLETED',
+      startsAt: new Date('2026-11-27T10:00:00.000Z'),
+      endsAt: new Date('2026-11-27T11:00:00.000Z'),
+      travelMinutes: 0,
+      assignedToId: null,
+      cancelledAt: null,
+    });
+    await expect(
+      service.update('tenant-a', 'ev-1', { status: 'CONFIRMED' } as never),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('cancels preserving history instead of hard delete', async () => {
+    prisma.calendarEvent.findFirst.mockResolvedValueOnce({
+      id: 'ev-1',
+      tenantId: 'tenant-a',
+      status: 'CONFIRMED',
+    });
+    const row = await service.remove('tenant-a', 'ev-1', 'user-1');
+    expect(prisma.calendarEvent.delete).not.toHaveBeenCalled();
+    expect(row.status).toBe('CANCELLED');
+    expect(row.cancelledAt).toBeInstanceOf(Date);
+    expect(row.updatedById).toBe('user-1');
   });
 });

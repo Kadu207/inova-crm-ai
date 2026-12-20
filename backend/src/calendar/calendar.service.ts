@@ -1,10 +1,12 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { CalendarEventStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateCalendarEventDto, UpdateCalendarEventDto } from './dto/calendar.dto';
 
@@ -16,6 +18,39 @@ type TokenResponse = {
   expires_in?: number;
 };
 
+/** Statuses that occupy the technician's agenda (block other appointments). */
+const OCCUPYING_STATUSES: CalendarEventStatus[] = [
+  CalendarEventStatus.REQUESTED,
+  CalendarEventStatus.CONFIRMED,
+  CalendarEventStatus.EN_ROUTE,
+  CalendarEventStatus.IN_PROGRESS,
+];
+
+/** Allowed status transitions for a technical-service appointment. */
+const STATUS_TRANSITIONS: Record<CalendarEventStatus, CalendarEventStatus[]> = {
+  REQUESTED: [CalendarEventStatus.CONFIRMED, CalendarEventStatus.CANCELLED],
+  CONFIRMED: [
+    CalendarEventStatus.EN_ROUTE,
+    CalendarEventStatus.IN_PROGRESS,
+    CalendarEventStatus.COMPLETED,
+    CalendarEventStatus.CANCELLED,
+  ],
+  EN_ROUTE: [
+    CalendarEventStatus.IN_PROGRESS,
+    CalendarEventStatus.COMPLETED,
+    CalendarEventStatus.CANCELLED,
+  ],
+  IN_PROGRESS: [CalendarEventStatus.COMPLETED, CalendarEventStatus.CANCELLED],
+  COMPLETED: [],
+  // Reopening a cancelled appointment goes back to requested/confirmed.
+  CANCELLED: [CalendarEventStatus.REQUESTED, CalendarEventStatus.CONFIRMED],
+};
+
+export interface ListCalendarEventsFilters {
+  assignedToId?: string;
+  status?: CalendarEventStatus;
+}
+
 @Injectable()
 export class CalendarService {
   constructor(
@@ -23,11 +58,46 @@ export class CalendarService {
     private readonly config: ConfigService,
   ) {}
 
-  async list(tenantId: string, fromIso?: string, toIso?: string) {
+  async list(
+    tenantId: string,
+    fromIso?: string,
+    toIso?: string,
+    filters: ListCalendarEventsFilters = {},
+  ) {
     const from = fromIso ? new Date(fromIso) : startOfWeek(new Date());
     const to = toIso ? new Date(toIso) : endOfWeek(from);
+    if (filters.status && !Object.values(CalendarEventStatus).includes(filters.status)) {
+      throw new BadRequestException(`Invalid status filter: ${filters.status}`);
+    }
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to <= from) {
+      throw new BadRequestException('Invalid period: "to" must be after "from"');
+    }
     const events = await this.prisma.calendarEvent.findMany({
-      where: { tenantId, startsAt: { gte: from, lte: to } },
+      where: {
+        tenantId,
+        // Overlap with the window, so a long event that started before
+        // the window still shows up.
+        startsAt: { lt: to },
+        endsAt: { gt: from },
+        ...(filters.assignedToId ? { assignedToId: filters.assignedToId } : {}),
+        ...(filters.status ? { status: filters.status } : {}),
+      },
+      include: {
+        assignedTo: { select: { id: true, name: true } },
+        lead: {
+          select: {
+            id: true,
+            title: true,
+            contact: { select: { id: true, name: true, phone: true } },
+          },
+        },
+        conversation: {
+          select: {
+            id: true,
+            contact: { select: { id: true, name: true, phone: true } },
+          },
+        },
+      },
       orderBy: { startsAt: 'asc' },
     });
     const tasks = await this.prisma.task.findMany({
@@ -35,6 +105,7 @@ export class CalendarService {
         tenantId,
         deletedAt: null,
         dueDate: { gte: from, lte: to },
+        ...(filters.assignedToId ? { assignedToId: filters.assignedToId } : {}),
       },
       select: { id: true, title: true, dueDate: true, status: true },
     });
@@ -53,41 +124,238 @@ export class CalendarService {
     return { from, to, events, tasks: taskItems };
   }
 
-  async create(tenantId: string, dto: CreateCalendarEventDto) {
+  async create(tenantId: string, dto: CreateCalendarEventDto, actorUserId?: string) {
+    const startsAt = new Date(dto.startsAt);
+    const endsAt = new Date(dto.endsAt);
+    this.assertValidRange(startsAt, endsAt);
+    await this.assertReferencesBelongToTenant(tenantId, dto);
+    const status = dto.status ?? CalendarEventStatus.CONFIRMED;
+    const travelMinutes = dto.travelMinutes ?? 0;
+    if (dto.assignedToId && OCCUPYING_STATUSES.includes(status)) {
+      await this.assertNoConflict(tenantId, {
+        assignedToId: dto.assignedToId,
+        startsAt,
+        endsAt,
+        travelMinutes,
+      });
+    }
+    const actorId = await this.resolveActorId(tenantId, actorUserId);
     return this.prisma.calendarEvent.create({
       data: {
         tenantId,
         title: dto.title.trim(),
-        startsAt: new Date(dto.startsAt),
-        endsAt: new Date(dto.endsAt),
+        startsAt,
+        endsAt,
         allDay: dto.allDay ?? false,
         type: dto.type ?? 'meeting',
+        status,
+        serviceType: dto.serviceType,
+        priority: dto.priority,
+        address: dto.address?.trim() || undefined,
+        travelMinutes,
         notes: dto.notes,
+        assignedToId: dto.assignedToId,
         conversationId: dto.conversationId,
         leadId: dto.leadId,
+        taskId: dto.taskId,
         provider: 'crm',
+        createdById: actorId,
+        updatedById: actorId,
+        cancelledAt: status === CalendarEventStatus.CANCELLED ? new Date() : undefined,
       },
     });
   }
 
-  async update(tenantId: string, id: string, dto: UpdateCalendarEventDto) {
+  async update(tenantId: string, id: string, dto: UpdateCalendarEventDto, actorUserId?: string) {
     const existing = await this.prisma.calendarEvent.findFirst({ where: { id, tenantId } });
     if (!existing) throw new NotFoundException(`Event ${id} not found`);
+
+    const startsAt = dto.startsAt ? new Date(dto.startsAt) : existing.startsAt;
+    const endsAt = dto.endsAt ? new Date(dto.endsAt) : existing.endsAt;
+    this.assertValidRange(startsAt, endsAt);
+    await this.assertReferencesBelongToTenant(tenantId, dto);
+
+    const status = dto.status ?? existing.status;
+    if (dto.status && dto.status !== existing.status) {
+      const allowed = STATUS_TRANSITIONS[existing.status as CalendarEventStatus] ?? [];
+      if (!allowed.includes(dto.status)) {
+        throw new BadRequestException(
+          `Invalid status transition: ${existing.status} -> ${dto.status}`,
+        );
+      }
+    }
+    const assignedToId = dto.assignedToId === undefined ? existing.assignedToId : dto.assignedToId;
+    const travelMinutes = dto.travelMinutes ?? existing.travelMinutes;
+    if (assignedToId && OCCUPYING_STATUSES.includes(status)) {
+      await this.assertNoConflict(tenantId, {
+        assignedToId,
+        startsAt,
+        endsAt,
+        travelMinutes,
+        excludeEventId: id,
+      });
+    }
+    const actorId = await this.resolveActorId(tenantId, actorUserId);
     return this.prisma.calendarEvent.update({
       where: { id },
       data: {
         title: dto.title?.trim(),
-        startsAt: dto.startsAt ? new Date(dto.startsAt) : undefined,
-        endsAt: dto.endsAt ? new Date(dto.endsAt) : undefined,
+        startsAt: dto.startsAt ? startsAt : undefined,
+        endsAt: dto.endsAt ? endsAt : undefined,
+        allDay: dto.allDay,
+        type: dto.type,
+        status: dto.status,
+        serviceType: dto.serviceType,
+        priority: dto.priority,
+        address: dto.address === undefined ? undefined : dto.address?.trim() || null,
+        travelMinutes: dto.travelMinutes,
         notes: dto.notes,
+        assignedToId: dto.assignedToId,
+        conversationId: dto.conversationId,
+        leadId: dto.leadId,
+        taskId: dto.taskId,
+        cancelledAt:
+          status === CalendarEventStatus.CANCELLED
+            ? (existing.cancelledAt ?? new Date())
+            : status !== existing.status
+              ? null
+              : undefined,
+        updatedById: actorId,
       },
     });
   }
 
-  async remove(tenantId: string, id: string) {
+  /**
+   * Cancelling preserves history: the event stays with status CANCELLED
+   * and cancelledAt set, instead of a hard delete. Idempotent.
+   */
+  async remove(tenantId: string, id: string, actorUserId?: string) {
     const existing = await this.prisma.calendarEvent.findFirst({ where: { id, tenantId } });
     if (!existing) throw new NotFoundException(`Event ${id} not found`);
-    await this.prisma.calendarEvent.delete({ where: { id } });
+    if (existing.status === CalendarEventStatus.CANCELLED) return existing;
+    if (existing.status === CalendarEventStatus.COMPLETED) {
+      throw new BadRequestException('A completed appointment cannot be cancelled');
+    }
+    const actorId = await this.resolveActorId(tenantId, actorUserId);
+    return this.prisma.calendarEvent.update({
+      where: { id },
+      data: {
+        status: CalendarEventStatus.CANCELLED,
+        cancelledAt: new Date(),
+        updatedById: actorId,
+      },
+    });
+  }
+
+  private assertValidRange(startsAt: Date, endsAt: Date) {
+    if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime())) {
+      throw new BadRequestException('startsAt and endsAt must be valid dates');
+    }
+    if (endsAt <= startsAt) {
+      throw new BadRequestException('endsAt must be after startsAt');
+    }
+  }
+
+  /** Every referenced record must exist and belong to the same tenant. */
+  private async assertReferencesBelongToTenant(
+    tenantId: string,
+    refs: {
+      assignedToId?: string | null;
+      conversationId?: string | null;
+      leadId?: string | null;
+      taskId?: string | null;
+    },
+  ) {
+    if (refs.assignedToId) {
+      const user = await this.prisma.user.findFirst({
+        where: { id: refs.assignedToId, tenantId },
+        select: { id: true },
+      });
+      if (!user) throw new BadRequestException('assignedToId does not belong to this tenant');
+    }
+    if (refs.conversationId) {
+      const conversation = await this.prisma.conversation.findFirst({
+        where: { id: refs.conversationId, tenantId },
+        select: { id: true },
+      });
+      if (!conversation) {
+        throw new BadRequestException('conversationId does not belong to this tenant');
+      }
+    }
+    if (refs.leadId) {
+      const lead = await this.prisma.lead.findFirst({
+        where: { id: refs.leadId, tenantId, deletedAt: null },
+        select: { id: true },
+      });
+      if (!lead) throw new BadRequestException('leadId does not belong to this tenant');
+    }
+    if (refs.taskId) {
+      const task = await this.prisma.task.findFirst({
+        where: { id: refs.taskId, tenantId, deletedAt: null },
+        select: { id: true },
+      });
+      if (!task) throw new BadRequestException('taskId does not belong to this tenant');
+    }
+  }
+
+  /**
+   * A technician cannot have two occupying appointments whose occupied
+   * windows overlap. The occupied window starts travelMinutes before
+   * startsAt (travel to reach the client) and ends at endsAt, so the
+   * next appointment's travel cannot overlap the previous one.
+   * Cancelled/completed appointments do not block. BLOCK service type
+   * counts as occupation like any other occupying status.
+   */
+  private async assertNoConflict(
+    tenantId: string,
+    candidate: {
+      assignedToId: string;
+      startsAt: Date;
+      endsAt: Date;
+      travelMinutes: number;
+      excludeEventId?: string;
+    },
+  ) {
+    const occupiedFrom = new Date(candidate.startsAt.getTime() - candidate.travelMinutes * 60_000);
+    // Broad window: any event that could overlap once its own travel
+    // buffer (max 1440 minutes) is applied.
+    const searchFrom = new Date(occupiedFrom.getTime() - 1440 * 60_000);
+    const others = await this.prisma.calendarEvent.findMany({
+      where: {
+        tenantId,
+        assignedToId: candidate.assignedToId,
+        status: { in: OCCUPYING_STATUSES },
+        startsAt: { lt: candidate.endsAt },
+        endsAt: { gt: searchFrom },
+        ...(candidate.excludeEventId ? { id: { not: candidate.excludeEventId } } : {}),
+      },
+      select: { id: true, title: true, startsAt: true, endsAt: true, travelMinutes: true },
+    });
+    const conflict = others.find((other) => {
+      const otherFrom = other.startsAt.getTime() - other.travelMinutes * 60_000;
+      return (
+        otherFrom < candidate.endsAt.getTime() && occupiedFrom.getTime() < other.endsAt.getTime()
+      );
+    });
+    if (conflict) {
+      throw new ConflictException(
+        `Technician already has an appointment overlapping this time: "${conflict.title}" ` +
+          `(${conflict.startsAt.toISOString()} - ${conflict.endsAt.toISOString()})`,
+      );
+    }
+  }
+
+  /** Audit actor only when it is a real user of the tenant (FK safety). */
+  private async resolveActorId(
+    tenantId: string,
+    actorUserId?: string,
+  ): Promise<string | undefined> {
+    if (!actorUserId) return undefined;
+    const user = await this.prisma.user.findFirst({
+      where: { id: actorUserId, tenantId },
+      select: { id: true },
+    });
+    return user?.id;
   }
 
   connectUrl(provider: string): { url: string } {
