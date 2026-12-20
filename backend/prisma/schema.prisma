@@ -69,6 +69,25 @@ enum TaskPriority {
   URGENT
 }
 
+enum CalendarEventStatus {
+  REQUESTED
+  CONFIRMED
+  EN_ROUTE
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum CalendarServiceType {
+  INSTALLATION
+  MAINTENANCE
+  TECHNICAL_VISIT
+  QUOTE
+  FOLLOW_UP
+  BLOCK
+  OTHER
+}
+
 enum ConversationStatus {
   OPEN
   PENDING
@@ -215,6 +234,9 @@ model User {
   assignedLeads         Lead[]         @relation("LeadAssignee")
   assignedOpportunities Opportunity[]  @relation("OpportunityAssignee")
   assignedTasks         Task[]         @relation("TaskAssignee")
+  assignedCalendarEvents CalendarEvent[] @relation("CalendarEventAssignee")
+  createdCalendarEvents  CalendarEvent[] @relation("CalendarEventCreatedBy")
+  updatedCalendarEvents  CalendarEvent[] @relation("CalendarEventUpdatedBy")
   auditLogs             AuditLog[]
 
   createdCompanies      Company[]      @relation("CompanyCreatedBy")
@@ -343,8 +365,9 @@ model Lead {
   assignedTo    User?          @relation("LeadAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
   createdBy     User?          @relation("LeadCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   updatedBy     User?          @relation("LeadUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
-  opportunities Opportunity[]
-  conversations Conversation[]
+  opportunities  Opportunity[]
+  conversations  Conversation[]
+  calendarEvents CalendarEvent[]
 
   @@index([tenantId])
   @@index([tenantId, status])
@@ -471,6 +494,7 @@ model Task {
   assignedTo  User?        @relation("TaskAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
   createdBy   User?        @relation("TaskCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   updatedBy   User?        @relation("TaskUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  calendarEvents CalendarEvent[]
 
   @@index([tenantId])
   @@index([tenantId, status])
@@ -556,31 +580,48 @@ model Conversation {
 
 /// Spec 036/037 — native agenda + external calendar mirror
 model CalendarEvent {
-  id             String    @id @default(cuid())
-  tenantId       String    @map("tenant_id")
+  id             String              @id @default(cuid())
+  tenantId       String              @map("tenant_id")
   title          String
-  startsAt       DateTime  @map("starts_at")
-  endsAt         DateTime  @map("ends_at")
-  allDay         Boolean   @default(false) @map("all_day")
+  startsAt       DateTime            @map("starts_at")
+  endsAt         DateTime            @map("ends_at")
+  allDay         Boolean             @default(false) @map("all_day")
   /// meeting | follow_up | task
-  type           String    @default("meeting")
+  type           String              @default("meeting")
+  /// Technical-service lifecycle (agenda fase 1). Existing and synced
+  /// events default to CONFIRMED so current behaviour is unchanged.
+  status         CalendarEventStatus @default(CONFIRMED)
+  serviceType    CalendarServiceType? @map("service_type")
+  priority       TaskPriority        @default(MEDIUM)
+  address        String?
+  travelMinutes  Int                 @default(0) @map("travel_minutes")
   notes          String?
-  assignedToId   String?   @map("assigned_to_id")
-  conversationId String?   @map("conversation_id")
-  leadId         String?   @map("lead_id")
-  taskId         String?   @map("task_id")
+  assignedToId   String?             @map("assigned_to_id")
+  conversationId String?             @map("conversation_id")
+  leadId         String?             @map("lead_id")
+  taskId         String?             @map("task_id")
   /// google | outlook | crm
-  provider       String    @default("crm")
-  externalId     String?   @map("external_id")
-  createdAt      DateTime  @default(now()) @map("created_at")
-  updatedAt      DateTime  @updatedAt @map("updated_at")
+  provider       String              @default("crm")
+  externalId     String?             @map("external_id")
+  createdById    String?             @map("created_by_id")
+  updatedById    String?             @map("updated_by_id")
+  cancelledAt    DateTime?           @map("cancelled_at")
+  createdAt      DateTime            @default(now()) @map("created_at")
+  updatedAt      DateTime            @updatedAt @map("updated_at")
 
   tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  lead         Lead?         @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  task         Task?         @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  assignedTo   User?         @relation("CalendarEventAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  createdBy    User?         @relation("CalendarEventCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy    User?         @relation("CalendarEventUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
 
   @@unique([tenantId, provider, externalId])
   @@index([tenantId])
   @@index([tenantId, startsAt])
+  @@index([tenantId, assignedToId, startsAt])
+  @@index([tenantId, status])
   @@map("calendar_events")
 }
 
@@ -839,3 +880,4 @@ model CustomFieldDefinition {
   @@index([tenantId])
   @@map("custom_field_definitions")
 }
+
