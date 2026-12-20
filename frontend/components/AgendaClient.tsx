@@ -6,6 +6,7 @@ import { ErrorState } from '@/components/ErrorState';
 import { LoadingState } from '@/components/LoadingState';
 import { PageHeader } from '@/components/PageHeader';
 import { apiFetch } from '@/lib/api';
+import { parseAgendaLinkContext, type AgendaLinkContext } from '@/lib/agenda-link';
 
 type EventStatus =
   'REQUESTED' | 'CONFIRMED' | 'EN_ROUTE' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
@@ -164,6 +165,7 @@ export function AgendaClient() {
   const [selected, setSelected] = useState<AgendaEvent | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [linkContext, setLinkContext] = useState<AgendaLinkContext | null>(null);
   const [saving, setSaving] = useState(false);
 
   const range = useMemo(() => {
@@ -219,6 +221,19 @@ export function AgendaClient() {
     });
   }, []);
 
+  // Criação a partir de /atendimento ou do lead: vínculos e título vêm
+  // por query params (ver lib/agenda-link). Só pré-preenche; quem salva
+  // continua sendo o formulário/API da agenda.
+  useEffect(() => {
+    const context = parseAgendaLinkContext(window.location.search);
+    if (!context.conversationId && !context.leadId) return;
+    setLinkContext(context);
+    if (context.title) {
+      setForm((current) => (current.title ? current : { ...current, title: context.title! }));
+    }
+    setNotice('Atendimento vinculado ao cliente abaixo. Escolha data, técnico e salve.');
+  }, []);
+
   const days = Array.from({ length: 7 }, (_, index) => {
     const day = new Date(anchor);
     day.setDate(day.getDate() + index);
@@ -241,6 +256,7 @@ export function AgendaClient() {
       Math.round((new Date(item.endsAt).getTime() - new Date(item.startsAt).getTime()) / 60000),
     );
     setEditingId(item.id);
+    setLinkContext(null);
     setSelected(item);
     setForm({
       title: item.title,
@@ -258,6 +274,7 @@ export function AgendaClient() {
 
   function resetForm() {
     setEditingId(null);
+    setLinkContext(null);
     setForm(EMPTY_FORM);
   }
 
@@ -282,7 +299,13 @@ export function AgendaClient() {
       ? await apiFetch(`/calendar/events/${editingId}`, { method: 'PATCH', body })
       : await apiFetch('/calendar/events', {
           method: 'POST',
-          body: { ...body, serviceType: form.serviceType || undefined, type: 'meeting' },
+          body: {
+            ...body,
+            serviceType: form.serviceType || undefined,
+            type: 'meeting',
+            conversationId: linkContext?.conversationId ?? undefined,
+            leadId: linkContext?.leadId ?? undefined,
+          },
         });
     setSaving(false);
     if (!result.ok) {
@@ -436,6 +459,23 @@ export function AgendaClient() {
         <h2 className="mb-3 text-sm font-medium text-bone">
           {editingId ? 'Editar atendimento' : 'Novo atendimento'}
         </h2>
+        {!editingId && linkContext ? (
+          <p className="mb-3 text-xs text-faint">
+            Cliente vinculado:{' '}
+            <span className="text-bone">
+              {linkContext.client || linkContext.title || 'conversa/lead selecionado'}
+            </span>
+            {linkContext.conversationId ? ' · origem: conversa' : ''}
+            {linkContext.leadId ? ' · origem: lead' : ''}{' '}
+            <button
+              type="button"
+              className="text-flame underline"
+              onClick={() => setLinkContext(null)}
+            >
+              Limpar vínculo
+            </button>
+          </p>
+        ) : null}
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
           <input
             className="input-field sm:col-span-2"
