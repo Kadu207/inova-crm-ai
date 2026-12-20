@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { EmptyState } from '@/components/EmptyState';
 import { EntityCard } from '@/components/EntityCard';
@@ -8,6 +9,7 @@ import { LoadingState } from '@/components/LoadingState';
 import { PageHeader } from '@/components/PageHeader';
 import { StatusBadge } from '@/components/StatusBadge';
 import { apiFetch } from '@/lib/api';
+import { buildAgendaHref } from '@/lib/agenda-link';
 
 const CHATWOOT_URL = process.env.NEXT_PUBLIC_CHATWOOT_URL ?? 'https://chat-crm.inovatitech.com.br';
 
@@ -503,6 +505,21 @@ export function AtendimentoClient() {
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
+                    <Link
+                      href={buildAgendaHref({
+                        conversationId: detail.id,
+                        leadId: detail.lead?.id,
+                        title: `Atendimento — ${
+                          detail.contact?.name || detail.lead?.title || 'cliente'
+                        }`,
+                        client: [detail.contact?.name, contactMeta(detail.contact)]
+                          .filter(Boolean)
+                          .join(' · '),
+                      })}
+                      className="btn-ghost px-2 py-1 text-xs"
+                    >
+                      Agendar atendimento
+                    </Link>
                     <button
                       type="button"
                       className="btn-ghost px-2 py-1 text-xs"

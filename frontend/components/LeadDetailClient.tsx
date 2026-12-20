@@ -12,6 +12,7 @@ import { RelatedListSection } from '@/components/RelatedListSection';
 import { leadStatusTone, StatusBadge } from '@/components/StatusBadge';
 import { SystemAuditFields } from '@/components/SystemAuditFields';
 import { apiFetch } from '@/lib/api';
+import { buildAgendaHref } from '@/lib/agenda-link';
 
 function formatDate(value: string): string {
   const d = new Date(value);
@@ -160,6 +161,16 @@ export function LeadDetailClient() {
           <div className="flex flex-col gap-2 sm:flex-row">
             <Link href="/leads" className="btn-ghost">
               Voltar
+            </Link>
+            <Link
+              href={buildAgendaHref({
+                leadId: lead.id,
+                title: `Atendimento — ${lead.title}`,
+                client: lead.title,
+              })}
+              className="btn-ghost"
+            >
+              Agendar atendimento
             </Link>
             <button
               type="button"
