@@ -20,7 +20,8 @@ import {
   UpdateCalendarEventDto,
 } from './dto/calendar.dto';
 import { CurrentUser, TenantId } from '../common/decorators/tenant.decorator';
-import { JwtPayload, Roles } from '../common/constants';
+import { JwtPayload, Public, Roles } from '../common/constants';
+import { Throttle } from '@nestjs/throttler';
 
 @ApiTags('calendar')
 @ApiBearerAuth()
@@ -70,6 +71,19 @@ export class CalendarController {
   @ApiOperation({ summary: 'Update public-availability configuration (phase 2)' })
   updateAvailabilityConfig(@TenantId() tenantId: string, @Body() dto: UpdateAvailabilityConfigDto) {
     return this.calendar.updateAvailabilityConfig(tenantId, dto);
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Header('Cache-Control', 'public, max-age=60')
+  @Get('public/availability')
+  @ApiOperation({ summary: 'Public free slots only (phase 2); no event data' })
+  publicAvailability(
+    @Query('tenant') tenant = 'inova',
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.calendar.publicAvailability(tenant, from, to);
   }
 
   @Post('events')
