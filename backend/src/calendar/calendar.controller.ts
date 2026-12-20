@@ -1,10 +1,22 @@
-import { Body, Controller, Delete, Get, Header, Param, Patch, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Header,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Query,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CalendarEventStatus, UserRole } from '@prisma/client';
 import { CalendarService } from './calendar.service';
 import {
   CreateCalendarEventDto,
   ExchangeCalendarCodeDto,
+  UpdateAvailabilityConfigDto,
   UpdateCalendarEventDto,
 } from './dto/calendar.dto';
 import { CurrentUser, TenantId } from '../common/decorators/tenant.decorator';
@@ -45,6 +57,19 @@ export class CalendarController {
   @ApiOperation({ summary: 'Technicians selectable in the agenda (id, name, role)' })
   technicians(@TenantId() tenantId: string) {
     return this.calendar.technicians(tenantId);
+  }
+
+  @Get('availability-config')
+  @ApiOperation({ summary: 'Public-availability configuration (phase 2)' })
+  availabilityConfig(@TenantId() tenantId: string) {
+    return this.calendar.getAvailabilityConfig(tenantId);
+  }
+
+  @Put('availability-config')
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
+  @ApiOperation({ summary: 'Update public-availability configuration (phase 2)' })
+  updateAvailabilityConfig(@TenantId() tenantId: string, @Body() dto: UpdateAvailabilityConfigDto) {
+    return this.calendar.updateAvailabilityConfig(tenantId, dto);
   }
 
   @Post('events')

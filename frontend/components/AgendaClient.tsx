@@ -50,6 +50,21 @@ type AgendaPayload = {
 
 type Technician = { id: string; name: string; role?: string };
 
+type AvailabilityWindow = { weekday: number; start: string; end: string };
+type AvailabilityConfig = {
+  timezone: string;
+  windows: AvailabilityWindow[];
+  durationMinutes: number;
+  travelMinutes: number;
+  minNoticeHours: number;
+  horizonDays: number;
+  retentionHours: number;
+  bookingMode: 'REQUEST' | 'DIRECT';
+  technicianIds: string[];
+};
+
+const WEEKDAY_LABEL = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+
 const STATUS_LABEL: Record<EventStatus, string> = {
   REQUESTED: 'Solicitado',
   CONFIRMED: 'Confirmado',
@@ -168,6 +183,8 @@ export function AgendaClient() {
   const [linkContext, setLinkContext] = useState<AgendaLinkContext | null>(null);
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [availability, setAvailability] = useState<AvailabilityConfig | null>(null);
+  const [savingAvailability, setSavingAvailability] = useState(false);
 
   const range = useMemo(() => {
     const from = new Date(anchor);
@@ -205,6 +222,12 @@ export function AgendaClient() {
   useEffect(() => {
     void apiFetch<Technician[]>('/calendar/technicians').then((result) => {
       if (result.ok && Array.isArray(result.data)) setTechnicians(result.data);
+    });
+  }, []);
+
+  useEffect(() => {
+    void apiFetch<AvailabilityConfig>('/calendar/availability-config').then((result) => {
+      if (result.ok) setAvailability(result.data);
     });
   }, []);
 
@@ -359,6 +382,37 @@ export function AgendaClient() {
     setNotice('CSV exportado com os filtros atuais.');
   }
 
+  async function saveAvailability() {
+    if (!availability || savingAvailability) return;
+    setSavingAvailability(true);
+    const result = await apiFetch<AvailabilityConfig>('/calendar/availability-config', {
+      method: 'PUT',
+      body: availability,
+    });
+    setSavingAvailability(false);
+    if (!result.ok) {
+      setNotice(result.error.message);
+      return;
+    }
+    setAvailability(result.data);
+    setNotice('Configuração de disponibilidade salva.');
+  }
+
+  function patchWindow(weekday: number, patch: Partial<AvailabilityWindow> | null) {
+    if (!availability) return;
+    const windows = availability.windows.filter((w) => w.weekday !== weekday);
+    if (patch) {
+      const current = availability.windows.find((w) => w.weekday === weekday) ?? {
+        weekday,
+        start: '08:00',
+        end: '18:30',
+      };
+      windows.push({ ...current, ...patch, weekday });
+    }
+    windows.sort((a, b) => a.weekday - b.weekday);
+    setAvailability({ ...availability, windows });
+  }
+
   async function connect(provider: 'google' | 'outlook') {
     const result = await apiFetch<{ url: string }>(`/calendar/connect/${provider}`);
     if (!result.ok) {
@@ -488,6 +542,121 @@ export function AgendaClient() {
           {exporting ? 'Exportando…' : 'Exportar CSV'}
         </button>
       </div>
+
+      {availability ? (
+        <details className="card-panel mb-4">
+          <summary className="cursor-pointer text-sm font-medium text-bone">
+            Disponibilidade pública (página de horários livres)
+          </summary>
+          <p className="mb-3 mt-2 text-xs text-faint">
+            Regras que a página pública vai usar. Padrão: solicitação com a sua confirmação.
+          </p>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {WEEKDAY_LABEL.map((label, weekday) => {
+              const window = availability.windows.find((w) => w.weekday === weekday);
+              return (
+                <div key={weekday} className="flex items-center gap-2 text-xs text-faint">
+                  <label className="flex w-20 items-center gap-1">
+                    <input
+                      type="checkbox"
+                      checked={!!window}
+                      onChange={(event) => patchWindow(weekday, event.target.checked ? {} : null)}
+                    />
+                    {label}
+                  </label>
+                  <input
+                    className="input-field w-auto"
+                    type="time"
+                    aria-label={`${label} início`}
+                    disabled={!window}
+                    value={window?.start ?? '08:00'}
+                    onChange={(event) => patchWindow(weekday, { start: event.target.value })}
+                  />
+                  <input
+                    className="input-field w-auto"
+                    type="time"
+                    aria-label={`${label} fim`}
+                    disabled={!window}
+                    value={window?.end ?? '18:30'}
+                    onChange={(event) => patchWindow(weekday, { end: event.target.value })}
+                  />
+                </div>
+              );
+            })}
+          </div>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+            {(
+              [
+                ['durationMinutes', 'Duração padrão (min)'],
+                ['travelMinutes', 'Folga/deslocamento (min)'],
+                ['minNoticeHours', 'Antecedência mínima (h)'],
+                ['horizonDays', 'Horizonte (dias)'],
+                ['retentionHours', 'Retenção da solicitação (h)'],
+              ] as const
+            ).map(([field, label]) => (
+              <label key={field} className="text-xs text-faint">
+                {label}
+                <input
+                  className="input-field"
+                  type="number"
+                  value={availability[field]}
+                  onChange={(event) =>
+                    setAvailability({ ...availability, [field]: Number(event.target.value) })
+                  }
+                />
+              </label>
+            ))}
+          </div>
+          <div className="mt-3 flex flex-wrap items-end gap-3">
+            <label className="text-xs text-faint">
+              Modo de reserva
+              <select
+                className="input-field"
+                value={availability.bookingMode}
+                onChange={(event) =>
+                  setAvailability({
+                    ...availability,
+                    bookingMode: event.target.value as AvailabilityConfig['bookingMode'],
+                  })
+                }
+              >
+                <option value="REQUEST">Solicitação (eu confirmo)</option>
+                <option value="DIRECT">Reserva direta</option>
+              </select>
+            </label>
+            <div className="text-xs text-faint">
+              Técnicos participantes
+              <div className="mt-1 flex flex-wrap gap-3">
+                {technicians.map((tech) => (
+                  <label key={tech.id} className="flex items-center gap-1">
+                    <input
+                      type="checkbox"
+                      checked={availability.technicianIds.includes(tech.id)}
+                      onChange={(event) =>
+                        setAvailability({
+                          ...availability,
+                          technicianIds: event.target.checked
+                            ? [...availability.technicianIds, tech.id]
+                            : availability.technicianIds.filter((id) => id !== tech.id),
+                        })
+                      }
+                    />
+                    {tech.name}
+                  </label>
+                ))}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn-ghost text-xs"
+              disabled={savingAvailability}
+              onClick={() => void saveAvailability()}
+            >
+              {savingAvailability ? 'Salvando…' : 'Salvar disponibilidade'}
+            </button>
+          </div>
+        </details>
+      ) : null}
 
       <section className="card-panel mb-4">
         <h2 className="mb-3 text-sm font-medium text-bone">

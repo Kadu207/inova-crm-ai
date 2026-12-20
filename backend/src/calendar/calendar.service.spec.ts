@@ -21,6 +21,10 @@ describe('CalendarService', () => {
     lead: { findFirst: jest.fn().mockResolvedValue({ id: 'lead-1' }) },
     conversation: { findFirst: jest.fn().mockResolvedValue({ id: 'conv-1' }) },
     calendarAccount: { findMany: jest.fn(), upsert: jest.fn() },
+    tenantConfig: {
+      findUnique: jest.fn().mockResolvedValue(null),
+      upsert: jest.fn().mockResolvedValue({}),
+    },
   };
   const config = { get: jest.fn().mockReturnValue(undefined) };
   const service = new CalendarService(prisma as never, config as never);
@@ -263,6 +267,62 @@ describe('CalendarService', () => {
       where: { tenantId: 'tenant-a' },
       select: { id: true, name: true, role: true },
       orderBy: { name: 'asc' },
+    });
+  });
+
+  describe('availability config (phase 2)', () => {
+    it('returns Carlos defaults when never configured', async () => {
+      const config = await service.getAvailabilityConfig('tenant-a');
+      expect(config).toMatchObject({
+        timezone: 'America/Sao_Paulo',
+        durationMinutes: 60,
+        travelMinutes: 20,
+        minNoticeHours: 4,
+        horizonDays: 14,
+        retentionHours: 24,
+        bookingMode: 'REQUEST',
+        technicianIds: [],
+      });
+      expect(config.windows).toContainEqual({ weekday: 1, start: '08:00', end: '18:30' });
+      expect(config.windows).toContainEqual({ weekday: 6, start: '08:30', end: '12:30' });
+      expect(config.windows.some((w) => w.weekday === 0)).toBe(false);
+    });
+
+    it('saves a partial update merged over defaults, scoped by tenant', async () => {
+      prisma.user.findMany.mockResolvedValue([{ id: 'user-1' }, { id: 'user-2' }]);
+      const config = await service.updateAvailabilityConfig('tenant-a', {
+        travelMinutes: 30,
+        technicianIds: ['user-1', 'user-2'],
+      });
+      expect(config.travelMinutes).toBe(30);
+      expect(config.durationMinutes).toBe(60);
+      expect(prisma.tenantConfig.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { tenantId_key: { tenantId: 'tenant-a', key: 'agendaAvailability' } },
+        }),
+      );
+    });
+
+    it('rejects invalid window and out-of-range values', async () => {
+      await expect(
+        service.updateAvailabilityConfig('tenant-a', {
+          windows: [{ weekday: 1, start: '18:30', end: '08:00' }],
+        }),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        service.updateAvailabilityConfig('tenant-a', { travelMinutes: 999 }),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        service.updateAvailabilityConfig('tenant-a', { bookingMode: 'AUTO' as never }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('rejects technician from another tenant', async () => {
+      prisma.user.findMany.mockResolvedValue([{ id: 'user-1' }]);
+      await expect(
+        service.updateAvailabilityConfig('tenant-a', { technicianIds: ['user-1', 'outsider'] }),
+      ).rejects.toThrow(BadRequestException);
+      expect(prisma.tenantConfig.upsert).not.toHaveBeenCalled();
     });
   });
 });

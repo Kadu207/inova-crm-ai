@@ -1,7 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { CalendarEventStatus, CalendarServiceType, TaskPriority } from '@prisma/client';
 import {
+  IsArray,
   IsBoolean,
+  IsIn,
   IsEnum,
   IsISO8601,
   IsInt,
@@ -183,4 +185,57 @@ export class ExchangeCalendarCodeDto {
   @ApiProperty()
   @IsString()
   code!: string;
+}
+
+export class UpdateAvailabilityConfigDto {
+  @ApiPropertyOptional({ description: 'Weekly windows [{weekday 0-6, start HH:mm, end HH:mm}]' })
+  @IsOptional()
+  @IsArray()
+  windows?: { weekday: number; start: string; end: string }[];
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(15)
+  @Max(480)
+  durationMinutes?: number;
+
+  @ApiPropertyOptional({ description: 'Travel/buffer minutes between appointments' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(240)
+  travelMinutes?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(168)
+  minNoticeHours?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(60)
+  horizonDays?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(168)
+  retentionHours?: number;
+
+  @ApiPropertyOptional({ enum: ['REQUEST', 'DIRECT'] })
+  @IsOptional()
+  @IsIn(['REQUEST', 'DIRECT'])
+  bookingMode?: 'REQUEST' | 'DIRECT';
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  technicianIds?: string[];
 }
