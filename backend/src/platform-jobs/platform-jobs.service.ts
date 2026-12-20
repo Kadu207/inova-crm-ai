@@ -1,16 +1,20 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
+import { CalendarService } from '../calendar/calendar.service';
 import { LgpdService } from '../lgpd/lgpd.service';
 import { OpportunitiesService } from '../opportunities/opportunities.service';
 import { RedisService } from '../redis/redis.service';
 
 const LOCK_SLA = 'crm:cron:sla';
 const LOCK_LGPD = 'crm:cron:lgpd';
+const LOCK_AGENDA_RETENTION = 'crm:cron:agenda-retention';
 /** Slightly under 1h so next hourly tick can acquire. */
 const LOCK_SLA_TTL_SEC = 50 * 60;
 /** Slightly under 24h so next daily tick can acquire. */
 const LOCK_LGPD_TTL_SEC = 23 * 60 * 60;
+/** Slightly under the 15min tick so the next run can acquire. */
+const LOCK_AGENDA_RETENTION_TTL_SEC = 10 * 60;
 
 @Injectable()
 export class PlatformJobsService {
@@ -22,6 +26,7 @@ export class PlatformJobsService {
     private readonly redis: RedisService,
     private readonly opportunities: OpportunitiesService,
     private readonly lgpd: LgpdService,
+    private readonly calendar: CalendarService,
   ) {
     const raw = this.config.get<string>('CRON_ENABLED', 'true');
     this.cronEnabled = raw !== 'false' && raw !== '0';
@@ -65,6 +70,31 @@ export class PlatformJobsService {
       this.logger.log(`LGPD purge cron finished: total=${total} cutoff=${result.cutoff}`);
     } catch (err) {
       this.logger.error('LGPD purge cron failed', err instanceof Error ? err.stack : err);
+    }
+  }
+  /** Expire public booking requests whose retention lapsed (phase 2). */
+  @Cron(process.env.CRON_AGENDA_RETENTION_EXPR || '*/15 * * * *')
+  async runAgendaRetentionExpiry(): Promise<void> {
+    if (!this.cronEnabled) {
+      return;
+    }
+    const acquired = await this.redis.tryAcquireLock(
+      LOCK_AGENDA_RETENTION,
+      LOCK_AGENDA_RETENTION_TTL_SEC,
+    );
+    if (!acquired) {
+      this.logger.debug('Agenda retention cron skipped — lock held by another instance');
+      return;
+    }
+    try {
+      const result = await this.calendar.expireStaleBookingRequests();
+      if (result.expired > 0) {
+        this.logger.log(
+          `Agenda retention cron finished: tenants=${result.tenants} expired=${result.expired}`,
+        );
+      }
+    } catch (err) {
+      this.logger.error('Agenda retention cron failed', err instanceof Error ? err.stack : err);
     }
   }
 }

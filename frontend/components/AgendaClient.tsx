@@ -30,6 +30,7 @@ type AgendaEvent = {
   notes?: string | null;
   assignedToId?: string | null;
   assignedTo?: { id: string; name: string } | null;
+  retentionExpiresAt?: string | null;
   lead?: {
     id: string;
     title: string;
@@ -183,6 +184,9 @@ export function AgendaClient() {
   const [linkContext, setLinkContext] = useState<AgendaLinkContext | null>(null);
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [confirmTech, setConfirmTech] = useState('');
+  const [confirmTravel, setConfirmTravel] = useState(20);
+  const [actingOnRequest, setActingOnRequest] = useState(false);
   const [availability, setAvailability] = useState<AvailabilityConfig | null>(null);
   const [savingAvailability, setSavingAvailability] = useState(false);
 
@@ -354,6 +358,46 @@ export function AgendaClient() {
     setNotice(`Status atualizado para ${STATUS_LABEL[status].toLowerCase()}.`);
     setSelected(null);
     if (editingId === item.id) resetForm();
+    await load();
+  }
+
+  function selectItem(item: AgendaEvent) {
+    setSelected(item);
+    setConfirmTech(item.assignedToId ?? item.assignedTo?.id ?? '');
+    setConfirmTravel(item.travelMinutes ?? 20);
+  }
+
+  async function confirmRequest(item: AgendaEvent) {
+    if (!confirmTech || actingOnRequest) return;
+    setActingOnRequest(true);
+    const result = await apiFetch(`/calendar/events/${item.id}/confirm`, {
+      method: 'POST',
+      body: { assignedToId: confirmTech, travelMinutes: confirmTravel },
+    });
+    setActingOnRequest(false);
+    if (!result.ok) {
+      showError(result.error.status, result.error.message);
+      return;
+    }
+    setNotice('Solicitação confirmada. Avise o cliente pelo WhatsApp.');
+    setSelected(null);
+    await load();
+  }
+
+  async function rejectRequest(item: AgendaEvent) {
+    if (actingOnRequest) return;
+    setActingOnRequest(true);
+    const result = await apiFetch(`/calendar/events/${item.id}/reject`, {
+      method: 'POST',
+      body: {},
+    });
+    setActingOnRequest(false);
+    if (!result.ok) {
+      showError(result.error.status, result.error.message);
+      return;
+    }
+    setNotice('Solicitação recusada; horário liberado e lead preservado.');
+    setSelected(null);
     await load();
   }
 
@@ -833,6 +877,18 @@ export function AgendaClient() {
                   Deslocamento: {selected.travelMinutes} min
                 </p>
               ) : null}
+              {selectedStatus === 'REQUESTED' && selected.retentionExpiresAt ? (
+                <p className="mt-1 text-xs text-faint">
+                  Horário segurado até{' '}
+                  {new Date(selected.retentionExpiresAt).toLocaleString('pt-BR', {
+                    day: '2-digit',
+                    month: '2-digit',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                  ; sem confirmação, expira e o horário libera (o lead fica).
+                </p>
+              ) : null}
               {selected.notes ? (
                 <p className="mt-1 text-xs text-faint">Observações: {selected.notes}</p>
               ) : null}
@@ -852,20 +908,64 @@ export function AgendaClient() {
               >
                 Editar
               </button>
-              {selectedStatus
-                ? TRANSITIONS[selectedStatus].map((status) => (
-                    <button
-                      key={status}
-                      type="button"
-                      className="btn-ghost text-xs"
-                      onClick={() => void changeStatus(selected, status)}
-                    >
-                      {status === 'CANCELLED'
-                        ? 'Cancelar atendimento'
-                        : `Marcar ${STATUS_LABEL[status].toLowerCase()}`}
-                    </button>
-                  ))
-                : null}
+              {selectedStatus === 'REQUESTED' ? (
+                <>
+                  <select
+                    className="input-field w-auto"
+                    aria-label="Técnico que vai atender"
+                    value={confirmTech}
+                    onChange={(event) => setConfirmTech(event.target.value)}
+                  >
+                    <option value="">Escolha o técnico</option>
+                    {technicians.map((tech) => (
+                      <option key={tech.id} value={tech.id}>
+                        {tech.name}
+                      </option>
+                    ))}
+                  </select>
+                  <label className="text-xs text-faint">
+                    Deslocamento (min)
+                    <input
+                      className="input-field w-auto"
+                      type="number"
+                      min={0}
+                      max={1440}
+                      step={5}
+                      value={confirmTravel}
+                      onChange={(event) => setConfirmTravel(Number(event.target.value) || 0)}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="btn-primary text-xs"
+                    disabled={!confirmTech || actingOnRequest}
+                    onClick={() => void confirmRequest(selected)}
+                  >
+                    Confirmar solicitação
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-ghost text-xs"
+                    disabled={actingOnRequest}
+                    onClick={() => void rejectRequest(selected)}
+                  >
+                    Recusar solicitação
+                  </button>
+                </>
+              ) : selectedStatus ? (
+                TRANSITIONS[selectedStatus].map((status) => (
+                  <button
+                    key={status}
+                    type="button"
+                    className="btn-ghost text-xs"
+                    onClick={() => void changeStatus(selected, status)}
+                  >
+                    {status === 'CANCELLED'
+                      ? 'Cancelar atendimento'
+                      : `Marcar ${STATUS_LABEL[status].toLowerCase()}`}
+                  </button>
+                ))
+              ) : null}
             </div>
           ) : null}
         </section>
@@ -892,7 +992,7 @@ export function AgendaClient() {
                       <li key={item.id}>
                         <button
                           type="button"
-                          onClick={() => setSelected(item)}
+                          onClick={() => selectItem(item)}
                           className="w-full rounded-md border border-line bg-ink/30 px-2 py-1 text-left text-xs text-bone"
                           style={
                             status ? { borderLeft: `3px solid ${STATUS_COLOR[status]}` } : undefined
@@ -909,6 +1009,17 @@ export function AgendaClient() {
                           {client ? <p className="text-faint">{client}</p> : null}
                           {item.serviceType ? (
                             <p className="text-faint">{SERVICE_LABEL[item.serviceType]}</p>
+                          ) : null}
+                          {status === 'REQUESTED' && item.retentionExpiresAt ? (
+                            <p className="text-faint">
+                              Segurado até{' '}
+                              {new Date(item.retentionExpiresAt).toLocaleString('pt-BR', {
+                                day: '2-digit',
+                                month: '2-digit',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </p>
                           ) : null}
                         </button>
                       </li>

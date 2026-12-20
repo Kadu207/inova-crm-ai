@@ -240,6 +240,27 @@ export class UpdateAvailabilityConfigDto {
   technicianIds?: string[];
 }
 
+export class ConfirmBookingRequestDto {
+  @ApiProperty({ description: 'Technician (User) chosen to take the appointment' })
+  @IsString()
+  assignedToId!: string;
+
+  @ApiPropertyOptional({ description: 'Travel buffer in minutes; defaults to the requested one' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(1440)
+  travelMinutes?: number;
+}
+
+export class RejectBookingRequestDto {
+  @ApiPropertyOptional({ description: 'Internal reason, kept in the event/lead notes' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+}
+
 export class PublicBookingRequestDto {
   @ApiProperty({ description: 'Chosen free slot start, ISO 8601 (from public availability)' })
   @IsISO8601()
