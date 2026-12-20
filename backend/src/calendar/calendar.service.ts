@@ -8,7 +8,17 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { CalendarEventStatus, CalendarServiceType, TaskPriority } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { CreateCalendarEventDto, UpdateCalendarEventDto } from './dto/calendar.dto';
+import {
+  CreateCalendarEventDto,
+  UpdateAvailabilityConfigDto,
+  UpdateCalendarEventDto,
+} from './dto/calendar.dto';
+import {
+  AVAILABILITY_CONFIG_KEY,
+  AvailabilityConfig,
+  resolveAvailabilityConfig,
+  validateAvailabilityConfig,
+} from './availability-config';
 
 type Provider = 'google' | 'outlook';
 
@@ -223,6 +233,37 @@ export class CalendarService {
       select: { id: true, name: true, role: true },
       orderBy: { name: 'asc' },
     });
+  }
+
+  /** Public-availability config (phase 2), defaults when never saved. */
+  async getAvailabilityConfig(tenantId: string): Promise<AvailabilityConfig> {
+    const row = await this.prisma.tenantConfig.findUnique({
+      where: { tenantId_key: { tenantId, key: AVAILABILITY_CONFIG_KEY } },
+    });
+    return resolveAvailabilityConfig(row?.value);
+  }
+
+  async updateAvailabilityConfig(
+    tenantId: string,
+    dto: UpdateAvailabilityConfigDto,
+  ): Promise<AvailabilityConfig> {
+    const current = await this.getAvailabilityConfig(tenantId);
+    const config = validateAvailabilityConfig({ ...current, ...dto });
+    if (config.technicianIds.length > 0) {
+      const found = await this.prisma.user.findMany({
+        where: { tenantId, id: { in: config.technicianIds } },
+        select: { id: true },
+      });
+      if (found.length !== config.technicianIds.length) {
+        throw new BadRequestException('Técnico participante não encontrado neste tenant.');
+      }
+    }
+    await this.prisma.tenantConfig.upsert({
+      where: { tenantId_key: { tenantId, key: AVAILABILITY_CONFIG_KEY } },
+      create: { tenantId, key: AVAILABILITY_CONFIG_KEY, value: config as never },
+      update: { value: config as never },
+    });
+    return config;
   }
 
   async create(tenantId: string, dto: CreateCalendarEventDto, actorUserId?: string) {
