@@ -6,10 +6,17 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { CalendarEventStatus, CalendarServiceType, Prisma, TaskPriority } from '@prisma/client';
+import {
+  CalendarEventStatus,
+  CalendarServiceType,
+  LeadSource,
+  Prisma,
+  TaskPriority,
+} from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   CreateCalendarEventDto,
+  PublicBookingRequestDto,
   UpdateAvailabilityConfigDto,
   UpdateCalendarEventDto,
 } from './dto/calendar.dto';
@@ -334,6 +341,232 @@ export class CalendarService {
         },
       });
       return computePublicAvailability(config, technicianIds, events, now, { from, to });
+    });
+  }
+
+  /**
+   * Public booking request (phase 2, PR 3). Unauthenticated: resolves the
+   * tenant by slug, then does EVERYTHING inside withTenant (RLS), like
+   * publicAvailability — tenant-scoped delegates would throw without ALS
+   * context on @Public routes (production 500 regression, PR #14).
+   *
+   * The chosen slot is revalidated against the same public grid at
+   * creation time; if it filled up meanwhile, nothing is created and the
+   * client is asked to pick another time. Creates/reuses the contact by
+   * WhatsApp, a lead (source WEB) and an event REQUESTED (CONFIRMED when
+   * the config bookingMode is DIRECT) holding the slot for the configured
+   * retention. A pending request from the same WhatsApp is reused/updated
+   * instead of stacking a second one. Response carries no internal ids
+   * and no other client's data.
+   */
+  async publicBookingRequest(
+    tenantSlug: string,
+    dto: PublicBookingRequestDto,
+    now: Date = new Date(),
+  ) {
+    // Honeypot (basic anti-spam; full anti-spam lands with the public page).
+    if (dto.website?.trim()) throw new BadRequestException('Solicitação inválida.');
+
+    const name = dto.name?.trim();
+    if (!name || name.length < 2) throw new BadRequestException('Informe seu nome.');
+    const whatsapp = normalizeWhatsapp(dto.whatsapp);
+    const city = dto.city?.trim();
+    const state = dto.state?.trim().toUpperCase();
+    if (!city) throw new BadRequestException('Informe a cidade do atendimento.');
+    if (!state || !BRAZILIAN_UFS.includes(state)) {
+      throw new BadRequestException('Informe a UF do atendimento (ex.: MG).');
+    }
+    const serviceType = dto.serviceType ?? CalendarServiceType.OTHER;
+    if (serviceType === CalendarServiceType.BLOCK) {
+      throw new BadRequestException('Tipo de serviço inválido.');
+    }
+    const description = dto.description?.trim() || undefined;
+    const startsAt = new Date(dto.startsAt);
+    if (Number.isNaN(startsAt.getTime())) {
+      throw new BadRequestException('Horário inválido.');
+    }
+
+    const tenant = await this.prisma.tenant.findFirst({
+      where: { OR: [{ slug: tenantSlug }, { id: tenantSlug }] },
+      select: { id: true },
+    });
+    if (!tenant) throw new NotFoundException('Agenda não encontrada.');
+
+    return this.prisma.withTenant(tenant.id, async (tx) => {
+      const config = await this.getAvailabilityConfig(tenant.id, tx);
+      const endsAt = new Date(startsAt.getTime() + config.durationMinutes * 60_000);
+
+      // Deduplication first: same WhatsApp with a pending request (or the
+      // exact same slot already held) reuses it instead of creating
+      // another lead/event on top — same spirit as the widget lead fix.
+      const contact = await tx.contact.findFirst({
+        where: {
+          tenantId: tenant.id,
+          deletedAt: null,
+          OR: [{ whatsappExternalId: whatsapp }, { phone: whatsapp }],
+        },
+        select: { id: true, name: true },
+      });
+      if (contact) {
+        const pending = await tx.calendarEvent.findFirst({
+          where: {
+            tenantId: tenant.id,
+            provider: 'crm',
+            lead: { contactId: contact.id },
+            OR: [
+              { status: CalendarEventStatus.REQUESTED, startsAt: { gt: now } },
+              { status: { in: OCCUPYING_STATUSES }, startsAt },
+            ],
+          },
+          orderBy: { startsAt: 'asc' },
+          select: {
+            id: true,
+            leadId: true,
+            status: true,
+            startsAt: true,
+            endsAt: true,
+            notes: true,
+          },
+        });
+        if (pending) {
+          if (pending.leadId) {
+            await tx.lead.update({
+              where: { id: pending.leadId },
+              data: {
+                notes: publicRequestNotes({
+                  name,
+                  whatsapp,
+                  city,
+                  state,
+                  serviceType,
+                  description,
+                  startsAt: pending.startsAt,
+                }),
+              },
+            });
+          }
+          return {
+            status: pending.status,
+            startsAt: pending.startsAt.toISOString(),
+            endsAt: pending.endsAt.toISOString(),
+            bookingMode: config.bookingMode,
+            retentionExpiresAt: retentionFromNotes(pending.notes),
+            deduplicated: true,
+            message:
+              'Já existe uma solicitação pendente para este WhatsApp. Confirmamos pelo WhatsApp informado.',
+          };
+        }
+      }
+
+      // Revalidate the slot against the live public grid (window,
+      // min notice, horizon, occupation with travel buffer).
+      let technicianIds = config.technicianIds;
+      if (technicianIds.length === 0) {
+        const users = await tx.user.findMany({
+          where: { tenantId: tenant.id },
+          select: { id: true },
+        });
+        technicianIds = users.map((user) => user.id);
+      }
+      const events = await tx.calendarEvent.findMany({
+        where: {
+          tenantId: tenant.id,
+          status: { in: OCCUPYING_STATUSES },
+          startsAt: { lt: new Date(endsAt.getTime() + 24 * 60 * 60_000) },
+          endsAt: { gt: new Date(startsAt.getTime() - 24 * 60 * 60_000) },
+        },
+        select: {
+          startsAt: true,
+          endsAt: true,
+          travelMinutes: true,
+          assignedToId: true,
+          provider: true,
+          serviceType: true,
+        },
+      });
+      const grid = computePublicAvailability(config, technicianIds, events, now);
+      const slotIso = startsAt.toISOString();
+      if (!grid.days.some((day) => day.slots.includes(slotIso))) {
+        throw new ConflictException(
+          'Este horário não está mais disponível. Escolha outro horário.',
+        );
+      }
+
+      const direct = config.bookingMode === 'DIRECT';
+      const status = direct ? CalendarEventStatus.CONFIRMED : CalendarEventStatus.REQUESTED;
+      // Retention holds the slot until Carlos confirms; never past the
+      // appointment itself. Expiration routine lands in PR 4.
+      const retentionExpiresAt = direct
+        ? null
+        : new Date(
+            Math.min(now.getTime() + config.retentionHours * 60 * 60_000, startsAt.getTime()),
+          );
+
+      const savedContact =
+        contact ??
+        (await tx.contact.create({
+          data: { tenantId: tenant.id, name, phone: whatsapp, whatsappExternalId: whatsapp },
+          select: { id: true, name: true },
+        }));
+      const notes = publicRequestNotes({
+        name,
+        whatsapp,
+        city,
+        state,
+        serviceType,
+        description,
+        startsAt,
+        retentionExpiresAt,
+      });
+      const lead = await tx.lead.create({
+        data: {
+          tenantId: tenant.id,
+          contactId: savedContact.id,
+          title: `Solicitação de atendimento — ${name}`,
+          source: LeadSource.WEB,
+          notes,
+          customFields: {
+            origin: 'public-booking',
+            whatsapp,
+            city,
+            state,
+            serviceType,
+            description: description ?? null,
+            requestedStartsAt: slotIso,
+            retentionExpiresAt: retentionExpiresAt?.toISOString() ?? null,
+          } as never,
+        },
+        select: { id: true },
+      });
+      const event = await tx.calendarEvent.create({
+        data: {
+          tenantId: tenant.id,
+          title: `Atendimento solicitado — ${name}`,
+          startsAt,
+          endsAt,
+          type: 'meeting',
+          status,
+          serviceType,
+          travelMinutes: config.travelMinutes,
+          address: dto.address?.trim() || undefined,
+          notes,
+          leadId: lead.id,
+          provider: 'crm',
+        },
+        select: { id: true, status: true, startsAt: true, endsAt: true },
+      });
+
+      return {
+        status: event.status,
+        startsAt: event.startsAt.toISOString(),
+        endsAt: event.endsAt.toISOString(),
+        bookingMode: config.bookingMode,
+        retentionExpiresAt: retentionExpiresAt?.toISOString() ?? null,
+        deduplicated: false,
+        message: direct
+          ? 'Horário reservado. Confirmamos os detalhes pelo WhatsApp informado.'
+          : 'Solicitação recebida. Confirmamos pelo WhatsApp informado.',
+      };
     });
   }
 
@@ -791,4 +1024,74 @@ function endOfWeek(from: Date): Date {
   const copy = new Date(from);
   copy.setDate(copy.getDate() + 7);
   return copy;
+}
+
+const BRAZILIAN_UFS = [
+  'AC',
+  'AL',
+  'AP',
+  'AM',
+  'BA',
+  'CE',
+  'DF',
+  'ES',
+  'GO',
+  'MA',
+  'MT',
+  'MS',
+  'MG',
+  'PA',
+  'PB',
+  'PR',
+  'PE',
+  'PI',
+  'RJ',
+  'RN',
+  'RS',
+  'RO',
+  'RR',
+  'SC',
+  'SP',
+  'SE',
+  'TO',
+];
+
+/** Digits-only WhatsApp with country code (55) for dedupe/storage. */
+function normalizeWhatsapp(raw: string | undefined): string {
+  const digits = (raw ?? '').replace(/\D/g, '');
+  const withCountry = digits.length === 10 || digits.length === 11 ? `55${digits}` : digits;
+  if (!/^55\d{10,11}$/.test(withCountry)) {
+    throw new BadRequestException('Informe um WhatsApp válido com DDD.');
+  }
+  return withCountry;
+}
+
+function publicRequestNotes(input: {
+  name: string;
+  whatsapp: string;
+  city: string;
+  state: string;
+  serviceType: CalendarServiceType;
+  description?: string;
+  startsAt: Date;
+  retentionExpiresAt?: Date | null;
+}): string {
+  const lines = [
+    'Solicitação pela página pública de horários.',
+    `Cliente: ${input.name}`,
+    `WhatsApp: ${input.whatsapp}`,
+    `Cidade/UF: ${input.city}/${input.state}`,
+    `Serviço: ${SERVICE_LABEL[input.serviceType] ?? input.serviceType}`,
+    `Horário solicitado: ${input.startsAt.toISOString()}`,
+  ];
+  if (input.description) lines.push(`Descrição: ${input.description}`);
+  if (input.retentionExpiresAt) {
+    lines.push(`Retenção até: ${input.retentionExpiresAt.toISOString()}`);
+  }
+  return lines.join('\n');
+}
+
+function retentionFromNotes(notes: string | null): string | null {
+  const match = notes?.match(/Retenção até: (\S+)/);
+  return match?.[1] ?? null;
 }

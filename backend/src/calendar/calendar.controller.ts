@@ -15,6 +15,7 @@ import { CalendarEventStatus, UserRole } from '@prisma/client';
 import { CalendarService } from './calendar.service';
 import {
   CreateCalendarEventDto,
+  PublicBookingRequestDto,
   ExchangeCalendarCodeDto,
   UpdateAvailabilityConfigDto,
   UpdateCalendarEventDto,
@@ -84,6 +85,16 @@ export class CalendarController {
     @Query('to') to?: string,
   ) {
     return this.calendar.publicAvailability(tenant, from, to);
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('public/booking-requests')
+  @ApiOperation({
+    summary: 'Public booking request (phase 2): creates lead + requested event',
+  })
+  publicBookingRequest(@Query('tenant') tenant = 'inova', @Body() dto: PublicBookingRequestDto) {
+    return this.calendar.publicBookingRequest(tenant, dto);
   }
 
   @Post('events')
