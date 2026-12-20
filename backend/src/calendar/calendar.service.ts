@@ -6,7 +6,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { CalendarEventStatus, CalendarServiceType, TaskPriority } from '@prisma/client';
+import { CalendarEventStatus, CalendarServiceType, Prisma, TaskPriority } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   CreateCalendarEventDto,
@@ -236,11 +236,20 @@ export class CalendarService {
     });
   }
 
-  /** Public-availability config (phase 2), defaults when never saved. */
-  async getAvailabilityConfig(tenantId: string): Promise<AvailabilityConfig> {
-    const row = await this.prisma.tenantConfig.findUnique({
-      where: { tenantId_key: { tenantId, key: AVAILABILITY_CONFIG_KEY } },
-    });
+  /**
+   * Public-availability config (phase 2), defaults when never saved.
+   * Pass `tx` from PrismaService.withTenant in unauthenticated flows: the
+   * tenant-scoped delegates require ALS tenant context, which public routes
+   * never get (TenantGuard/TenantRlsInterceptor skip @Public handlers).
+   */
+  async getAvailabilityConfig(
+    tenantId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<AvailabilityConfig> {
+    const where = { tenantId_key: { tenantId, key: AVAILABILITY_CONFIG_KEY } };
+    const row = tx
+      ? await tx.tenantConfig.findUnique({ where })
+      : await this.prisma.tenantConfig.findUnique({ where });
     return resolveAvailabilityConfig(row?.value);
   }
 
@@ -289,35 +298,43 @@ export class CalendarService {
     }
     if (from && to && to <= from) throw new BadRequestException('Período inválido.');
 
-    const config = await this.getAvailabilityConfig(tenant.id);
-    let technicianIds = config.technicianIds;
-    if (technicianIds.length === 0) {
-      const users = await this.prisma.user.findMany({
-        where: { tenantId: tenant.id },
-        select: { id: true },
+    // Public route: no JWT, so TenantGuard/TenantRlsInterceptor never set
+    // the ALS tenant and every tenant-scoped delegate would throw
+    // "requires tenant context" (500 in production). Resolve the tenant by
+    // slug above (Tenant is allowed without context), then read config,
+    // technicians and events inside withTenant so RLS app.tenant_id is set
+    // on the same connection — the documented pattern for public flows.
+    return this.prisma.withTenant(tenant.id, async (tx) => {
+      const config = await this.getAvailabilityConfig(tenant.id, tx);
+      let technicianIds = config.technicianIds;
+      if (technicianIds.length === 0) {
+        const users = await tx.user.findMany({
+          where: { tenantId: tenant.id },
+          select: { id: true },
+        });
+        technicianIds = users.map((user) => user.id);
+      }
+      const now = new Date();
+      const horizonEnd = new Date(now.getTime() + (config.horizonDays + 1) * 24 * 60 * 60_000);
+      const events = await tx.calendarEvent.findMany({
+        where: {
+          tenantId: tenant.id,
+          status: { in: OCCUPYING_STATUSES },
+          startsAt: { lt: horizonEnd },
+          endsAt: { gt: now },
+        },
+        // Only what occupation math needs; title/client/address never loaded.
+        select: {
+          startsAt: true,
+          endsAt: true,
+          travelMinutes: true,
+          assignedToId: true,
+          provider: true,
+          serviceType: true,
+        },
       });
-      technicianIds = users.map((user) => user.id);
-    }
-    const now = new Date();
-    const horizonEnd = new Date(now.getTime() + (config.horizonDays + 1) * 24 * 60 * 60_000);
-    const events = await this.prisma.calendarEvent.findMany({
-      where: {
-        tenantId: tenant.id,
-        status: { in: OCCUPYING_STATUSES },
-        startsAt: { lt: horizonEnd },
-        endsAt: { gt: now },
-      },
-      // Only what occupation math needs; title/client/address never loaded.
-      select: {
-        startsAt: true,
-        endsAt: true,
-        travelMinutes: true,
-        assignedToId: true,
-        provider: true,
-        serviceType: true,
-      },
+      return computePublicAvailability(config, technicianIds, events, now, { from, to });
     });
-    return computePublicAvailability(config, technicianIds, events, now, { from, to });
   }
 
   async create(tenantId: string, dto: CreateCalendarEventDto, actorUserId?: string) {

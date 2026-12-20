@@ -1,7 +1,12 @@
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { CalendarService } from './calendar.service';
 
 describe('CalendarService', () => {
+  const tx = {
+    tenantConfig: { findUnique: jest.fn().mockResolvedValue(null) },
+    user: { findMany: jest.fn().mockResolvedValue([{ id: 'user-1' }, { id: 'user-2' }]) },
+    calendarEvent: { findMany: jest.fn().mockResolvedValue([]) },
+  };
   const prisma = {
     calendarEvent: {
       findMany: jest.fn().mockResolvedValue([]),
@@ -25,6 +30,13 @@ describe('CalendarService', () => {
       findUnique: jest.fn().mockResolvedValue(null),
       upsert: jest.fn().mockResolvedValue({}),
     },
+    tenant: {
+      findFirst: jest.fn().mockResolvedValue({ id: 'tenant-a' }),
+    },
+    // Public flow: reads must go through the withTenant transaction client,
+    // never the tenant-scoped delegates (they require ALS tenant context,
+    // which @Public routes never get — production 500 regression).
+    withTenant: jest.fn((_tenantId: string, fn: (tx: unknown) => Promise<unknown>) => fn(tx)),
   };
   const config = { get: jest.fn().mockReturnValue(undefined) };
   const service = new CalendarService(prisma as never, config as never);
@@ -323,6 +335,53 @@ describe('CalendarService', () => {
         service.updateAvailabilityConfig('tenant-a', { technicianIds: ['user-1', 'outsider'] }),
       ).rejects.toThrow(BadRequestException);
       expect(prisma.tenantConfig.upsert).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('public availability (phase 2, unauthenticated)', () => {
+    it('reads config, technicians and events inside withTenant, not via ALS delegates', async () => {
+      const result = await service.publicAvailability('inova');
+
+      expect(prisma.tenant.findFirst).toHaveBeenCalledWith({
+        where: { OR: [{ slug: 'inova' }, { id: 'inova' }] },
+        select: { id: true },
+      });
+      expect(prisma.withTenant).toHaveBeenCalledWith('tenant-a', expect.any(Function));
+      expect(tx.tenantConfig.findUnique).toHaveBeenCalledWith({
+        where: { tenantId_key: { tenantId: 'tenant-a', key: 'agendaAvailability' } },
+      });
+      expect(tx.user.findMany).toHaveBeenCalledWith({
+        where: { tenantId: 'tenant-a' },
+        select: { id: true },
+      });
+      expect(tx.calendarEvent.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ tenantId: 'tenant-a' }),
+          select: {
+            startsAt: true,
+            endsAt: true,
+            travelMinutes: true,
+            assignedToId: true,
+            provider: true,
+            serviceType: true,
+          },
+        }),
+      );
+      // Regression: tenant-scoped delegates throw without ALS tenant context.
+      expect(prisma.tenantConfig.findUnique).not.toHaveBeenCalled();
+      expect(prisma.user.findMany).not.toHaveBeenCalled();
+      expect(prisma.calendarEvent.findMany).not.toHaveBeenCalled();
+
+      expect(result.timezone).toBe('America/Sao_Paulo');
+      expect(result.durationMinutes).toBe(60);
+      expect(result.days).toHaveLength(14);
+      expect(result.days.every((day) => Array.isArray(day.slots))).toBe(true);
+    });
+
+    it('returns 404 for an unknown tenant slug without opening a transaction', async () => {
+      prisma.tenant.findFirst.mockResolvedValueOnce(null);
+      await expect(service.publicAvailability('nope')).rejects.toThrow(NotFoundException);
+      expect(prisma.withTenant).not.toHaveBeenCalled();
     });
   });
 });
