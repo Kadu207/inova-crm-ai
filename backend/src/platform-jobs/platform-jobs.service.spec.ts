@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { PlatformJobsService } from './platform-jobs.service';
 import { OpportunitiesService } from '../opportunities/opportunities.service';
+import { CalendarService } from '../calendar/calendar.service';
 import { LgpdService } from '../lgpd/lgpd.service';
 import { RedisService } from '../redis/redis.service';
 
@@ -10,6 +11,7 @@ describe('PlatformJobsService', () => {
   let opportunities: { checkSlaAll: jest.Mock };
   let lgpd: { purgeExpired: jest.Mock };
   let redis: { tryAcquireLock: jest.Mock };
+  let calendar: { expireStaleBookingRequests: jest.Mock };
 
   async function create(cronEnabled = 'true'): Promise<void> {
     opportunities = {
@@ -30,6 +32,9 @@ describe('PlatformJobsService', () => {
       }),
     };
     redis = { tryAcquireLock: jest.fn().mockResolvedValue(true) };
+    calendar = {
+      expireStaleBookingRequests: jest.fn().mockResolvedValue({ tenants: 1, expired: 2 }),
+    };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -43,6 +48,7 @@ describe('PlatformJobsService', () => {
         { provide: RedisService, useValue: redis },
         { provide: OpportunitiesService, useValue: opportunities },
         { provide: LgpdService, useValue: lgpd },
+        { provide: CalendarService, useValue: calendar },
       ],
     }).compile();
 
@@ -68,6 +74,13 @@ describe('PlatformJobsService', () => {
     await service.runSlaCheck();
     expect(redis.tryAcquireLock).not.toHaveBeenCalled();
     expect(opportunities.checkSlaAll).not.toHaveBeenCalled();
+  });
+
+  it('runAgendaRetentionExpiry expires stale requests when lock acquired', async () => {
+    await create('true');
+    await service.runAgendaRetentionExpiry();
+    expect(redis.tryAcquireLock).toHaveBeenCalledWith('crm:cron:agenda-retention', 10 * 60);
+    expect(calendar.expireStaleBookingRequests).toHaveBeenCalled();
   });
 
   it('runLgpdPurge calls purgeExpired when lock acquired', async () => {

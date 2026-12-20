@@ -12,11 +12,15 @@ import {
   LeadSource,
   Prisma,
   TaskPriority,
+  TenantStatus,
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { runWithTenant } from '../tenancy/tenant-context';
 import {
+  ConfirmBookingRequestDto,
   CreateCalendarEventDto,
   PublicBookingRequestDto,
+  RejectBookingRequestDto,
   UpdateAvailabilityConfigDto,
   UpdateCalendarEventDto,
 } from './dto/calendar.dto';
@@ -329,6 +333,13 @@ export class CalendarService {
           status: { in: OCCUPYING_STATUSES },
           startsAt: { lt: horizonEnd },
           endsAt: { gt: now },
+          // A request whose retention already lapsed no longer holds the
+          // slot, even before the expiration cron formalizes it.
+          OR: [
+            { status: { not: CalendarEventStatus.REQUESTED } },
+            { retentionExpiresAt: null },
+            { retentionExpiresAt: { gt: now } },
+          ],
         },
         // Only what occupation math needs; title/client/address never loaded.
         select: {
@@ -426,9 +437,42 @@ export class CalendarService {
             startsAt: true,
             endsAt: true,
             notes: true,
+            retentionExpiresAt: true,
           },
         });
-        if (pending) {
+        if (
+          pending &&
+          pending.status === CalendarEventStatus.REQUESTED &&
+          pending.retentionExpiresAt &&
+          pending.retentionExpiresAt <= now
+        ) {
+          // Retention lapsed: free the old request (lead preserved) and
+          // fall through to create a fresh one for the chosen slot.
+          await tx.calendarEvent.update({
+            where: { id: pending.id },
+            data: {
+              status: CalendarEventStatus.CANCELLED,
+              cancelledAt: now,
+              retentionExpiresAt: null,
+              notes: appendNote(pending.notes, expiredNote(now)),
+            },
+          });
+          if (pending.leadId) {
+            const lead = await tx.lead.findFirst({
+              where: { id: pending.leadId, tenantId: tenant.id },
+              select: { notes: true, customFields: true },
+            });
+            if (lead) {
+              await tx.lead.update({
+                where: { id: pending.leadId },
+                data: {
+                  notes: appendNote(lead.notes, expiredNote(now)),
+                  customFields: bookingCustomFields(lead.customFields, 'expired') as never,
+                },
+              });
+            }
+          }
+        } else if (pending) {
           if (pending.leadId) {
             await tx.lead.update({
               where: { id: pending.leadId },
@@ -450,7 +494,8 @@ export class CalendarService {
             startsAt: pending.startsAt.toISOString(),
             endsAt: pending.endsAt.toISOString(),
             bookingMode: config.bookingMode,
-            retentionExpiresAt: retentionFromNotes(pending.notes),
+            retentionExpiresAt:
+              pending.retentionExpiresAt?.toISOString() ?? retentionFromNotes(pending.notes),
             deduplicated: true,
             message:
               'Já existe uma solicitação pendente para este WhatsApp. Confirmamos pelo WhatsApp informado.',
@@ -474,6 +519,11 @@ export class CalendarService {
           status: { in: OCCUPYING_STATUSES },
           startsAt: { lt: new Date(endsAt.getTime() + 24 * 60 * 60_000) },
           endsAt: { gt: new Date(startsAt.getTime() - 24 * 60 * 60_000) },
+          OR: [
+            { status: { not: CalendarEventStatus.REQUESTED } },
+            { retentionExpiresAt: null },
+            { retentionExpiresAt: { gt: now } },
+          ],
         },
         select: {
           startsAt: true,
@@ -495,7 +545,7 @@ export class CalendarService {
       const direct = config.bookingMode === 'DIRECT';
       const status = direct ? CalendarEventStatus.CONFIRMED : CalendarEventStatus.REQUESTED;
       // Retention holds the slot until Carlos confirms; never past the
-      // appointment itself. Expiration routine lands in PR 4.
+      // appointment itself. The expiration cron (PR 4) frees it after.
       const retentionExpiresAt = direct
         ? null
         : new Date(
@@ -551,6 +601,7 @@ export class CalendarService {
           address: dto.address?.trim() || undefined,
           notes,
           leadId: lead.id,
+          retentionExpiresAt,
           provider: 'crm',
         },
         select: { id: true, status: true, startsAt: true, endsAt: true },
@@ -567,6 +618,170 @@ export class CalendarService {
           ? 'Horário reservado. Confirmamos os detalhes pelo WhatsApp informado.'
           : 'Solicitação recebida. Confirmamos pelo WhatsApp informado.',
       };
+    });
+  }
+
+  /**
+   * Confirm a pending public request (phase 2, PR 4): Carlos chooses the
+   * technician and may adjust the travel buffer. Conflict rules are the
+   * same as any appointment; retention is cleared and the lead is marked
+   * confirmed (never deleted).
+   */
+  async confirmBookingRequest(
+    tenantId: string,
+    id: string,
+    dto: ConfirmBookingRequestDto,
+    actorUserId?: string,
+    now: Date = new Date(),
+  ) {
+    const existing = await this.prisma.calendarEvent.findFirst({ where: { id, tenantId } });
+    if (!existing) throw new NotFoundException(`Event ${id} not found`);
+    if (existing.status !== CalendarEventStatus.REQUESTED) {
+      throw new BadRequestException('Só uma solicitação pendente pode ser confirmada.');
+    }
+    if (existing.retentionExpiresAt && existing.retentionExpiresAt <= now) {
+      await this.expireBookingRequest(tenantId, existing, now);
+      throw new ConflictException(
+        'A retenção desta solicitação expirou e o horário foi liberado. ' +
+          'O lead foi preservado; combine um novo horário com o cliente.',
+      );
+    }
+    await this.assertReferencesBelongToTenant(tenantId, { assignedToId: dto.assignedToId });
+    const travelMinutes = dto.travelMinutes ?? existing.travelMinutes;
+    await this.assertNoConflict(tenantId, {
+      assignedToId: dto.assignedToId,
+      startsAt: existing.startsAt,
+      endsAt: existing.endsAt,
+      travelMinutes,
+      excludeEventId: id,
+    });
+    const actorId = await this.resolveActorId(tenantId, actorUserId);
+    const updated = await this.prisma.calendarEvent.update({
+      where: { id },
+      data: {
+        status: CalendarEventStatus.CONFIRMED,
+        assignedToId: dto.assignedToId,
+        travelMinutes,
+        retentionExpiresAt: null,
+        cancelledAt: null,
+        notes: appendNote(existing.notes, `Solicitação confirmada em ${now.toISOString()}.`),
+        updatedById: actorId,
+      },
+    });
+    await this.markLeadBooking(tenantId, existing.leadId, 'confirmed', now);
+    return updated;
+  }
+
+  /**
+   * Reject a pending public request (phase 2, PR 4): the slot is freed
+   * (CANCELLED, history preserved) and the lead stays for follow-up.
+   */
+  async rejectBookingRequest(
+    tenantId: string,
+    id: string,
+    dto: RejectBookingRequestDto,
+    actorUserId?: string,
+    now: Date = new Date(),
+  ) {
+    const existing = await this.prisma.calendarEvent.findFirst({ where: { id, tenantId } });
+    if (!existing) throw new NotFoundException(`Event ${id} not found`);
+    if (existing.status !== CalendarEventStatus.REQUESTED) {
+      throw new BadRequestException('Só uma solicitação pendente pode ser recusada.');
+    }
+    const actorId = await this.resolveActorId(tenantId, actorUserId);
+    const reason = dto.reason?.trim();
+    const updated = await this.prisma.calendarEvent.update({
+      where: { id },
+      data: {
+        status: CalendarEventStatus.CANCELLED,
+        cancelledAt: now,
+        retentionExpiresAt: null,
+        notes: appendNote(
+          existing.notes,
+          `Solicitação recusada em ${now.toISOString()}.${reason ? ` Motivo: ${reason}` : ''}`,
+        ),
+        updatedById: actorId,
+      },
+    });
+    await this.markLeadBooking(tenantId, existing.leadId, 'rejected', now, reason);
+    return updated;
+  }
+
+  /**
+   * Platform job (phase 2, PR 4): expire pending public requests whose
+   * retention lapsed, freeing the slot and preserving the lead. Runs per
+   * tenant inside runWithTenant so RLS context is set, like checkSlaAll.
+   */
+  async expireStaleBookingRequests(
+    now: Date = new Date(),
+  ): Promise<{ tenants: number; expired: number }> {
+    const tenants = await this.prisma.tenant.findMany({
+      where: { status: { in: [TenantStatus.ACTIVE, TenantStatus.TRIAL] } },
+      select: { id: true },
+    });
+    let expired = 0;
+    for (const tenant of tenants) {
+      expired += await runWithTenant(tenant.id, async () => {
+        const stale = await this.prisma.calendarEvent.findMany({
+          where: {
+            tenantId: tenant.id,
+            provider: 'crm',
+            status: CalendarEventStatus.REQUESTED,
+            retentionExpiresAt: { lte: now },
+          },
+        });
+        for (const event of stale) {
+          await this.expireBookingRequest(tenant.id, event, now);
+        }
+        return stale.length;
+      });
+    }
+    return { tenants: tenants.length, expired };
+  }
+
+  private async expireBookingRequest(
+    tenantId: string,
+    event: { id: string; leadId: string | null; notes: string | null },
+    now: Date,
+  ) {
+    await this.prisma.calendarEvent.update({
+      where: { id: event.id },
+      data: {
+        status: CalendarEventStatus.CANCELLED,
+        cancelledAt: now,
+        retentionExpiresAt: null,
+        notes: appendNote(event.notes, expiredNote(now)),
+      },
+    });
+    await this.markLeadBooking(tenantId, event.leadId, 'expired', now);
+  }
+
+  /** Stamp the outcome on the lead; the lead itself is always preserved. */
+  private async markLeadBooking(
+    tenantId: string,
+    leadId: string | null,
+    outcome: 'confirmed' | 'rejected' | 'expired',
+    now: Date,
+    reason?: string,
+  ) {
+    if (!leadId) return;
+    const lead = await this.prisma.lead.findFirst({
+      where: { id: leadId, tenantId },
+      select: { notes: true, customFields: true },
+    });
+    if (!lead) return;
+    const line =
+      outcome === 'confirmed'
+        ? `Solicitação confirmada em ${now.toISOString()}.`
+        : outcome === 'rejected'
+          ? `Solicitação recusada em ${now.toISOString()}.${reason ? ` Motivo: ${reason}` : ''}`
+          : expiredNote(now);
+    await this.prisma.lead.update({
+      where: { id: leadId },
+      data: {
+        notes: appendNote(lead.notes, line),
+        customFields: bookingCustomFields(lead.customFields, outcome) as never,
+      },
     });
   }
 
@@ -1094,4 +1309,26 @@ function publicRequestNotes(input: {
 function retentionFromNotes(notes: string | null): string | null {
   const match = notes?.match(/Retenção até: (\S+)/);
   return match?.[1] ?? null;
+}
+
+function appendNote(notes: string | null, line: string): string {
+  return notes?.trim() ? `${notes.trim()}\n${line}` : line;
+}
+
+function expiredNote(now: Date): string {
+  return (
+    `Solicitação expirada em ${now.toISOString()} ` +
+    '(retenção vencida; horário liberado, lead preservado).'
+  );
+}
+
+function bookingCustomFields(
+  current: unknown,
+  outcome: 'confirmed' | 'rejected' | 'expired',
+): Record<string, unknown> {
+  const base =
+    current && typeof current === 'object' && !Array.isArray(current)
+      ? (current as Record<string, unknown>)
+      : {};
+  return { ...base, bookingStatus: outcome, retentionExpiresAt: null };
 }

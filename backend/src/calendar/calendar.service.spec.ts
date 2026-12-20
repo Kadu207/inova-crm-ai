@@ -8,6 +8,9 @@ describe('CalendarService', () => {
     calendarEvent: {
       findMany: jest.fn().mockResolvedValue([]),
       findFirst: jest.fn().mockResolvedValue(null),
+      update: jest
+        .fn()
+        .mockImplementation(({ where, data }) => Promise.resolve({ id: where.id, ...data })),
       create: jest
         .fn()
         .mockImplementation(({ data }) => Promise.resolve({ id: 'ev-public-1', ...data })),
@@ -22,6 +25,11 @@ describe('CalendarService', () => {
       create: jest
         .fn()
         .mockImplementation(({ data }) => Promise.resolve({ id: 'lead-public-1', ...data })),
+      findFirst: jest.fn().mockResolvedValue({
+        id: 'lead-1',
+        notes: 'Solicitação pela página pública de horários.',
+        customFields: { origin: 'public-booking' },
+      }),
       update: jest.fn().mockResolvedValue({ id: 'lead-1' }),
     },
   };
@@ -41,7 +49,14 @@ describe('CalendarService', () => {
       findFirst: jest.fn().mockResolvedValue({ id: 'user-1' }),
       findMany: jest.fn().mockResolvedValue([{ id: 'user-1', name: 'Carlos', role: 'ADMIN' }]),
     },
-    lead: { findFirst: jest.fn().mockResolvedValue({ id: 'lead-1' }) },
+    lead: {
+      findFirst: jest.fn().mockResolvedValue({
+        id: 'lead-1',
+        notes: 'Solicitação pela página pública de horários.',
+        customFields: { origin: 'public-booking', retentionExpiresAt: '2026-12-22T11:00:00.000Z' },
+      }),
+      update: jest.fn().mockResolvedValue({ id: 'lead-1' }),
+    },
     conversation: { findFirst: jest.fn().mockResolvedValue({ id: 'conv-1' }) },
     calendarAccount: { findMany: jest.fn(), upsert: jest.fn() },
     tenantConfig: {
@@ -50,6 +65,7 @@ describe('CalendarService', () => {
     },
     tenant: {
       findFirst: jest.fn().mockResolvedValue({ id: 'tenant-a' }),
+      findMany: jest.fn().mockResolvedValue([{ id: 'tenant-a' }]),
     },
     // Public flow: reads must go through the withTenant transaction client,
     // never the tenant-scoped delegates (they require ALS tenant context,
@@ -550,6 +566,180 @@ describe('CalendarService', () => {
       expect(tx.calendarEvent.create).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ status: 'CONFIRMED' }) }),
       );
+    });
+  });
+
+  describe('confirm / reject / expire (phase 2, PR 4)', () => {
+    const requested = {
+      id: 'ev-req-1',
+      tenantId: 'tenant-a',
+      status: 'REQUESTED',
+      startsAt: new Date('2026-12-22T13:00:00.000Z'),
+      endsAt: new Date('2026-12-22T14:00:00.000Z'),
+      travelMinutes: 20,
+      assignedToId: null,
+      leadId: 'lead-1',
+      notes: 'Solicitação pela página pública de horários.',
+      retentionExpiresAt: new Date('2026-12-22T11:00:00.000Z'),
+      cancelledAt: null,
+    };
+    const now = new Date('2026-12-21T12:00:00.000Z');
+
+    it('confirms choosing the technician and adjusting travel, clearing retention', async () => {
+      prisma.calendarEvent.findFirst.mockResolvedValueOnce({ ...requested });
+      const row = await service.confirmBookingRequest(
+        'tenant-a',
+        'ev-req-1',
+        { assignedToId: 'user-1', travelMinutes: 45 },
+        'user-1',
+        now,
+      );
+      expect(row).toMatchObject({
+        status: 'CONFIRMED',
+        assignedToId: 'user-1',
+        travelMinutes: 45,
+        retentionExpiresAt: null,
+        updatedById: 'user-1',
+      });
+      expect(prisma.lead.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'lead-1' },
+          data: expect.objectContaining({
+            customFields: expect.objectContaining({ bookingStatus: 'confirmed' }),
+          }),
+        }),
+      );
+    });
+
+    it('confirm defaults travel to the requested buffer and blocks technician conflicts', async () => {
+      prisma.calendarEvent.findFirst.mockResolvedValueOnce({ ...requested });
+      prisma.calendarEvent.findMany.mockResolvedValueOnce([
+        {
+          id: 'ev-other',
+          title: 'Outra visita',
+          startsAt: new Date('2026-12-22T12:30:00.000Z'),
+          endsAt: new Date('2026-12-22T13:30:00.000Z'),
+          travelMinutes: 0,
+        },
+      ]);
+      await expect(
+        service.confirmBookingRequest(
+          'tenant-a',
+          'ev-req-1',
+          { assignedToId: 'user-1' },
+          'user-1',
+          now,
+        ),
+      ).rejects.toThrow(ConflictException);
+      expect(prisma.calendarEvent.update).not.toHaveBeenCalled();
+    });
+
+    it('confirm after the retention lapsed expires it and frees the slot', async () => {
+      prisma.calendarEvent.findFirst.mockResolvedValueOnce({ ...requested });
+      const late = new Date('2026-12-22T11:30:00.000Z');
+      await expect(
+        service.confirmBookingRequest(
+          'tenant-a',
+          'ev-req-1',
+          { assignedToId: 'user-1' },
+          'user-1',
+          late,
+        ),
+      ).rejects.toThrow(ConflictException);
+      expect(prisma.calendarEvent.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'ev-req-1' },
+          data: expect.objectContaining({ status: 'CANCELLED', retentionExpiresAt: null }),
+        }),
+      );
+      expect(prisma.lead.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            customFields: expect.objectContaining({ bookingStatus: 'expired' }),
+          }),
+        }),
+      );
+    });
+
+    it('rejects freeing the slot, keeping history and the lead', async () => {
+      prisma.calendarEvent.findFirst.mockResolvedValueOnce({ ...requested });
+      const row = await service.rejectBookingRequest(
+        'tenant-a',
+        'ev-req-1',
+        { reason: 'Fora da área' },
+        'user-1',
+        now,
+      );
+      expect(row.status).toBe('CANCELLED');
+      expect(row.cancelledAt).toEqual(now);
+      expect(row.notes).toContain('Solicitação recusada');
+      expect(row.notes).toContain('Fora da área');
+      expect(prisma.calendarEvent.delete).not.toHaveBeenCalled();
+      expect(prisma.lead.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            customFields: expect.objectContaining({ bookingStatus: 'rejected' }),
+          }),
+        }),
+      );
+    });
+
+    it('only pending requests can be confirmed or rejected', async () => {
+      prisma.calendarEvent.findFirst.mockResolvedValueOnce({
+        ...requested,
+        status: 'CONFIRMED',
+      });
+      await expect(
+        service.confirmBookingRequest(
+          'tenant-a',
+          'ev-req-1',
+          { assignedToId: 'user-1' },
+          'user-1',
+          now,
+        ),
+      ).rejects.toThrow(BadRequestException);
+      prisma.calendarEvent.findFirst.mockResolvedValueOnce({
+        ...requested,
+        status: 'CANCELLED',
+      });
+      await expect(
+        service.rejectBookingRequest('tenant-a', 'ev-req-1', {}, 'user-1', now),
+      ).rejects.toThrow(BadRequestException);
+      prisma.calendarEvent.findFirst.mockResolvedValueOnce(null);
+      await expect(
+        service.confirmBookingRequest(
+          'tenant-a',
+          'nope',
+          { assignedToId: 'user-1' },
+          'user-1',
+          now,
+        ),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('expires stale requests per tenant, preserving leads', async () => {
+      prisma.calendarEvent.findMany.mockResolvedValueOnce([{ ...requested }]);
+      const result = await service.expireStaleBookingRequests(new Date('2026-12-22T12:00:00.000Z'));
+      expect(result).toEqual({ tenants: 1, expired: 1 });
+      expect(prisma.tenant.findMany).toHaveBeenCalledWith({
+        where: { status: { in: ['ACTIVE', 'TRIAL'] } },
+        select: { id: true },
+      });
+      expect(prisma.calendarEvent.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            tenantId: 'tenant-a',
+            status: 'REQUESTED',
+            retentionExpiresAt: { lte: new Date('2026-12-22T12:00:00.000Z') },
+          }),
+        }),
+      );
+      expect(prisma.calendarEvent.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ status: 'CANCELLED', retentionExpiresAt: null }),
+        }),
+      );
+      expect(prisma.lead.update).toHaveBeenCalled();
     });
   });
 });

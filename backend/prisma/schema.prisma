@@ -606,6 +606,9 @@ model CalendarEvent {
   createdById    String?             @map("created_by_id")
   updatedById    String?             @map("updated_by_id")
   cancelledAt    DateTime?           @map("cancelled_at")
+  /// Public booking request (phase 2): slot held until this instant while
+  /// REQUESTED; null once confirmed/rejected/expired.
+  retentionExpiresAt DateTime?       @map("retention_expires_at")
   createdAt      DateTime            @default(now()) @map("created_at")
   updatedAt      DateTime            @updatedAt @map("updated_at")
 
@@ -622,6 +625,7 @@ model CalendarEvent {
   @@index([tenantId, startsAt])
   @@index([tenantId, assignedToId, startsAt])
   @@index([tenantId, status])
+  @@index([tenantId, status, retentionExpiresAt])
   @@map("calendar_events")
 }
 

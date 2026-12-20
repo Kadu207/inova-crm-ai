@@ -14,8 +14,10 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CalendarEventStatus, UserRole } from '@prisma/client';
 import { CalendarService } from './calendar.service';
 import {
+  ConfirmBookingRequestDto,
   CreateCalendarEventDto,
   PublicBookingRequestDto,
+  RejectBookingRequestDto,
   ExchangeCalendarCodeDto,
   UpdateAvailabilityConfigDto,
   UpdateCalendarEventDto,
@@ -116,6 +118,34 @@ export class CalendarController {
     @Body() dto: UpdateCalendarEventDto,
   ) {
     return this.calendar.update(tenantId, id, dto, user?.sub);
+  }
+
+  @Post('events/:id/confirm')
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
+  @ApiOperation({
+    summary: 'Confirm a pending public request, choosing technician and travel (phase 2)',
+  })
+  confirmBookingRequest(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload | undefined,
+    @Param('id') id: string,
+    @Body() dto: ConfirmBookingRequestDto,
+  ) {
+    return this.calendar.confirmBookingRequest(tenantId, id, dto, user?.sub);
+  }
+
+  @Post('events/:id/reject')
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
+  @ApiOperation({
+    summary: 'Reject a pending public request, freeing the slot and keeping the lead (phase 2)',
+  })
+  rejectBookingRequest(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload | undefined,
+    @Param('id') id: string,
+    @Body() dto: RejectBookingRequestDto,
+  ) {
+    return this.calendar.rejectBookingRequest(tenantId, id, dto, user?.sub);
   }
 
   @Delete('events/:id')
