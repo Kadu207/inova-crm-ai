@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CalendarEventStatus, UserRole } from '@prisma/client';
 import { CalendarService } from './calendar.service';
@@ -25,6 +25,20 @@ export class CalendarController {
     @Query('status') status?: CalendarEventStatus,
   ) {
     return this.calendar.list(tenantId, from, to, { assignedToId, status });
+  }
+
+  @Get('events/export.csv')
+  @Header('Content-Type', 'text/csv; charset=utf-8')
+  @Header('Content-Disposition', 'attachment; filename="agenda-atendimentos.csv"')
+  @ApiOperation({ summary: 'Export appointments as CSV (pt-BR, Excel-friendly)' })
+  exportCsv(
+    @TenantId() tenantId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('assignedToId') assignedToId?: string,
+    @Query('status') status?: CalendarEventStatus,
+  ) {
+    return this.calendar.exportCsv(tenantId, from, to, { assignedToId, status });
   }
 
   @Get('technicians')

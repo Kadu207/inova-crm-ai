@@ -6,7 +6,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { CalendarEventStatus } from '@prisma/client';
+import { CalendarEventStatus, CalendarServiceType, TaskPriority } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateCalendarEventDto, UpdateCalendarEventDto } from './dto/calendar.dto';
 
@@ -46,6 +46,32 @@ const STATUS_TRANSITIONS: Record<CalendarEventStatus, CalendarEventStatus[]> = {
   CANCELLED: [CalendarEventStatus.REQUESTED, CalendarEventStatus.CONFIRMED],
 };
 
+const STATUS_LABEL: Record<CalendarEventStatus, string> = {
+  REQUESTED: 'Solicitado',
+  CONFIRMED: 'Confirmado',
+  EN_ROUTE: 'Em deslocamento',
+  IN_PROGRESS: 'Em atendimento',
+  COMPLETED: 'Concluído',
+  CANCELLED: 'Cancelado',
+};
+
+const SERVICE_LABEL: Record<CalendarServiceType, string> = {
+  INSTALLATION: 'Instalação',
+  MAINTENANCE: 'Manutenção',
+  TECHNICAL_VISIT: 'Visita técnica',
+  QUOTE: 'Orçamento',
+  FOLLOW_UP: 'Follow-up',
+  BLOCK: 'Bloqueio',
+  OTHER: 'Outro',
+};
+
+const PRIORITY_LABEL: Record<TaskPriority, string> = {
+  LOW: 'Baixa',
+  MEDIUM: 'Média',
+  HIGH: 'Alta',
+  URGENT: 'Urgente',
+};
+
 export interface ListCalendarEventsFilters {
   assignedToId?: string;
   status?: CalendarEventStatus;
@@ -64,6 +90,90 @@ export class CalendarService {
     toIso?: string,
     filters: ListCalendarEventsFilters = {},
   ) {
+    const { from, to } = this.parsePeriod(fromIso, toIso, filters);
+    const events = await this.queryEvents(tenantId, from, to, filters);
+    const tasks = await this.prisma.task.findMany({
+      where: {
+        tenantId,
+        deletedAt: null,
+        dueDate: { gte: from, lte: to },
+        ...(filters.assignedToId ? { assignedToId: filters.assignedToId } : {}),
+      },
+      select: { id: true, title: true, dueDate: true, status: true },
+    });
+    const taskItems = tasks
+      .filter((task) => task.dueDate)
+      .map((task) => ({
+        id: `task:${task.id}`,
+        title: task.title,
+        startsAt: task.dueDate,
+        endsAt: task.dueDate,
+        type: 'task',
+        provider: 'crm',
+        status: task.status,
+        readOnly: true,
+      }));
+    return { from, to, events, tasks: taskItems };
+  }
+
+  /**
+   * CSV export of appointments for the period/filters, tenant-scoped.
+   * Semicolon-delimited with a UTF-8 BOM so Excel in pt-BR opens it
+   * with accents and columns intact. Tasks are not appointments and
+   * stay out of the export.
+   */
+  async exportCsv(
+    tenantId: string,
+    fromIso?: string,
+    toIso?: string,
+    filters: ListCalendarEventsFilters = {},
+  ): Promise<string> {
+    const { from, to } = this.parsePeriod(fromIso, toIso, filters);
+    const events = await this.queryEvents(tenantId, from, to, filters);
+    const header = [
+      'Início',
+      'Fim',
+      'Título',
+      'Cliente',
+      'Técnico',
+      'Status',
+      'Tipo de serviço',
+      'Prioridade',
+      'Endereço',
+      'Deslocamento (min)',
+      'Observações',
+    ];
+    const rows = events.map((event) => {
+      const contact = event.lead?.contact ?? event.conversation?.contact;
+      const client = contact
+        ? contact.phone
+          ? `${contact.name} · ${contact.phone}`
+          : contact.name
+        : (event.lead?.title ?? '');
+      return [
+        formatDateTimePtBr(event.startsAt),
+        formatDateTimePtBr(event.endsAt),
+        event.title,
+        client,
+        event.assignedTo?.name ?? '',
+        STATUS_LABEL[event.status] ?? event.status,
+        event.serviceType ? (SERVICE_LABEL[event.serviceType] ?? event.serviceType) : '',
+        PRIORITY_LABEL[event.priority] ?? event.priority,
+        event.address ?? '',
+        String(event.travelMinutes ?? 0),
+        event.notes ?? '',
+      ];
+    });
+    return (
+      '\uFEFF' + [header, ...rows].map((row) => row.map(csvCell).join(';')).join('\r\n') + '\r\n'
+    );
+  }
+
+  private parsePeriod(
+    fromIso: string | undefined,
+    toIso: string | undefined,
+    filters: ListCalendarEventsFilters,
+  ) {
     const from = fromIso ? new Date(fromIso) : startOfWeek(new Date());
     const to = toIso ? new Date(toIso) : endOfWeek(from);
     if (filters.status && !Object.values(CalendarEventStatus).includes(filters.status)) {
@@ -72,7 +182,11 @@ export class CalendarService {
     if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to <= from) {
       throw new BadRequestException('Invalid period: "to" must be after "from"');
     }
-    const events = await this.prisma.calendarEvent.findMany({
+    return { from, to };
+  }
+
+  private queryEvents(tenantId: string, from: Date, to: Date, filters: ListCalendarEventsFilters) {
+    return this.prisma.calendarEvent.findMany({
       where: {
         tenantId,
         // Overlap with the window, so a long event that started before
@@ -100,28 +214,6 @@ export class CalendarService {
       },
       orderBy: { startsAt: 'asc' },
     });
-    const tasks = await this.prisma.task.findMany({
-      where: {
-        tenantId,
-        deletedAt: null,
-        dueDate: { gte: from, lte: to },
-        ...(filters.assignedToId ? { assignedToId: filters.assignedToId } : {}),
-      },
-      select: { id: true, title: true, dueDate: true, status: true },
-    });
-    const taskItems = tasks
-      .filter((task) => task.dueDate)
-      .map((task) => ({
-        id: `task:${task.id}`,
-        title: task.title,
-        startsAt: task.dueDate,
-        endsAt: task.dueDate,
-        type: 'task',
-        provider: 'crm',
-        status: task.status,
-        readOnly: true,
-      }));
-    return { from, to, events, tasks: taskItems };
   }
 
   /** Technicians selectable in the agenda UI (id/name/role only). */
@@ -551,6 +643,27 @@ export class CalendarService {
       endsAt: new Date(item.end?.dateTime || Date.now()),
     }));
   }
+}
+
+/** Quote a CSV cell when needed; neutralize spreadsheet formulas. */
+function csvCell(value: string): string {
+  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  return /[";\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
+/** dd/mm/aaaa hh:mm in America/Sao_Paulo, regardless of server TZ. */
+function formatDateTimePtBr(date: Date): string {
+  const parts = new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'America/Sao_Paulo',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date);
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? '';
+  return `${get('day')}/${get('month')}/${get('year')} ${get('hour')}:${get('minute')}`;
 }
 
 function startOfWeek(date: Date): Date {

@@ -5,7 +5,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { ErrorState } from '@/components/ErrorState';
 import { LoadingState } from '@/components/LoadingState';
 import { PageHeader } from '@/components/PageHeader';
-import { apiFetch } from '@/lib/api';
+import { apiDownloadText, apiFetch } from '@/lib/api';
 import { parseAgendaLinkContext, type AgendaLinkContext } from '@/lib/agenda-link';
 
 type EventStatus =
@@ -167,6 +167,7 @@ export function AgendaClient() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [linkContext, setLinkContext] = useState<AgendaLinkContext | null>(null);
   const [saving, setSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   const range = useMemo(() => {
     const from = new Date(anchor);
@@ -333,6 +334,31 @@ export function AgendaClient() {
     await load();
   }
 
+  async function exportCsv() {
+    const params = new URLSearchParams({
+      from: range.from.toISOString(),
+      to: range.to.toISOString(),
+    });
+    if (filterTech) params.set('assignedToId', filterTech);
+    if (filterStatus) params.set('status', filterStatus);
+    setExporting(true);
+    const result = await apiDownloadText(`/calendar/events/export.csv?${params.toString()}`);
+    setExporting(false);
+    if (!result.ok) {
+      setNotice(result.error.message);
+      return;
+    }
+    const text = result.data.startsWith('\uFEFF') ? result.data : `\uFEFF${result.data}`;
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    const pad = (value: number) => String(value).padStart(2, '0');
+    link.href = url;
+    link.download = `agenda-${range.from.getFullYear()}-${pad(range.from.getMonth() + 1)}-${pad(range.from.getDate())}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+    setNotice('CSV exportado com os filtros atuais.');
+  }
+
   async function connect(provider: 'google' | 'outlook') {
     const result = await apiFetch<{ url: string }>(`/calendar/connect/${provider}`);
     if (!result.ok) {
@@ -453,6 +479,14 @@ export function AgendaClient() {
             </option>
           ))}
         </select>
+        <button
+          type="button"
+          className="btn-ghost text-xs"
+          disabled={exporting}
+          onClick={() => void exportCsv()}
+        >
+          {exporting ? 'Exportando…' : 'Exportar CSV'}
+        </button>
       </div>
 
       <section className="card-panel mb-4">
