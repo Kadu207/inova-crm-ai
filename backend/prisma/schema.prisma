@@ -332,7 +332,6 @@ model Contact {
   leads         Lead[]
   opportunities Opportunity[]
   conversations Conversation[]
-  calendarEvents CalendarEvent[]
 
   @@index([tenantId])
   @@index([tenantId, email])
@@ -366,8 +365,9 @@ model Lead {
   assignedTo    User?          @relation("LeadAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
   createdBy     User?          @relation("LeadCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   updatedBy     User?          @relation("LeadUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
-  opportunities Opportunity[]
-  conversations Conversation[]
+  opportunities  Opportunity[]
+  conversations  Conversation[]
+  calendarEvents CalendarEvent[]
 
   @@index([tenantId])
   @@index([tenantId, status])
@@ -880,3 +880,4 @@ model CustomFieldDefinition {
   @@index([tenantId])
   @@map("custom_field_definitions")
 }
+
