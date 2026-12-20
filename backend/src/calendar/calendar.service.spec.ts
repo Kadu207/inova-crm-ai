@@ -5,7 +5,25 @@ describe('CalendarService', () => {
   const tx = {
     tenantConfig: { findUnique: jest.fn().mockResolvedValue(null) },
     user: { findMany: jest.fn().mockResolvedValue([{ id: 'user-1' }, { id: 'user-2' }]) },
-    calendarEvent: { findMany: jest.fn().mockResolvedValue([]) },
+    calendarEvent: {
+      findMany: jest.fn().mockResolvedValue([]),
+      findFirst: jest.fn().mockResolvedValue(null),
+      create: jest
+        .fn()
+        .mockImplementation(({ data }) => Promise.resolve({ id: 'ev-public-1', ...data })),
+    },
+    contact: {
+      findFirst: jest.fn().mockResolvedValue(null),
+      create: jest
+        .fn()
+        .mockImplementation(({ data }) => Promise.resolve({ id: 'contact-1', ...data })),
+    },
+    lead: {
+      create: jest
+        .fn()
+        .mockImplementation(({ data }) => Promise.resolve({ id: 'lead-public-1', ...data })),
+      update: jest.fn().mockResolvedValue({ id: 'lead-1' }),
+    },
   };
   const prisma = {
     calendarEvent: {
@@ -382,6 +400,156 @@ describe('CalendarService', () => {
       prisma.tenant.findFirst.mockResolvedValueOnce(null);
       await expect(service.publicAvailability('nope')).rejects.toThrow(NotFoundException);
       expect(prisma.withTenant).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('public booking request (phase 2, unauthenticated)', () => {
+    // Monday 2026-12-21 08:00 America/Sao_Paulo; request Tue 10:00 local.
+    const now = new Date('2026-12-21T11:00:00.000Z');
+    const dto = {
+      startsAt: '2026-12-22T13:00:00.000Z',
+      name: 'Maria Silva',
+      whatsapp: '(31) 99999-0000',
+      city: 'Conselheiro Lafaiete',
+      state: 'mg',
+      serviceType: 'TECHNICAL_VISIT' as never,
+      description: 'Wi-Fi caindo no escritório',
+    };
+
+    it('creates lead + REQUESTED event inside withTenant, with 24h retention', async () => {
+      const result = await service.publicBookingRequest('inova', dto, now);
+
+      expect(prisma.withTenant).toHaveBeenCalledWith('tenant-a', expect.any(Function));
+      // Regression: tenant-scoped delegates throw without ALS tenant context.
+      expect(prisma.calendarEvent.create).not.toHaveBeenCalled();
+      expect(tx.contact.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            tenantId: 'tenant-a',
+            phone: '5531999990000',
+            whatsappExternalId: '5531999990000',
+          }),
+        }),
+      );
+      expect(tx.lead.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            tenantId: 'tenant-a',
+            contactId: 'contact-1',
+            source: 'WEB',
+            customFields: expect.objectContaining({
+              origin: 'public-booking',
+              city: 'Conselheiro Lafaiete',
+              state: 'MG',
+            }),
+          }),
+        }),
+      );
+      expect(tx.calendarEvent.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            tenantId: 'tenant-a',
+            status: 'REQUESTED',
+            serviceType: 'TECHNICAL_VISIT',
+            travelMinutes: 20,
+            leadId: 'lead-public-1',
+            startsAt: new Date('2026-12-22T13:00:00.000Z'),
+            endsAt: new Date('2026-12-22T14:00:00.000Z'),
+          }),
+        }),
+      );
+      expect(result).toMatchObject({
+        status: 'REQUESTED',
+        bookingMode: 'REQUEST',
+        deduplicated: false,
+        retentionExpiresAt: '2026-12-22T11:00:00.000Z',
+      });
+      // No internal ids in the public response.
+      expect(JSON.stringify(result)).not.toContain('lead-public-1');
+      expect(JSON.stringify(result)).not.toContain('ev-public-1');
+    });
+
+    it('rejects a slot that filled up meanwhile, creating nothing', async () => {
+      const busy = (assignedToId: string) => ({
+        startsAt: new Date('2026-12-22T13:00:00.000Z'),
+        endsAt: new Date('2026-12-22T14:00:00.000Z'),
+        travelMinutes: 20,
+        assignedToId,
+        provider: 'crm',
+        serviceType: 'TECHNICAL_VISIT',
+      });
+      tx.calendarEvent.findMany.mockResolvedValueOnce([busy('user-1'), busy('user-2')]);
+      await expect(service.publicBookingRequest('inova', dto, now)).rejects.toThrow(
+        ConflictException,
+      );
+      expect(tx.lead.create).not.toHaveBeenCalled();
+      expect(tx.calendarEvent.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects outside-window, no-notice, missing city/UF, bad WhatsApp and honeypot', async () => {
+      // Sunday 2026-12-27 10:00 local: closed.
+      await expect(
+        service.publicBookingRequest(
+          'inova',
+          { ...dto, startsAt: '2026-12-27T13:00:00.000Z' },
+          now,
+        ),
+      ).rejects.toThrow(ConflictException);
+      // Same morning, inside the 4h minimum notice.
+      await expect(
+        service.publicBookingRequest(
+          'inova',
+          { ...dto, startsAt: '2026-12-21T13:00:00.000Z' },
+          now,
+        ),
+      ).rejects.toThrow(ConflictException);
+      await expect(
+        service.publicBookingRequest('inova', { ...dto, city: ' ' }, now),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        service.publicBookingRequest('inova', { ...dto, state: 'XX' }, now),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        service.publicBookingRequest('inova', { ...dto, whatsapp: '123' }, now),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        service.publicBookingRequest('inova', { ...dto, website: 'http://spam' }, now),
+      ).rejects.toThrow(BadRequestException);
+      expect(tx.lead.create).not.toHaveBeenCalled();
+    });
+
+    it('reuses a pending request from the same WhatsApp instead of duplicating', async () => {
+      tx.contact.findFirst.mockResolvedValueOnce({ id: 'contact-1', name: 'Maria Silva' });
+      tx.calendarEvent.findFirst.mockResolvedValueOnce({
+        id: 'ev-pending',
+        leadId: 'lead-1',
+        status: 'REQUESTED',
+        startsAt: new Date('2026-12-22T13:00:00.000Z'),
+        endsAt: new Date('2026-12-22T14:00:00.000Z'),
+        notes: 'Retenção até: 2026-12-22T11:00:00.000Z',
+      });
+      const result = await service.publicBookingRequest('inova', dto, now);
+      expect(result).toMatchObject({
+        deduplicated: true,
+        status: 'REQUESTED',
+        retentionExpiresAt: '2026-12-22T11:00:00.000Z',
+      });
+      expect(tx.lead.create).not.toHaveBeenCalled();
+      expect(tx.calendarEvent.create).not.toHaveBeenCalled();
+      expect(tx.lead.update).toHaveBeenCalled();
+    });
+
+    it('born CONFIRMED when bookingMode is DIRECT', async () => {
+      tx.tenantConfig.findUnique.mockResolvedValueOnce({ value: { bookingMode: 'DIRECT' } });
+      const result = await service.publicBookingRequest('inova', dto, now);
+      expect(result).toMatchObject({
+        status: 'CONFIRMED',
+        bookingMode: 'DIRECT',
+        retentionExpiresAt: null,
+      });
+      expect(tx.calendarEvent.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ status: 'CONFIRMED' }) }),
+      );
     });
   });
 });

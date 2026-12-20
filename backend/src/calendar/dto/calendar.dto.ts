@@ -239,3 +239,55 @@ export class UpdateAvailabilityConfigDto {
   @IsString({ each: true })
   technicianIds?: string[];
 }
+
+export class PublicBookingRequestDto {
+  @ApiProperty({ description: 'Chosen free slot start, ISO 8601 (from public availability)' })
+  @IsISO8601()
+  startsAt!: string;
+
+  @ApiProperty()
+  @IsString()
+  @MaxLength(120)
+  name!: string;
+
+  @ApiProperty({ description: 'WhatsApp with area code, digits or formatted' })
+  @IsString()
+  @MaxLength(30)
+  whatsapp!: string;
+
+  @ApiProperty()
+  @IsString()
+  @MaxLength(120)
+  city!: string;
+
+  @ApiProperty({ description: 'UF, e.g. MG' })
+  @IsString()
+  @MaxLength(2)
+  state!: string;
+
+  @ApiPropertyOptional({ enum: CalendarServiceType })
+  @IsOptional()
+  @IsEnum(CalendarServiceType)
+  serviceType?: CalendarServiceType;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  description?: string;
+
+  @ApiPropertyOptional({
+    description: 'Optional at request time; full address can wait for confirmation',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  address?: string;
+
+  /** Honeypot: real visitors never fill this hidden field. */
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  website?: string;
+}
