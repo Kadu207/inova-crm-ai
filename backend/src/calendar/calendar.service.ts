@@ -124,6 +124,15 @@ export class CalendarService {
     return { from, to, events, tasks: taskItems };
   }
 
+  /** Technicians selectable in the agenda UI (id/name/role only). */
+  async technicians(tenantId: string) {
+    return this.prisma.user.findMany({
+      where: { tenantId },
+      select: { id: true, name: true, role: true },
+      orderBy: { name: 'asc' },
+    });
+  }
+
   async create(tenantId: string, dto: CreateCalendarEventDto, actorUserId?: string) {
     const startsAt = new Date(dto.startsAt);
     const endsAt = new Date(dto.endsAt);

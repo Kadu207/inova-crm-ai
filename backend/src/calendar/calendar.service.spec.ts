@@ -14,7 +14,10 @@ describe('CalendarService', () => {
       upsert: jest.fn(),
     },
     task: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn() },
-    user: { findFirst: jest.fn().mockResolvedValue({ id: 'user-1' }) },
+    user: {
+      findFirst: jest.fn().mockResolvedValue({ id: 'user-1' }),
+      findMany: jest.fn().mockResolvedValue([{ id: 'user-1', name: 'Carlos', role: 'ADMIN' }]),
+    },
     lead: { findFirst: jest.fn().mockResolvedValue({ id: 'lead-1' }) },
     conversation: { findFirst: jest.fn().mockResolvedValue({ id: 'conv-1' }) },
     calendarAccount: { findMany: jest.fn(), upsert: jest.fn() },
@@ -204,5 +207,14 @@ describe('CalendarService', () => {
     expect(row.status).toBe('CANCELLED');
     expect(row.cancelledAt).toBeInstanceOf(Date);
     expect(row.updatedById).toBe('user-1');
+  });
+  it('lists technicians of the tenant with id, name and role only', async () => {
+    const rows = await service.technicians('tenant-a');
+    expect(rows).toEqual([{ id: 'user-1', name: 'Carlos', role: 'ADMIN' }]);
+    expect(prisma.user.findMany).toHaveBeenCalledWith({
+      where: { tenantId: 'tenant-a' },
+      select: { id: true, name: true, role: true },
+      orderBy: { name: 'asc' },
+    });
   });
 });

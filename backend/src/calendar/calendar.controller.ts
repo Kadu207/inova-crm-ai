@@ -27,6 +27,12 @@ export class CalendarController {
     return this.calendar.list(tenantId, from, to, { assignedToId, status });
   }
 
+  @Get('technicians')
+  @ApiOperation({ summary: 'Technicians selectable in the agenda (id, name, role)' })
+  technicians(@TenantId() tenantId: string) {
+    return this.calendar.technicians(tenantId);
+  }
+
   @Post('events')
   @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
   create(
