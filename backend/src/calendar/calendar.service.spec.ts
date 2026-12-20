@@ -208,6 +208,54 @@ describe('CalendarService', () => {
     expect(row.cancelledAt).toBeInstanceOf(Date);
     expect(row.updatedById).toBe('user-1');
   });
+
+  it('exports appointments as pt-BR CSV with BOM, escaping and filters', async () => {
+    prisma.calendarEvent.findMany.mockResolvedValueOnce([
+      {
+        title: 'Instalação; "câmeras"',
+        startsAt: new Date('2026-12-22T16:00:00.000Z'),
+        endsAt: new Date('2026-12-22T18:00:00.000Z'),
+        status: 'CONFIRMED',
+        serviceType: 'INSTALLATION',
+        priority: 'HIGH',
+        address: 'Rua A, 100\nSala 2',
+        travelMinutes: 30,
+        notes: '=2+2 não é fórmula',
+        assignedTo: { id: 'user-1', name: 'Carlos' },
+        lead: { id: 'lead-1', title: 'Lead', contact: { id: 'c1', name: 'Ana', phone: '319999' } },
+        conversation: null,
+      },
+    ]);
+    const csv = await service.exportCsv(
+      'tenant-a',
+      '2026-12-21T00:00:00.000Z',
+      '2026-12-28T00:00:00.000Z',
+      { assignedToId: 'user-1', status: 'CONFIRMED' as never },
+    );
+    expect(csv.startsWith('\uFEFFInício;Fim;Título;Cliente;Técnico;Status')).toBe(true);
+    // 16:00Z = 13:00 em America/Sao_Paulo
+    expect(csv).toContain('22/12/2026 13:00;22/12/2026 15:00');
+    expect(csv).toContain('"Instalação; ""câmeras"""');
+    expect(csv).toContain('Ana · 319999;Carlos;Confirmado;Instalação;Alta');
+    expect(csv).toContain('"Rua A, 100\nSala 2";30;\'=2+2 não é fórmula');
+    expect(prisma.calendarEvent.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          tenantId: 'tenant-a',
+          assignedToId: 'user-1',
+          status: 'CONFIRMED',
+        }),
+      }),
+    );
+    expect(prisma.task.findMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects an invalid export period', async () => {
+    await expect(
+      service.exportCsv('tenant-a', '2026-12-28T00:00:00.000Z', '2026-12-21T00:00:00.000Z'),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
   it('lists technicians of the tenant with id, name and role only', async () => {
     const rows = await service.technicians('tenant-a');
     expect(rows).toEqual([{ id: 'user-1', name: 'Carlos', role: 'ADMIN' }]);
