@@ -19,6 +19,7 @@ import {
   resolveAvailabilityConfig,
   validateAvailabilityConfig,
 } from './availability-config';
+import { computePublicAvailability, PublicAvailability } from './public-availability';
 
 type Provider = 'google' | 'outlook';
 
@@ -264,6 +265,59 @@ export class CalendarService {
       update: { value: config as never },
     });
     return config;
+  }
+
+  /**
+   * Public free-slot grid (phase 2, PR 2). Unauthenticated, scoped to the
+   * public tenant slug; returns only free start times — never event data.
+   * Period is clamped to the configured horizon.
+   */
+  async publicAvailability(
+    tenantSlug: string,
+    fromIso?: string,
+    toIso?: string,
+  ): Promise<PublicAvailability> {
+    const tenant = await this.prisma.tenant.findFirst({
+      where: { OR: [{ slug: tenantSlug }, { id: tenantSlug }] },
+      select: { id: true },
+    });
+    if (!tenant) throw new NotFoundException('Agenda não encontrada.');
+    const from = fromIso ? new Date(fromIso) : undefined;
+    const to = toIso ? new Date(toIso) : undefined;
+    if ((from && Number.isNaN(from.getTime())) || (to && Number.isNaN(to.getTime()))) {
+      throw new BadRequestException('Período inválido.');
+    }
+    if (from && to && to <= from) throw new BadRequestException('Período inválido.');
+
+    const config = await this.getAvailabilityConfig(tenant.id);
+    let technicianIds = config.technicianIds;
+    if (technicianIds.length === 0) {
+      const users = await this.prisma.user.findMany({
+        where: { tenantId: tenant.id },
+        select: { id: true },
+      });
+      technicianIds = users.map((user) => user.id);
+    }
+    const now = new Date();
+    const horizonEnd = new Date(now.getTime() + (config.horizonDays + 1) * 24 * 60 * 60_000);
+    const events = await this.prisma.calendarEvent.findMany({
+      where: {
+        tenantId: tenant.id,
+        status: { in: OCCUPYING_STATUSES },
+        startsAt: { lt: horizonEnd },
+        endsAt: { gt: now },
+      },
+      // Only what occupation math needs; title/client/address never loaded.
+      select: {
+        startsAt: true,
+        endsAt: true,
+        travelMinutes: true,
+        assignedToId: true,
+        provider: true,
+        serviceType: true,
+      },
+    });
+    return computePublicAvailability(config, technicianIds, events, now, { from, to });
   }
 
   async create(tenantId: string, dto: CreateCalendarEventDto, actorUserId?: string) {
