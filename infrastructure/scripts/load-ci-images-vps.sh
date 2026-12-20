@@ -109,6 +109,13 @@ if [[ "$ok" -ne 1 ]]; then
   exit 1
 fi
 
+# Apply pending Prisma migrations before declaring success. The API image
+# only runs `node dist/main.js` (no migrate on boot), so without this step a
+# deploy that adds columns leaves the API healthy but queries failing with
+# P2022 (column does not exist) — as happened with agenda fase 1.
+echo "==> prisma migrate deploy"
+bash infrastructure/scripts/migrate-api-vps.sh
+
 echo "LOAD_CI_IMAGES_OK"
 echo "api 200"
 echo "fe 200"
