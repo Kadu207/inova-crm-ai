@@ -73,7 +73,8 @@ describe('CalendarService', () => {
     withTenant: jest.fn((_tenantId: string, fn: (tx: unknown) => Promise<unknown>) => fn(tx)),
   };
   const config = { get: jest.fn().mockReturnValue(undefined) };
-  const service = new CalendarService(prisma as never, config as never);
+  const telegramNotifier = { notifyNewBookingRequest: jest.fn().mockResolvedValue(undefined) };
+  const service = new CalendarService(prisma as never, config as never, telegramNotifier as never);
 
   beforeEach(() => jest.clearAllMocks());
 
@@ -488,6 +489,16 @@ describe('CalendarService', () => {
         deduplicated: false,
         retentionExpiresAt: '2026-12-22T11:00:00.000Z',
       });
+      // New request notifies Carlos on Telegram with the booking data.
+      expect(telegramNotifier.notifyNewBookingRequest).toHaveBeenCalledWith({
+        name: 'Maria Silva',
+        whatsapp: '5531999990000',
+        city: 'Conselheiro Lafaiete',
+        state: 'MG',
+        serviceLabel: 'Visita técnica',
+        startsAt: new Date('2026-12-22T13:00:00.000Z'),
+        direct: false,
+      });
       // No internal ids in the public response.
       expect(JSON.stringify(result)).not.toContain('lead-public-1');
       expect(JSON.stringify(result)).not.toContain('ev-public-1');
@@ -565,6 +576,16 @@ describe('CalendarService', () => {
       expect(tx.lead.create).not.toHaveBeenCalled();
       expect(tx.calendarEvent.create).not.toHaveBeenCalled();
       expect(tx.lead.update).toHaveBeenCalled();
+      // Deduplicated requests never re-notify.
+      expect(telegramNotifier.notifyNewBookingRequest).not.toHaveBeenCalled();
+    });
+
+    it('still succeeds when the Telegram notification fails', async () => {
+      telegramNotifier.notifyNewBookingRequest.mockRejectedValueOnce(new Error('telegram down'));
+      const result = await service.publicBookingRequest('inova', dto, now);
+      expect(result).toMatchObject({ status: 'REQUESTED', deduplicated: false });
+      expect(tx.lead.create).toHaveBeenCalled();
+      expect(tx.calendarEvent.create).toHaveBeenCalled();
     });
 
     it('born CONFIRMED when bookingMode is DIRECT', async () => {
