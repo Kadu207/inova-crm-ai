@@ -346,6 +346,23 @@ export function AgendaClient() {
     await load();
   }
 
+
+  // Atualiza o card na hora, sem depender do recarregamento da lista:
+  // após confirmar/recusar/cancelar, o status novo aparece imediatamente
+  // e o load() em seguida só reconcilia com o servidor.
+  function patchLocalEvent(id: string, patch: Partial<AgendaEvent>) {
+    setData((current) =>
+      current
+        ? {
+            ...current,
+            events: current.events.map((event) =>
+              event.id === id ? { ...event, ...patch } : event,
+            ),
+          }
+        : current,
+    );
+  }
+
   async function changeStatus(item: AgendaEvent, status: EventStatus) {
     const result =
       status === 'CANCELLED'
@@ -355,6 +372,7 @@ export function AgendaClient() {
       showError(result.error.status, result.error.message);
       return;
     }
+    patchLocalEvent(item.id, { status, retentionExpiresAt: null });
     setNotice(`Status atualizado para ${STATUS_LABEL[status].toLowerCase()}.`);
     setSelected(null);
     if (editingId === item.id) resetForm();
@@ -379,6 +397,13 @@ export function AgendaClient() {
       showError(result.error.status, result.error.message);
       return;
     }
+    patchLocalEvent(item.id, {
+      status: 'CONFIRMED',
+      retentionExpiresAt: null,
+      assignedToId: confirmTech,
+      travelMinutes: confirmTravel,
+      assignedTo: technicians.find((tech) => tech.id === confirmTech) ?? item.assignedTo,
+    });
     setNotice('Solicitação confirmada. Avise o cliente pelo WhatsApp.');
     setSelected(null);
     await load();
@@ -396,6 +421,7 @@ export function AgendaClient() {
       showError(result.error.status, result.error.message);
       return;
     }
+    patchLocalEvent(item.id, { status: 'CANCELLED', retentionExpiresAt: null });
     setNotice('Solicitação recusada; horário liberado e lead preservado.');
     setSelected(null);
     await load();
