@@ -305,6 +305,23 @@ export class PublicBookingRequestDto {
   @MaxLength(500)
   address?: string;
 
+  /** Privacy consent (phase 2, PR 5): required, recorded on the lead. */
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  privacyAccepted?: boolean;
+
+  @ApiPropertyOptional({ description: 'Privacy policy version accepted by the visitor' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  privacyPolicyVersion?: string;
+
+  @ApiPropertyOptional({ description: 'Client-side acceptance time, ISO 8601' })
+  @IsOptional()
+  @IsISO8601()
+  privacyAcceptedAt?: string;
+
   /** Honeypot: real visitors never fill this hidden field. */
   @ApiPropertyOptional()
   @IsOptional()

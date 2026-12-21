@@ -375,8 +375,21 @@ export class CalendarService {
     dto: PublicBookingRequestDto,
     now: Date = new Date(),
   ) {
-    // Honeypot (basic anti-spam; full anti-spam lands with the public page).
+    // Honeypot anti-spam: real visitors never fill the hidden field.
     if (dto.website?.trim()) throw new BadRequestException('Solicitação inválida.');
+    // Privacy consent is mandatory and recorded on the lead (phase 2, PR 5).
+    if (dto.privacyAccepted !== true) {
+      throw new BadRequestException(
+        'Para solicitar, confirme que leu como usamos seus dados (Política de Privacidade).',
+      );
+    }
+    const privacy = {
+      accepted: true,
+      // Server clock is authoritative; the client timestamp is kept as sent.
+      acceptedAt: now.toISOString(),
+      clientAcceptedAt: dto.privacyAcceptedAt ?? null,
+      policyVersion: dto.privacyPolicyVersion?.trim() || '2026-12-20',
+    };
 
     const name = dto.name?.trim();
     if (!name || name.length < 2) throw new BadRequestException('Informe seu nome.');
@@ -474,6 +487,10 @@ export class CalendarService {
           }
         } else if (pending) {
           if (pending.leadId) {
+            const existingLead = await tx.lead.findFirst({
+              where: { id: pending.leadId, tenantId: tenant.id },
+              select: { customFields: true },
+            });
             await tx.lead.update({
               where: { id: pending.leadId },
               data: {
@@ -485,7 +502,12 @@ export class CalendarService {
                   serviceType,
                   description,
                   startsAt: pending.startsAt,
+                  privacy,
                 }),
+                customFields: {
+                  ...(existingLead?.customFields as Record<string, unknown> | null),
+                  privacy,
+                } as never,
               },
             });
           }
@@ -567,6 +589,7 @@ export class CalendarService {
         description,
         startsAt,
         retentionExpiresAt,
+        privacy,
       });
       const lead = await tx.lead.create({
         data: {
@@ -584,6 +607,7 @@ export class CalendarService {
             description: description ?? null,
             requestedStartsAt: slotIso,
             retentionExpiresAt: retentionExpiresAt?.toISOString() ?? null,
+            privacy,
           } as never,
         },
         select: { id: true },
@@ -1290,6 +1314,7 @@ function publicRequestNotes(input: {
   description?: string;
   startsAt: Date;
   retentionExpiresAt?: Date | null;
+  privacy?: { acceptedAt: string; policyVersion: string };
 }): string {
   const lines = [
     'Solicitação pela página pública de horários.',
@@ -1302,6 +1327,11 @@ function publicRequestNotes(input: {
   if (input.description) lines.push(`Descrição: ${input.description}`);
   if (input.retentionExpiresAt) {
     lines.push(`Retenção até: ${input.retentionExpiresAt.toISOString()}`);
+  }
+  if (input.privacy) {
+    lines.push(
+      `Aceite de privacidade: ${input.privacy.acceptedAt} (política ${input.privacy.policyVersion})`,
+    );
   }
   return lines.join('\n');
 }
