@@ -210,6 +210,11 @@ services:
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
       MINIO_BUCKET: ${MINIO_BUCKET:-inova-crm}
       MINIO_USE_SSL: ${MINIO_USE_SSL:-false}
+      # Telegram notice for new public booking requests (existing bot;
+      # token = same as Chatwoot Telegram inbox, chat id = Carlos numeric id).
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_BOOKING_NOTIFY_CHAT_ID: ${TELEGRAM_BOOKING_NOTIFY_CHAT_ID:-}
+      TELEGRAM_BOOKING_AGENDA_URL: ${TELEGRAM_BOOKING_AGENDA_URL:-https://crm.inovatitech.com.br/agenda}
     networks:
       - inova-crm
     healthcheck:

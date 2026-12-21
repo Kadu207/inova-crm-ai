@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -31,6 +32,7 @@ import {
   validateAvailabilityConfig,
 } from './availability-config';
 import { computePublicAvailability, PublicAvailability } from './public-availability';
+import { BookingNotification, TelegramBookingNotifier } from './telegram-booking-notifier';
 
 type Provider = 'google' | 'outlook';
 
@@ -104,6 +106,7 @@ export class CalendarService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
+    @Optional() private readonly telegramNotifier?: TelegramBookingNotifier,
   ) {}
 
   async list(
@@ -416,7 +419,10 @@ export class CalendarService {
     });
     if (!tenant) throw new NotFoundException('Agenda não encontrada.');
 
-    return this.prisma.withTenant(tenant.id, async (tx) => {
+    // Set only when a NEW request is created (never on deduplication);
+    // notified after the transaction commits, failure-isolated.
+    let notification: BookingNotification | null = null;
+    const result = await this.prisma.withTenant(tenant.id, async (tx) => {
       const config = await this.getAvailabilityConfig(tenant.id, tx);
       const endsAt = new Date(startsAt.getTime() + config.durationMinutes * 60_000);
 
@@ -631,6 +637,15 @@ export class CalendarService {
         select: { id: true, status: true, startsAt: true, endsAt: true },
       });
 
+      notification = {
+        name,
+        whatsapp,
+        city,
+        state,
+        serviceLabel: SERVICE_LABEL[serviceType],
+        startsAt,
+        direct,
+      };
       return {
         status: event.status,
         startsAt: event.startsAt.toISOString(),
@@ -643,6 +658,16 @@ export class CalendarService {
           : 'Solicitação recebida. Confirmamos pelo WhatsApp informado.',
       };
     });
+    if (notification && this.telegramNotifier) {
+      // Best-effort: the booking already committed; a Telegram failure
+      // (or a misbehaving notifier) must never fail the request.
+      try {
+        await this.telegramNotifier.notifyNewBookingRequest(notification);
+      } catch {
+        // TelegramBookingNotifier already logs; swallow anything else.
+      }
+    }
+    return result;
   }
 
   /**
