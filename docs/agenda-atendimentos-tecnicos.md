@@ -3,8 +3,8 @@
 **Projeto:** controle de agendamentos de atendimentos técnicos no CRM da Inova TI
 **Repositório:** `Kadu207/inova-crm-ai` (CRM) e `Kadu207/inova-agenda-ai` (app de agenda)
 **Produção:** https://crm.inovatitech.com.br/ (tenant `inova`)
-**Atualizado em:** 20/12/2026
-**Estado geral:** fase 1 implementada — modelo, API, tela e criação por conversa/lead em produção; exportação CSV e esta documentação em PR de fechamento
+**Atualizado em:** 21/12/2026
+**Estado geral:** fases 1 e 2 em produção — agenda interna completa e página pública de horários livres em https://crm.inovatitech.com.br/agendar, com solicitação virando lead, confirmação/recusa/expiração e privacidade essencial; este PR de fechamento da fase 2 atualiza esta documentação e corrige a atualização imediata do card na /agenda
 
 Documentos de origem: `desenho-agendamentos-tecnicos.md` (desenho aprovado por Carlos em 19/12/2026) e `auditoria-agenda-crm-fase1.md` (auditoria da agenda nativa). Esta documentação consolida os dois com o que já foi implementado e conferido no código.
 
@@ -27,7 +27,7 @@ Cada item está marcado com um dos três estados:
 7. Operação e deploy
 8. Testes e validação
 9. Histórico de PRs
-10. Decisões pendentes de Carlos
+10. Decisões de Carlos (fase 2) e pendências
 11. Riscos
 12. Próximos passos
 
@@ -52,7 +52,7 @@ Tudo que é atendimento técnico vive na agenda nativa do CRM (`/agenda`, Spec 0
 
 Não foi criada tabela paralela de agendamentos: o modelo `CalendarEvent` existente foi estendido. Isso evita duplicar agenda, sincronização Google/Outlook (Spec 037) e tela.
 
-### 2.2 Fase 1 — agenda interna completa — em andamento
+### 2.2 Fase 1 — agenda interna completa — em produção
 
 Objetivo: Carlos e a equipe agendam tudo pelo CRM, com campos e regras de atendimento técnico.
 
@@ -62,23 +62,41 @@ Objetivo: Carlos e a equipe agendam tudo pelo CRM, com campos e regras de atendi
 | PR 2 — API               | DTOs, validações, conflito, filtros, cancelamento                | Em produção (PR #6)                 |
 | PR 3 — tela /agenda      | Formulário, detalhe, status, filtros                             | Em produção (PR #7)                 |
 | PR 4 — follow-up e lead  | Criar atendimento a partir de /atendimento e do lead             | Em produção (PR #10)                |
-| PR 5 — fechamento        | Exportação CSV e documentação no repositório                     | Em PR (este)                        |
+| PR 5 — fechamento        | Exportação CSV e documentação no repositório                     | Em produção (PR #11)                |
 | Infra — deploy/migration | Deploy roda migration como dono e re-concede acesso ao `crm_app` | Mergeado (PRs #8 e #9); ver seção 7 |
 
-### 2.3 Fase 2 — página pública de disponibilidade — plano
+### 2.3 Fase 2 — página pública de disponibilidade — em produção
 
-Página pública (link no site, na bio do @tiinova e para mandar no WhatsApp) que lê a agenda do CRM e mostra **somente horários livres**, sem nome de cliente, endereço ou qualquer detalhe de quem já agendou.
+Página pública em https://crm.inovatitech.com.br/agendar (grafite + laranja, paleta do site) que lê a agenda do CRM e mostra **somente horários livres** da empresa, sem escolher técnico e sem nome de cliente, endereço ou qualquer detalhe de quem já agendou. Política em https://crm.inovatitech.com.br/privacidade.
 
-Regras desenhadas:
+Decisões de Carlos (20/12/2026): 2 técnicos (ele e mais um colaborador); duração padrão de 60 min com folga/deslocamento de 20 min editável; reserva direta e solicitação no sistema, padrão **solicitação confirmada por ele**; segunda a sexta das 8h às 18h30 e sábado das 8h30 às 12h30, antecedência mínima de 4h; base em Conselheiro Lafaiete - MG, com atendimento em Minas Gerais, São Paulo, Rio de Janeiro, Brasília, Mato Grosso, algumas cidades do Nordeste, Espírito Santo, Florianópolis e Curitiba. Por isso a solicitação pede cidade/UF.
 
-- Janela de atendimento configurável (dias e horários em que a Inova atende).
-- Duração padrão por tipo de atendimento + folga de deslocamento entre um e outro.
-- Antecedência mínima para agendar (por exemplo, não marcar para daqui a 1 hora).
-- Bloqueios manuais de Carlos (folga, compromisso, obra longa) retiram o horário da página pública.
-- Ao escolher um horário, o cliente preenche nome, WhatsApp, endereço e o que precisa. Isso cria uma **solicitação** no CRM (lead + evento em status solicitado) e segura o horário por um tempo curto para ninguém pegar o mesmo.
-- Carlos confirma, ou propõe outro horário, pelo CRM; a confirmação volta para o cliente pelo canal que ele usa. Começar com confirmação manual é mais seguro que reserva automática total.
+| PR da fase 2 | Escopo | Estado |
+| --- | --- | --- |
+| PR 1 — configuração | Janela, duração, folga, antecedência, horizonte (14 dias), retenção (24h), modo de reserva e técnicos participantes em `TenantConfig` (`agendaAvailability`), com tela na /agenda | Em produção (PR #12, SHA `2198c1c42da4`) |
+| PR 2 — endpoint público | `GET /calendar/public/availability?tenant=inova`, só horários livres, grade de 30 min em America/Sao_Paulo, rate limit e cache curto | Em produção (PR #13 + correção de tenant/RLS PR #14, SHA `fef30395be7e`) |
+| PR 3 — solicitação | `POST /calendar/public/booking-requests?tenant=inova`: revalida o horário, cria/reaproveita contato pelo WhatsApp, gera lead + evento `REQUESTED` segurando o horário; deduplica pelo WhatsApp; no modo direto nasce confirmado | Em produção (PR #15, SHA `826a24c3538f`) |
+| PR 4 — confirmação/expiração | Confirmar escolhendo técnico e deslocamento, recusar preservando o lead, expiração automática da retenção (cron a cada 15 min), coluna `retention_expires_at` | Em produção (PR #16, SHA `90e0a7048f7f`) |
+| PR 5 — página pública | `/agendar` + `/privacidade`, finalidade no formulário, aceite obrigatório registrado, honeypot anti-spam | Em produção (PR #17, SHA `e57e2471420f`) |
+| PR 6 — fechamento | Esta documentação, roteiro de uso e card da /agenda atualizando sem recarregar | Em PR (este) |
 
-Nada da fase 2 existe em código ainda: endpoint público, configuração de janela, retenção de horário e confirmação ao cliente são construção nova sobre a fase 1. As 5 decisões de Carlos (seção 10) são pré-requisito.
+Regras que valem em produção:
+
+- Horário livre se pelo menos um técnico participante estiver livre; ocupante sem técnico (solicitação pendente, bloqueio da empresa) consome uma unidade de capacidade. A ocupação reusa a janela da fase 1: `[startsAt − travelMinutes, endsAt]`.
+- Evento sincronizado do Google/Outlook só bloqueia se estiver atribuído a um técnico participante; sem técnico não bloqueia, para agenda pessoal não fechar a grade silenciosamente. Para bloquear: atribuir o técnico ou criar um bloqueio (`BLOCK`) no CRM.
+- Solicitação pendente segura o horário pela retenção configurada (24h padrão, nunca além do próprio horário). Confirmar depois da retenção vencida expira na hora (409); a grade pública ignora retenção vencida mesmo antes do cron.
+- Rotas públicas (`@Public`) pulam o guard de tenant e o interceptor de RLS: o fluxo resolve o tenant pelo slug e lê/escreve dentro de `prisma.withTenant(tenant.id, ...)`. Sem isso, delegates tenant-scoped lançam erro (foi o 500 corrigido no PR #14).
+- Privacidade essencial: finalidade explícita no formulário, link da política e aceite obrigatório registrado no lead (versão da política e data/hora). O restante de LGPD/cookies fica para depois da fase 2, por decisão de Carlos.
+
+#### Roteiro de uso da página pública
+
+1. **Divulgar o link** https://crm.inovatitech.com.br/agendar no site, na bio do @tiinova e nas conversas de WhatsApp quando o cliente pedir horário.
+2. **Cliente escolhe** um dia e horário livre e preenche nome, WhatsApp, cidade/UF, tipo de serviço e descrição, aceitando a política de privacidade. Ele vê a mensagem de que a confirmação vem pelo WhatsApp informado.
+3. **Solicitação cai no CRM**: lead novo (origem web) e evento **Solicitado** na /agenda, com o horário segurado até o fim da retenção. Nada é confirmado automaticamente no modo padrão.
+4. **Confirmar ou recusar** no detalhe do evento na /agenda: escolher o técnico, ajustar o deslocamento se a cidade for longe e clicar em **Confirmar solicitação**; ou **Recusar solicitação**, que libera o horário e preserva o lead. Depois, avisar o cliente pelo WhatsApp (manual, por enquanto).
+5. **Sem confirmação em 24h**, a solicitação expira sozinha, o horário volta a ficar livre e o lead continua no CRM para contato posterior.
+6. **Bloquear um período** (folga, feriado, obra longa): criar um evento de bloqueio na /agenda ou atribuir o compromisso ao técnico; o horário some da página pública. Atenção: feriados **não** são bloqueados automaticamente — 25/12 e 01/01 aparecem como dias normais se ninguém bloquear.
+7. **Ajustar regras** na seção “Disponibilidade pública” da /agenda: janela por dia, duração, folga, antecedência, horizonte, retenção, modo de reserva e técnicos participantes.
 
 ### 2.4 Fase 3 — app do técnico — plano
 
@@ -90,9 +108,9 @@ Reaproveitamento desenhado:
 - Mudança de status pelo celular (em deslocamento, em atendimento, concluído), com registro de horário.
 - Recorrências do app podem servir para manutenções periódicas, gerando eventos no CRM.
 
-### 2.5 Planilha — só relatório — em PR
+### 2.5 Planilha — só relatório — em produção
 
-Exportação ocasional em CSV para conferir atendimentos do mês ou mandar para a contabilidade (PR 5 da fase 1, em revisão). Nunca como lugar onde se agenda: planilha desatualiza, não bloqueia horário duplicado e expõe dado de cliente com facilidade.
+Exportação ocasional em CSV para conferir atendimentos do mês ou mandar para a contabilidade (PR #11, em produção). Nunca como lugar onde se agenda: planilha desatualiza, não bloqueia horário duplicado e expõe dado de cliente com facilidade.
 
 ### 2.6 Componentes envolvidos
 
@@ -100,7 +118,7 @@ Exportação ocasional em CSV para conferir atendimentos do mês ou mandar para 
 | ------------------------------------------------------ | ------------------------------------------------------------------- | ----------------------------------- |
 | CRM `inova-crm-ai` (Next.js, NestJS/Prisma/PostgreSQL) | Fonte única da agenda                                               | Em produção                         |
 | Chatwoot + n8n                                         | Entrada dos canais (site, WhatsApp, Telegram) virando lead/conversa | Em produção                         |
-| Site inovatitech.com.br                                | Captação pelo widget de chat; futuro link da página pública         | Em produção; página pública é plano |
+| Site inovatitech.com.br                                | Captação pelo widget de chat; link da página pública a divulgar      | Em produção                         |
 | App `inova-agenda-ai`                                  | Futura visão do técnico lendo o CRM                                 | Plano (fase 3)                      |
 | Google/Outlook (Spec 037)                              | Eventos externos espelhados na agenda                               | Em produção                         |
 
@@ -357,6 +375,12 @@ O Muse não tem acesso SSH à VPS, por decisão de Carlos: deploy é sempre pelo
 | 19/12/2026 | `c0dbc8073188` | PR #7 (tela)                                       | Deploy OK; listagem da /agenda falhou com "Internal server error" pela migration pendente                                                                                                                      |
 | 19/12/2026 | —              | Correção manual na VPS                             | Tentativa como `crm_app` falhou (42501, sem `CREATE` no schema); `resolve --rolled-back` + `migrate deploy` como dono + re-grant ao `crm_app` → `MIGRATE_API_OK`, schema atualizado, /agenda validada sem erro |
 | 20/12/2026 | `6f3ab2ca6d3f` | PR #10 (criação por conversa/lead)                 | `LOAD_CI_IMAGES_OK`, api 200, fe 200; botão validado na conversa e no lead                                                                                                                                     |
+| 20/12/2026 | `dd4e105ff877` | PR #11 (exportação CSV + documentação)             | `LOAD_CI_IMAGES_OK`; CSV da semana exportado e validado na /agenda                                                                                                                                               |
+| 20/12/2026 | `2198c1c42da4` | PR #12 (configuração de disponibilidade)           | Load falhou antes por CRLF nos scripts copiados do Windows, corrigido na VPS; depois `MIGRATE_API_OK`/`LOAD_CI_IMAGES_OK` e seção validada com os valores padrão                                                |
+| 20/12/2026 | `ba079aa3d1bc` → `fef30395be7e` | PRs #13/#14 (endpoint público + correção de tenant) | Endpoint respondeu 500 (contexto de tenant em rota pública); após a correção, HTTP 200 só com horários livres                                                                                       |
+| 20/12/2026 | `826a24c3538f` | PR #15 (solicitação virando lead)                  | Solicitação de teste criou lead + evento solicitado; teste limpo a pedido de Carlos                                                                                                                             |
+| 20/12/2026 | `90e0a7048f7f` | PR #16 (confirmação/recusa/expiração)              | Build images falhou uma vez baixando a fonte IBM Plex Sans do Google Fonts (transitório; rerun verde); migration da retenção aplicada como dono; confirmação validada e teste limpo                            |
+| 21/12/2026 | `e57e2471420f` | PR #17 (página pública + privacidade)              | `LOAD_CI_IMAGES_OK`; /agendar e /privacidade validadas em produção (horários, formulário, finalidade, aceite, link da política)                                                                                   |
 
 ### 7.3 Checks obrigatórios
 
@@ -371,7 +395,8 @@ Quality Gate e secret scan do CI precisam estar verdes antes de qualquer merge. 
 - **PR #10:** testes do helper de link 2/2, typecheck dos componentes e formatação locais; checks verdes antes do merge; validação em produção do botão e do pré-preenchimento, sem salvar atendimento.
 - **PR de fechamento (exportação):** testes novos no spec do calendar para BOM, cabeçalho pt-BR, conversão de fuso, escape de `;`/aspas/quebra de linha, neutralização de fórmula, filtros/tenant e período inválido.
 - **Produção:** deploys conferidos pela saída do script (api 200, fe 200, SHA), /agenda validada após a migration (semana vazia, formulário e filtros) e criação por conversa/lead validada após o PR #10.
-- **Pendente:** teste ponta a ponta com um atendimento real agendado por Carlos — agendar, remarcar, cancelar e concluir só pelo CRM (critério de pronto da fase 1) — e conferir a exportação CSV em produção após o deploy do PR de fechamento.
+- **Fase 2:** specs do calendar e da grade pública em ambiente mínimo a cada PR (configuração, não-vazamento de dados no endpoint público, solicitação/deduplicação, confirmação/recusa/expiração, aceite de privacidade) e validação em produção de cada etapa com solicitação de teste e limpeza posterior.
+- **Pendente:** teste ponta a ponta com um atendimento real de Carlos (agendar, remarcar, cancelar e concluir só pelo CRM) e a primeira solicitação real pela página pública.
 
 ## 9. Histórico de PRs
 
@@ -383,19 +408,27 @@ Quality Gate e secret scan do CI precisam estar verdes antes de qualquer merge. 
 | #8          | Deploy roda migrations                      | Mergeado             | `load-ci-images-vps.sh` chama `migrate-api-vps.sh` antes do `LOAD_CI_IMAGES_OK`. Merge SHA `7aa85c1a80c2`                                                                                                            |
 | #9          | Migration como dono                         | Mergeado             | `migrate-api-vps.sh` roda como dono e re-concede acesso ao `crm_app`. Merge SHA `0e2ef519f75d`                                                                                                                       |
 | #10         | Criar atendimento pela conversa e pelo lead | Mergeado e deployado | Botão nas duas telas, vínculos e título pré-preenchidos. Merge SHA `6f3ab2ca6d3f`                                                                                                                                    |
-| PR 5 (este) | Fechamento da fase 1                        | Em revisão           | Exportação CSV com filtros e esta documentação em `docs/`; teste com atendimento real continua pendente após o deploy                                                                                                |
+| #11         | Fechamento da fase 1                        | Mergeado e deployado | Exportação CSV com filtros e esta documentação em `docs/`. Merge SHA `dd4e105ff877`                                                                                                                                  |
+| #12         | Configuração de disponibilidade (fase 2)    | Mergeado e deployado | `TenantConfig` + tela na /agenda, sem migration. Merge SHA `2198c1c42da4`                                                                                                                                            |
+| #13         | Endpoint público de horários livres         | Mergeado e deployado | Só horários, rate limit, sem vazar dado interno. Merge SHA `ba079aa3d1bc`; respondeu 500 em produção (tenant/RLS em rota pública)                                                                                     |
+| #14         | Correção do contexto de tenant              | Mergeado e deployado | Leitura dentro de `prisma.withTenant`. Merge SHA `fef30395be7e`, endpoint revalidado com HTTP 200                                                                                                                     |
+| #15         | Solicitação pública virando lead            | Mergeado e deployado | Lead + evento solicitado com retenção, deduplicação por WhatsApp. Merge SHA `826a24c3538f`                                                                                                                          |
+| #16         | Confirmação, recusa e expiração             | Mergeado e deployado | Migration aditiva `retention_expires_at`, cron de expiração. Merge SHA `90e0a7048f7f`                                                                                                                                |
+| #17         | Página pública + privacidade essencial      | Mergeado e deployado | `/agendar` grafite + laranja, `/privacidade`, aceite registrado, honeypot. Merge SHA `e57e2471420f`                                                                                                                  |
+| PR 6 (este) | Fechamento da fase 2                        | Em revisão           | Esta documentação atualizada, roteiro de uso da página pública e card da /agenda atualizando o status sem recarregar                                                                                                 |
 
 Regra de trabalho combinada: abrir PR, merge e deploy só com aprovação explícita de Carlos para cada ação; autorização anterior não vira permissão permanente.
 
-## 10. Decisões pendentes de Carlos
+## 10. Decisões de Carlos (fase 2) e pendências
 
-As 5 decisões do desenho, ainda sem resposta, pré-requisito da fase 2:
+As 5 decisões da fase 2 foram respondidas por Carlos em 20/12/2026 e estão em produção (detalhe na seção 2.3): 2 técnicos; 60 min + folga de 20 min editável; solicitação com confirmação dele como padrão (reserva direta como opção); seg–sex 8h–18h30, sáb 8h30–12h30, antecedência de 4h; base em Conselheiro Lafaiete - MG com área ampla de atendimento. Horizonte de 14 dias e retenção de 24h ficaram como padrão configurável.
 
-1. **Quantos técnicos** atendem hoje, só Carlos ou equipe? A página pública mostra disponibilidade por técnico ou da empresa como um todo?
-2. **Duração padrão** de um atendimento e **folga de deslocamento** entre um e outro.
-3. **Reserva direta ou solicitação com confirmação?** Recomendação registrada: solicitar e Carlos confirma.
-4. **Dias e horários** em que a página pública pode oferecer atendimento, e **antecedência mínima**.
-5. **Área de atendimento** (cidades). É a mesma informação que falta para a bio do @tiinova; serve para os dois.
+Pendências que continuam dele:
+
+1. **Feriados:** bloquear manualmente na /agenda (25/12, 01/01 e demais) ou pedir bloqueio automático de feriados.
+2. **Divulgação:** colocar o link /agendar no site e na bio do @tiinova.
+3. **LGPD restante:** política completa, banner de cookies apontando para ela e decisões de razão social/CNPJ, contato de privacidade e retenção (plano já entregue; o essencial já está na página pública).
+4. **Teste real:** primeiro atendimento e primeira solicitação reais pelo fluxo novo.
 
 ## 11. Riscos
 
@@ -407,13 +440,13 @@ As 5 decisões do desenho, ainda sem resposta, pré-requisito da fase 2:
 - **Deploy sem migration:** já mordeu uma vez (seção 7). Mitigado pelos PRs #8/#9, desde que o checkout da VPS esteja atualizado; conferir `MIGRATE_API_OK` na saída do próximo deploy.
 - **Escopo:** transformar `CalendarEvent` em atendimento foi a decisão certa; tabela paralela duplicaria agenda, sync e tela. Manter essa linha nas fases 2 e 3.
 - **Abuso na página pública:** endpoint sem autenticação pede rate limit, anti-abuso e retenção curta de horário com expiração, para ninguém travar a agenda com solicitações falsas.
-- **Notificação:** o CRM não tem lembrete nem confirmação próprios; a fase 2 precisa definir o canal de confirmação ao cliente.
+- **Notificação:** confirmação ao cliente continua manual pelo WhatsApp; lembrete automático fica para evolução futura.
 
 ## 12. Próximos passos
 
-1. **Revisar, mergear e deployar o PR de fechamento** (exportação CSV + esta documentação), conferindo na saída do deploy o migrate como dono antes do `LOAD_CI_IMAGES_OK` — o que exige o checkout da VPS atualizado para a `main` atual, preservando o `infrastructure/.env`.
-2. **Teste com atendimento real:** Carlos agenda, remarca, cancela e conclui um atendimento de verdade só pelo CRM, e confere o CSV exportado; fecha o critério de pronto da fase 1.
-3. **Carlos fecha as 5 decisões** da seção 10.
-4. **Fase 2:** configuração de janela e regras, endpoint público só de horários livres com rate limit, solicitação virando lead mais evento solicitado com retenção e expiração, confirmação manual e aviso ao cliente pelo canal dele.
+1. **Revisar, mergear e deployar este PR de fechamento** (documentação + card sem recarregar), conferindo `LOAD_CI_IMAGES_OK` e o SHA na saída.
+2. **Bloquear feriados** próximos na /agenda e divulgar o link /agendar no site e na bio do @tiinova.
+3. **Teste real:** primeira solicitação de cliente pela página pública, confirmação escolhendo técnico e aviso pelo WhatsApp.
+4. **LGPD restante** depois da fase 2, conforme plano entregue.
 5. **Fase 3:** API de leitura para o app do técnico, status pelo celular, lembretes e Web Push reaproveitando o `inova-agenda-ai` lendo do CRM, e decisão sobre recorrência para manutenções periódicas.
 6. **Manter esta documentação** atualizada a cada PR da agenda, junto das specs 036 e 037.
