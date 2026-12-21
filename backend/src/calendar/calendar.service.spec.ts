@@ -430,6 +430,9 @@ describe('CalendarService', () => {
       state: 'mg',
       serviceType: 'TECHNICAL_VISIT' as never,
       description: 'Wi-Fi caindo no escritório',
+      privacyAccepted: true,
+      privacyPolicyVersion: '2026-12-20',
+      privacyAcceptedAt: '2026-12-21T10:59:00.000Z',
     };
 
     it('creates lead + REQUESTED event inside withTenant, with 24h retention', async () => {
@@ -457,6 +460,11 @@ describe('CalendarService', () => {
               origin: 'public-booking',
               city: 'Conselheiro Lafaiete',
               state: 'MG',
+              privacy: expect.objectContaining({
+                accepted: true,
+                acceptedAt: now.toISOString(),
+                policyVersion: '2026-12-20',
+              }),
             }),
           }),
         }),
@@ -530,6 +538,10 @@ describe('CalendarService', () => {
       ).rejects.toThrow(BadRequestException);
       await expect(
         service.publicBookingRequest('inova', { ...dto, website: 'http://spam' }, now),
+      ).rejects.toThrow(BadRequestException);
+      // Privacy consent is mandatory (phase 2, PR 5).
+      await expect(
+        service.publicBookingRequest('inova', { ...dto, privacyAccepted: false }, now),
       ).rejects.toThrow(BadRequestException);
       expect(tx.lead.create).not.toHaveBeenCalled();
     });
