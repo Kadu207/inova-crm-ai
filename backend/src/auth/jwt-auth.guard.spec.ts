@@ -24,7 +24,8 @@ describe('JwtAuthGuard', () => {
     reflector = new Reflector();
     config = {
       get: jest.fn((key: string, def?: string) => {
-        if (key === 'API_TOKEN') return 'test-api-token';
+        if (key === 'API_TOKEN') return 'test-api-token-0123456789abcdef0123456789';
+        if (key === 'N8N_API_TOKEN') return 'test-n8n-token-0123456789abcdef0123456789';
         return def;
       }),
     };
@@ -43,7 +44,7 @@ describe('JwtAuthGuard', () => {
       return undefined;
     });
     const req: Record<string, unknown> = {
-      headers: { authorization: 'Bearer test-api-token' },
+      headers: { authorization: 'Bearer test-api-token-0123456789abcdef0123456789' },
     };
     expect(guard.canActivate(createContext(req))).toBe(true);
     expect(req.user).toMatchObject({
@@ -74,9 +75,44 @@ describe('JwtAuthGuard', () => {
     expect(() => guard.canActivate(createContext(req))).toThrow(UnauthorizedException);
   });
 
-  it('requires x-tenant-id for API_TOKEN on non-platform routes', () => {
+  it('denies API_TOKEN on non-platform routes (scoped token)', () => {
     const req = {
-      headers: { authorization: 'Bearer test-api-token' },
+      method: 'POST',
+      url: '/api/v1/leads/inbound',
+      headers: { authorization: 'Bearer test-api-token-0123456789abcdef0123456789' },
+      tenantId: 'tenant-1',
+    };
+    expect(() => guard.canActivate(createContext(req))).toThrow(ForbiddenException);
+  });
+
+  it('allows N8N_API_TOKEN only on Chatwoot ingestion routes', () => {
+    const req: Record<string, unknown> = {
+      method: 'POST',
+      url: '/api/v1/leads/inbound',
+      headers: { authorization: 'Bearer test-n8n-token-0123456789abcdef0123456789' },
+      tenantId: 'tenant-1',
+    };
+    expect(guard.canActivate(createContext(req))).toBe(true);
+    expect(req.user).toMatchObject({ sub: 'n8n-service', role: UserRole.SALES });
+  });
+
+  it('denies N8N_API_TOKEN on any other route, including platform', () => {
+    for (const url of ['/api/v1/lgpd/purge', '/api/v1/leads', '/api/v1/users']) {
+      const req = {
+        method: 'POST',
+        url,
+        headers: { authorization: 'Bearer test-n8n-token-0123456789abcdef0123456789' },
+        tenantId: 'tenant-1',
+      };
+      expect(() => guard.canActivate(createContext(req))).toThrow(ForbiddenException);
+    }
+  });
+
+  it('requires tenant context for N8N_API_TOKEN', () => {
+    const req = {
+      method: 'POST',
+      url: '/api/v1/conversations/sync',
+      headers: { authorization: 'Bearer test-n8n-token-0123456789abcdef0123456789' },
     };
     expect(() => guard.canActivate(createContext(req))).toThrow(ForbiddenException);
   });
