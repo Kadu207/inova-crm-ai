@@ -8,10 +8,15 @@ import { User, UserRole } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateUserDto, UpdateUserDto } from './dto/user.dto';
+import { ROLE_PERMISSIONS } from './roles';
 
 @Injectable()
 export class IdentityService {
   constructor(private readonly prisma: PrismaService) {}
+
+  permissions() {
+    return ROLE_PERMISSIONS;
+  }
 
   async findAll(tenantId: string): Promise<Omit<User, 'passwordHash'>[]> {
     const users = await this.prisma.user.findMany({ where: { tenantId } });
@@ -28,7 +33,7 @@ export class IdentityService {
   async create(tenantId: string, dto: CreateUserDto): Promise<Omit<User, 'passwordHash'>> {
     this.assertAssignableRole(dto.role);
     const existing = await this.prisma.user.findUnique({
-      where: { tenantId_email: { tenantId, email: dto.email } },
+      where: { tenantId_email: { tenantId, email: dto.email.trim().toLowerCase() } },
     });
     if (existing) throw new ConflictException('Email already exists');
 
@@ -36,10 +41,10 @@ export class IdentityService {
     const user = await this.prisma.user.create({
       data: {
         tenantId,
-        email: dto.email,
-        name: dto.name,
+        email: dto.email.trim().toLowerCase(),
+        name: dto.name.trim(),
         passwordHash,
-        role: dto.role as UserRole | undefined,
+        role: (dto.role as UserRole | undefined) ?? UserRole.SUPPORT,
       },
     });
     const { passwordHash: _hash, ...safe } = user;
@@ -56,8 +61,8 @@ export class IdentityService {
     const result = await this.prisma.user.updateMany({
       where: { id, tenantId },
       data: {
-        name: dto.name,
-        role: dto.role as UserRole | undefined,
+        name: dto.name.trim(),
+        role: (dto.role as UserRole | undefined) ?? UserRole.SUPPORT,
       },
     });
     if (result.count === 0) throw new NotFoundException(`User ${id} not found`);

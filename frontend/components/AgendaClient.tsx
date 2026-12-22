@@ -6,6 +6,7 @@ import { ErrorState } from '@/components/ErrorState';
 import { LoadingState } from '@/components/LoadingState';
 import { PageHeader } from '@/components/PageHeader';
 import { apiDownloadText, apiFetch } from '@/lib/api';
+import { getSession } from '@/lib/auth';
 import { parseAgendaLinkContext, type AgendaLinkContext } from '@/lib/agenda-link';
 
 type EventStatus =
@@ -346,7 +347,6 @@ export function AgendaClient() {
     await load();
   }
 
-
   // Atualiza o card na hora, sem depender do recarregamento da lista:
   // após confirmar/recusar/cancelar, o status novo aparece imediatamente
   // e o load() em seguida só reconcilia com o servidor.
@@ -613,7 +613,7 @@ export function AgendaClient() {
         </button>
       </div>
 
-      {availability ? (
+      {availability && ['SUPER_ADMIN', 'ADMIN', 'MANAGER'].includes(getSession()?.role ?? '') ? (
         <details className="card-panel mb-4">
           <summary className="cursor-pointer text-sm font-medium text-bone">
             Disponibilidade pública (página de horários livres)

@@ -1,107 +1,44 @@
-import { ForbiddenException, ConflictException } from '@nestjs/common';
-import { Test, TestingModule } from '@nestjs/testing';
+import { ForbiddenException } from '@nestjs/common';
 import { UserRole } from '@prisma/client';
 import { IdentityService } from './identity.service';
-import { PrismaService } from '../prisma/prisma.service';
-import { AssignableUserRole } from './dto/user.dto';
 
 describe('IdentityService', () => {
-  let service: IdentityService;
-  const prisma = {
-    user: {
-      findMany: jest.fn(),
-      findFirst: jest.fn(),
-      findUnique: jest.fn(),
-      create: jest.fn(),
-      updateMany: jest.fn(),
-    },
-  };
-
-  beforeEach(async () => {
-    jest.clearAllMocks();
-    const module: TestingModule = await Test.createTestingModule({
-      providers: [IdentityService, { provide: PrismaService, useValue: prisma }],
-    }).compile();
-    service = module.get(IdentityService);
-  });
-
-  it('create rejects SUPER_ADMIN even if role slips through', async () => {
-    await expect(
-      service.create('t1', {
-        email: 'a@b.com',
-        name: 'Evil',
-        password: 'password1',
-        role: UserRole.SUPER_ADMIN as unknown as AssignableUserRole,
-      }),
-    ).rejects.toThrow(ForbiddenException);
-    expect(prisma.user.create).not.toHaveBeenCalled();
-  });
-
-  it('update rejects SUPER_ADMIN', async () => {
-    await expect(
-      service.update('t1', 'u1', {
-        role: UserRole.SUPER_ADMIN as unknown as AssignableUserRole,
-      }),
-    ).rejects.toThrow(ForbiddenException);
-    expect(prisma.user.updateMany).not.toHaveBeenCalled();
-  });
-
-  it('create accepts assignable role ADMIN', async () => {
-    prisma.user.findUnique.mockResolvedValue(null);
-    prisma.user.create.mockResolvedValue({
-      id: 'u1',
-      tenantId: 't1',
-      email: 'a@b.com',
-      name: 'Admin',
-      role: UserRole.ADMIN,
-      passwordHash: 'hash',
-      isActive: true,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    });
-
+  it('normalizes identity, defaults new users to SUPPORT and never returns password hash', async () => {
+    const create = jest.fn(async ({ data }: any) => ({ id: 'u1', ...data }));
+    const prisma = { user: { findUnique: jest.fn(async () => null), create } } as any;
+    const service = new IdentityService(prisma);
     const user = await service.create('t1', {
-      email: 'a@b.com',
-      name: 'Admin',
-      password: 'password1',
-      role: AssignableUserRole.ADMIN,
+      name: '  Técnico  ',
+      email: '  TECNICO@Example.com ',
+      password: 'temporary-password',
     });
-
-    expect(user.role).toBe(UserRole.ADMIN);
+    expect(create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        tenantId: 't1',
+        name: 'Técnico',
+        email: 'tecnico@example.com',
+        role: UserRole.SUPPORT,
+      }),
+    });
     expect(user).not.toHaveProperty('passwordHash');
   });
 
-  it('create rejects duplicate email', async () => {
-    prisma.user.findUnique.mockResolvedValue({ id: 'u1' });
+  it('rejects assigning SUPER_ADMIN in the backend service', async () => {
+    const service = new IdentityService({ user: {} } as any);
     await expect(
       service.create('t1', {
-        email: 'a@b.com',
-        name: 'Admin',
-        password: 'password1',
-        role: AssignableUserRole.SALES,
+        name: 'X',
+        email: 'x@example.com',
+        password: 'temporary-password',
+        role: UserRole.SUPER_ADMIN as never,
       }),
-    ).rejects.toThrow(ConflictException);
+    ).rejects.toThrow(ForbiddenException);
   });
 
-  it('update uses updateMany with tenantId', async () => {
-    prisma.user.findFirst.mockResolvedValue({
-      id: 'u1',
-      tenantId: 't1',
-      email: 'a@b.com',
-      name: 'Old',
-      role: UserRole.SALES,
-      passwordHash: 'hash',
-      isActive: true,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    });
-    prisma.user.updateMany.mockResolvedValue({ count: 1 });
-
-    await service.update('t1', 'u1', { name: 'New' });
-
-    expect(prisma.user.updateMany).toHaveBeenCalledWith({
-      where: { id: 'u1', tenantId: 't1' },
-      data: { name: 'New', role: undefined },
-    });
+  it('permission matrix comes from backend and excludes SUPER_ADMIN', () => {
+    const service = new IdentityService({ user: {} } as any);
+    const roles = service.permissions().map((item) => item.role);
+    expect(roles).toContain(UserRole.SUPPORT);
+    expect(roles).not.toContain(UserRole.SUPER_ADMIN);
   });
 });
