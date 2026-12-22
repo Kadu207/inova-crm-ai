@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Injectable,
   NotFoundException,
   ConflictException,
@@ -32,6 +33,7 @@ export class IdentityService {
 
   async create(tenantId: string, dto: CreateUserDto): Promise<Omit<User, 'passwordHash'>> {
     this.assertAssignableRole(dto.role);
+    const name = this.normalizeName(dto.name);
     const existing = await this.prisma.user.findUnique({
       where: { tenantId_email: { tenantId, email: dto.email.trim().toLowerCase() } },
     });
@@ -42,7 +44,7 @@ export class IdentityService {
       data: {
         tenantId,
         email: dto.email.trim().toLowerCase(),
-        name: dto.name.trim(),
+        name,
         passwordHash,
         role: (dto.role as UserRole | undefined) ?? UserRole.SUPPORT,
       },
@@ -57,16 +59,23 @@ export class IdentityService {
     dto: UpdateUserDto,
   ): Promise<Omit<User, 'passwordHash'>> {
     this.assertAssignableRole(dto.role);
+    const name = this.normalizeName(dto.name);
     await this.findOne(tenantId, id);
     const result = await this.prisma.user.updateMany({
       where: { id, tenantId },
       data: {
-        name: dto.name.trim(),
+        name,
         role: (dto.role as UserRole | undefined) ?? UserRole.SUPPORT,
       },
     });
     if (result.count === 0) throw new NotFoundException(`User ${id} not found`);
     return this.findOne(tenantId, id);
+  }
+
+  private normalizeName(name: string | undefined): string {
+    const normalized = name?.trim();
+    if (!normalized) throw new BadRequestException('Name is required');
+    return normalized;
   }
 
   private assertAssignableRole(role: string | undefined): void {
