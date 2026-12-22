@@ -190,6 +190,7 @@ model Tenant {
   maxAiRequestsDay Int? @map("max_ai_requests_day")
 
   users                   User[]
+  refreshTokens           RefreshToken[]
   companies               Company[]
   contacts                Contact[]
   leads                   Lead[]
@@ -226,10 +227,14 @@ model User {
   role         UserRole @default(SALES)
   name         String
   isActive     Boolean  @default(true) @map("is_active")
+  tokenVersion Int      @default(0) @map("token_version")
+  failedLoginAttempts Int @default(0) @map("failed_login_attempts")
+  lockedUntil  DateTime? @map("locked_until")
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  refreshTokens RefreshToken[]
 
   assignedLeads         Lead[]         @relation("LeadAssignee")
   assignedOpportunities Opportunity[]  @relation("OpportunityAssignee")
@@ -276,6 +281,26 @@ model TenantConfig {
 }
 
 // ─── CRM Core ────────────────────────────────────────────────────────────────
+
+model RefreshToken {
+  id         String    @id @default(cuid())
+  tenantId   String    @map("tenant_id")
+  userId     String    @map("user_id")
+  tokenHash  String    @unique @map("token_hash")
+  familyId   String    @map("family_id")
+  expiresAt  DateTime  @map("expires_at")
+  revokedAt  DateTime? @map("revoked_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  lastUsedAt DateTime? @map("last_used_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, userId])
+  @@index([familyId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
 
 model Company {
   id          String    @id @default(cuid())

@@ -5,7 +5,9 @@ import { IdentityService } from './identity.service';
 describe('IdentityService', () => {
   it('normalizes identity, defaults new users to SUPPORT and never returns password hash', async () => {
     const create = jest.fn(async ({ data }: any) => ({ id: 'u1', ...data }));
-    const prisma = { user: { findUnique: jest.fn(async () => null), create } } as any;
+    const prisma = {
+      user: { findUnique: jest.fn(async () => null), create },
+    } as any;
     const service = new IdentityService(prisma);
     const user = await service.create('t1', {
       name: '  Técnico  ',
@@ -25,9 +27,7 @@ describe('IdentityService', () => {
 
   it('rejects blank name on update in the backend service', async () => {
     const service = new IdentityService({ user: {} } as any);
-    await expect(service.update('t1', 'u1', { name: '   ' })).rejects.toThrow(
-      BadRequestException,
-    );
+    await expect(service.update('t1', 'u1', { name: '   ' })).rejects.toThrow(BadRequestException);
   });
 
   it('rejects assigning SUPER_ADMIN in the backend service', async () => {
@@ -47,5 +47,65 @@ describe('IdentityService', () => {
     const roles = service.permissions().map((item) => item.role);
     expect(roles).toContain(UserRole.SUPPORT);
     expect(roles).not.toContain(UserRole.SUPER_ADMIN);
+  });
+});
+
+describe('IdentityService access revocation', () => {
+  it('deactivating a user bumps tokenVersion and revokes refresh tokens', async () => {
+    const current: any = {
+      id: 'u2',
+      tenantId: 't1',
+      email: 't@inova.test',
+      name: 'Técnico',
+      role: UserRole.SUPPORT,
+      isActive: true,
+      passwordHash: 'x',
+      tokenVersion: 1,
+      failedLoginAttempts: 0,
+      lockedUntil: null,
+    };
+    const tx: any = {
+      user: {
+        findFirst: jest.fn(async () => current),
+        update: jest.fn(async ({ data }: any) => ({
+          ...current,
+          ...data,
+          tokenVersion: 2,
+        })),
+      },
+      refreshToken: { updateMany: jest.fn(async () => ({ count: 2 })) },
+    };
+    const service = new IdentityService({
+      withTenant: async (_id: string, fn: any) => fn(tx),
+    } as any);
+    const result = await service.update('t1', 'u2', { isActive: false }, 'admin-1');
+    expect(result.isActive).toBe(false);
+    expect(result).not.toHaveProperty('tokenVersion');
+    expect(tx.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ tokenVersion: { increment: 1 } }),
+      }),
+    );
+    expect(tx.refreshToken.updateMany).toHaveBeenCalled();
+  });
+
+  it('admin cannot deactivate self', async () => {
+    const current: any = {
+      id: 'u1',
+      tenantId: 't1',
+      role: UserRole.ADMIN,
+      isActive: true,
+    };
+    const tx: any = {
+      user: { findFirst: jest.fn(async () => current), update: jest.fn() },
+      refreshToken: { updateMany: jest.fn() },
+    };
+    const service = new IdentityService({
+      withTenant: async (_id: string, fn: any) => fn(tx),
+    } as any);
+    await expect(service.update('t1', 'u1', { isActive: false }, 'u1')).rejects.toThrow(
+      ForbiddenException,
+    );
+    expect(tx.user.update).not.toHaveBeenCalled();
   });
 });

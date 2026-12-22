@@ -1,5 +1,6 @@
 import {
   IsEmail,
+  IsBoolean,
   IsEnum,
   IsNotEmpty,
   IsOptional,
@@ -43,14 +44,20 @@ export class CreateUserDto {
 }
 
 export class UpdateUserDto {
-  @ApiProperty()
+  @ApiPropertyOptional()
+  @IsOptional()
   @IsString()
   @IsNotEmpty()
   @MaxLength(120)
-  name!: string;
+  name?: string;
 
   @ApiPropertyOptional({ enum: AssignableUserRole })
   @IsOptional()
   @IsEnum(AssignableUserRole)
   role?: AssignableUserRole;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
 }

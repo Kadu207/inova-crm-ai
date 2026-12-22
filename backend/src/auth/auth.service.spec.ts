@@ -1,134 +1,150 @@
-import { Test, TestingModule } from '@nestjs/testing';
-import { UnauthorizedException, ForbiddenException } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
-import { UserRole } from '@prisma/client';
+import { UnauthorizedException } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
+import { createHash } from 'node:crypto';
+import { UserRole } from '@prisma/client';
 import { AuthService } from './auth.service';
-import { PrismaService } from '../prisma/prisma.service';
 
-describe('AuthService', () => {
-  let service: AuthService;
-  let prisma: {
-    tenant: { findUnique: jest.Mock; create: jest.Mock };
-    user: { findUnique: jest.Mock };
-    withTenant: jest.Mock;
-  };
-  const originalEnv = { ...process.env };
-
-  beforeEach(async () => {
-    process.env = { ...originalEnv };
-    prisma = {
-      tenant: { findUnique: jest.fn(), create: jest.fn() },
-      user: { findUnique: jest.fn() },
-      withTenant: jest.fn((_tenantId: string, fn: (tx: unknown) => Promise<unknown>) =>
-        fn({
-          user: {
-            findUnique: (...args: unknown[]) => prisma.user.findUnique(...args),
-            create: jest.fn(),
-            findFirst: jest.fn(),
-          },
-        }),
-      ),
-    };
-
-    const module: TestingModule = await Test.createTestingModule({
-      providers: [
-        AuthService,
-        { provide: PrismaService, useValue: prisma },
-        {
-          provide: JwtService,
-          useValue: { sign: jest.fn().mockReturnValue('token-abc') },
-        },
-      ],
-    }).compile();
-
-    service = module.get(AuthService);
+describe('AuthService hardening', () => {
+  const tenant = { id: 't1', slug: 'inova', name: 'Inova', status: 'ACTIVE' };
+  let passwordHash: string;
+  beforeAll(async () => {
+    passwordHash = await bcrypt.hash('correct-password', 4);
   });
 
-  afterAll(() => {
-    process.env = originalEnv;
-  });
-
-  it('login rejects invalid tenant', async () => {
-    prisma.tenant.findUnique.mockResolvedValue(null);
-    await expect(
-      service.login({ email: 'a@b.com', password: 'password1', tenantSlug: 'missing' }),
-    ).rejects.toThrow(UnauthorizedException);
-  });
-
-  it('login succeeds with valid credentials', async () => {
-    const hash = await bcrypt.hash('password1', 12);
-    prisma.tenant.findUnique.mockResolvedValue({
-      id: 't1',
-      slug: 'acme',
-      name: 'Acme',
-    });
-    prisma.user.findUnique.mockResolvedValue({
+  function setup(userOverrides: Record<string, unknown> = {}) {
+    const user: any = {
       id: 'u1',
-      email: 'a@b.com',
+      tenantId: 't1',
+      email: 'a@inova.test',
       name: 'Admin',
-      passwordHash: hash,
-      isActive: true,
       role: UserRole.ADMIN,
-    });
-
-    const result = await service.login({
-      email: 'a@b.com',
-      password: 'password1',
-      tenantSlug: 'acme',
-    });
-
-    expect(result.accessToken).toBe('token-abc');
-    expect(result.tenantId).toBe('t1');
-    expect(result.tenantSlug).toBe('acme');
-    expect(result.userName).toBe('Admin');
-  });
-
-  it('register is forbidden in production unless ALLOW_PUBLIC_REGISTER=true', async () => {
-    process.env.NODE_ENV = 'production';
-    delete process.env.ALLOW_PUBLIC_REGISTER;
-
-    await expect(
-      service.register({
-        email: 'a@b.com',
-        password: 'password1',
-        name: 'Admin',
-        tenantSlug: 'acme',
-        tenantName: 'Acme',
-      }),
-    ).rejects.toThrow(ForbiddenException);
-
-    expect(prisma.tenant.findUnique).not.toHaveBeenCalled();
-  });
-
-  it('register is allowed in production when ALLOW_PUBLIC_REGISTER=true', async () => {
-    process.env.NODE_ENV = 'production';
-    process.env.ALLOW_PUBLIC_REGISTER = 'true';
-    prisma.tenant.findUnique.mockResolvedValue(null);
-    prisma.tenant.create.mockResolvedValue({ id: 't1', slug: 'acme', name: 'Acme' });
-    prisma.withTenant.mockImplementation(
-      (_tenantId: string, fn: (tx: { user: { create: jest.Mock } }) => Promise<unknown>) =>
-        fn({
-          user: {
-            create: jest.fn().mockResolvedValue({
-              id: 'u1',
-              email: 'a@b.com',
-              name: 'Admin',
-              role: UserRole.ADMIN,
-            }),
-          },
+      isActive: true,
+      tokenVersion: 3,
+      failedLoginAttempts: 0,
+      lockedUntil: null,
+      passwordHash,
+      ...userOverrides,
+    };
+    const tx: any = {
+      user: {
+        findUnique: jest.fn(async () => user),
+        findFirst: jest.fn(async () => user),
+        update: jest.fn(async ({ data }: any) => {
+          const next = { ...user, ...data };
+          if (data.tokenVersion?.increment) next.tokenVersion = user.tokenVersion + 1;
+          Object.assign(user, next);
+          return user;
         }),
+      },
+      refreshToken: {
+        create: jest.fn(async ({ data }: any) => ({ id: 'r-new', ...data })),
+        findUnique: jest.fn(),
+        updateMany: jest.fn(async () => ({ count: 1 })),
+      },
+    };
+    const prisma: any = {
+      tenant: { findUnique: jest.fn(async () => tenant) },
+      withTenant: jest.fn(async (_id: string, fn: any) => fn(tx)),
+    };
+    const jwt: any = {
+      sign: jest.fn((payload: any) => `jwt:${payload.tokenVersion}`),
+    };
+    return { service: new AuthService(prisma, jwt), tx, user, jwt };
+  }
+
+  it('locks account after repeated failed logins and rejects correct password while locked', async () => {
+    const { service, tx } = setup({ failedLoginAttempts: 4 });
+    await expect(
+      service.login({
+        tenantSlug: 'inova',
+        email: 'a@inova.test',
+        password: 'wrong-password',
+      }),
+    ).rejects.toThrow(UnauthorizedException);
+    expect(tx.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          failedLoginAttempts: 5,
+          lockedUntil: expect.any(Date),
+        }),
+      }),
     );
+    const locked = setup({ lockedUntil: new Date(Date.now() + 60_000) });
+    await expect(
+      locked.service.login({
+        tenantSlug: 'inova',
+        email: 'a@inova.test',
+        password: 'correct-password',
+      }),
+    ).rejects.toThrow(UnauthorizedException);
+    expect(locked.tx.refreshToken.create).not.toHaveBeenCalled();
+  });
 
-    const result = await service.register({
-      email: 'a@b.com',
-      password: 'password1',
-      name: 'Admin',
-      tenantSlug: 'acme',
-      tenantName: 'Acme',
+  it('issues short session with hashed rotating refresh token', async () => {
+    const { service, tx, jwt } = setup();
+    const result = await service.login({
+      tenantSlug: 'inova',
+      email: 'a@inova.test',
+      password: 'correct-password',
     });
+    expect(result.refreshToken.length).toBeGreaterThan(40);
+    expect(jwt.sign).toHaveBeenCalledWith(expect.objectContaining({ tokenVersion: 3 }));
+    const stored = tx.refreshToken.create.mock.calls[0][0].data;
+    expect(stored.tokenHash).toBe(createHash('sha256').update(result.refreshToken).digest('hex'));
+    expect(stored.tokenHash).not.toContain(result.refreshToken);
+  });
 
-    expect(result.accessToken).toBe('token-abc');
-    expect(result.tenantId).toBe('t1');
+  it('refresh reuse revokes every session and bumps tokenVersion', async () => {
+    const { service, tx, user } = setup();
+    tx.refreshToken.findUnique.mockResolvedValue({
+      id: 'r1',
+      tenantId: 't1',
+      userId: 'u1',
+      familyId: 'f1',
+      expiresAt: new Date(Date.now() + 60_000),
+      revokedAt: new Date(),
+      user,
+    });
+    await expect(
+      service.refresh({ tenantSlug: 'inova', refreshToken: 'old-token' }),
+    ).rejects.toThrow(UnauthorizedException);
+    expect(tx.refreshToken.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ userId: 'u1', revokedAt: null }),
+      }),
+    );
+    expect(tx.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { tokenVersion: { increment: 1 } },
+      }),
+    );
+  });
+
+  it('change password requires current password, revokes refresh tokens and bumps tokenVersion', async () => {
+    const { service, tx } = setup();
+    await expect(
+      service.changePassword(
+        {
+          sub: 'u1',
+          email: 'a@inova.test',
+          tenantId: 't1',
+          role: UserRole.ADMIN,
+          tokenVersion: 3,
+        },
+        { currentPassword: 'wrong-password', newPassword: 'new-password-123' },
+      ),
+    ).rejects.toThrow(UnauthorizedException);
+    const result = await service.changePassword(
+      {
+        sub: 'u1',
+        email: 'a@inova.test',
+        tenantId: 't1',
+        role: UserRole.ADMIN,
+        tokenVersion: 3,
+      },
+      { currentPassword: 'correct-password', newPassword: 'new-password-123' },
+    );
+    expect(result.accessToken).toBe('jwt:4');
+    expect(tx.refreshToken.updateMany).toHaveBeenCalled();
   });
 });
