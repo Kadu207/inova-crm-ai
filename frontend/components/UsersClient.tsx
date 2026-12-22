@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useState } from 'react';
 import { PageHeader } from '@/components/PageHeader';
 import { StatusBadge } from '@/components/StatusBadge';
 import { apiFetch, fetchListStub } from '@/lib/api';
-import { ASSIGNABLE_ROLES, ROLE_LABELS, type AssignableRole } from '@/lib/roles';
+import { ROLE_LABELS, type AssignableRole, type RolePermissionItem } from '@/lib/roles';
 import type { UserRole } from '@/lib/navigation';
 
 type User = {
@@ -25,6 +25,7 @@ export function UsersClient() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<AssignableRole>('SUPPORT');
+  const [roleOptions, setRoleOptions] = useState<RolePermissionItem[]>([]);
 
   async function load() {
     const result = await fetchListStub<User>('users');
@@ -37,6 +38,10 @@ export function UsersClient() {
   }
   useEffect(() => {
     void load();
+    void (async () => {
+      const result = await apiFetch<RolePermissionItem[]>('/users/permissions');
+      if (result.ok) setRoleOptions(result.data);
+    })();
   }, []);
 
   async function invite(event: FormEvent) {
@@ -115,9 +120,9 @@ export function UsersClient() {
               value={role}
               onChange={(e) => setRole(e.target.value as AssignableRole)}
             >
-              {ASSIGNABLE_ROLES.map((item) => (
-                <option key={item} value={item}>
-                  {ROLE_LABELS[item]}
+              {roleOptions.map((item) => (
+                <option key={item.role} value={item.role}>
+                  {item.label}
                 </option>
               ))}
             </select>

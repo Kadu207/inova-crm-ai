@@ -33,6 +33,7 @@ export class CalendarController {
   constructor(private readonly calendar: CalendarService) {}
 
   @Get('events')
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT, UserRole.VIEWER)
   list(
     @TenantId() tenantId: string,
     @Query('from') from?: string,
@@ -44,6 +45,7 @@ export class CalendarController {
   }
 
   @Get('events/export.csv')
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
   @Header('Content-Type', 'text/csv; charset=utf-8')
   @Header('Content-Disposition', 'attachment; filename="agenda-atendimentos.csv"')
   @ApiOperation({ summary: 'Export appointments as CSV (pt-BR, Excel-friendly)' })
@@ -58,12 +60,14 @@ export class CalendarController {
   }
 
   @Get('technicians')
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT, UserRole.VIEWER)
   @ApiOperation({ summary: 'Technicians selectable in the agenda (id, name, role)' })
   technicians(@TenantId() tenantId: string) {
     return this.calendar.technicians(tenantId);
   }
 
   @Get('availability-config')
+  @Roles(UserRole.ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Public-availability configuration (phase 2)' })
   availabilityConfig(@TenantId() tenantId: string) {
     return this.calendar.getAvailabilityConfig(tenantId);

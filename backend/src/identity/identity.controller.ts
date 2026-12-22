@@ -18,6 +18,12 @@ export class IdentityController {
     return this.identityService.findAll(tenantId);
   }
 
+  @Get('permissions')
+  @Roles(UserRole.ADMIN, UserRole.MANAGER)
+  permissions() {
+    return this.identityService.permissions();
+  }
+
   @Get(':id')
   @Roles(UserRole.ADMIN, UserRole.MANAGER)
   findOne(@TenantId() tenantId: string, @Param('id') id: string) {

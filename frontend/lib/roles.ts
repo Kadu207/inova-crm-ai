@@ -1,5 +1,6 @@
 import type { UserRole } from './navigation';
 
+/** Apenas apresentação. Papéis atribuíveis e permissões vêm da API (backend). */
 export type AssignableRole = Exclude<UserRole, 'SUPER_ADMIN'>;
 
 export const ROLE_LABELS: Record<UserRole, string> = {
@@ -11,46 +12,8 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   VIEWER: 'Somente leitura',
 };
 
-export const ASSIGNABLE_ROLES: AssignableRole[] = [
-  'SUPPORT',
-  'SALES',
-  'MANAGER',
-  'ADMIN',
-  'VIEWER',
-];
-
-export type RolePermission = { label: string; allowed: boolean };
-
-export const ROLE_PERMISSIONS: Record<AssignableRole, RolePermission[]> = {
-  ADMIN: [
-    { label: 'Agenda: ver, criar, editar e mudar status', allowed: true },
-    { label: 'Usuários e permissões', allowed: true },
-    { label: 'Financeiro e cobrança', allowed: true },
-    { label: 'Configurações do tenant', allowed: true },
-  ],
-  MANAGER: [
-    { label: 'Agenda: ver, criar, editar e mudar status', allowed: true },
-    { label: 'Usuários e permissões (visualizar)', allowed: true },
-    { label: 'Financeiro e cobrança', allowed: true },
-    { label: 'Configurações do tenant', allowed: true },
-  ],
-  SALES: [
-    { label: 'Agenda: ver, criar, editar e mudar status', allowed: true },
-    { label: 'Leads, funil e relatórios', allowed: true },
-    { label: 'Usuários e permissões', allowed: false },
-    { label: 'Financeiro e cobrança', allowed: false },
-  ],
-  SUPPORT: [
-    { label: 'Agenda: ver, criar, editar e mudar status', allowed: true },
-    { label: 'Conversas de atendimento e tarefas', allowed: true },
-    { label: 'Usuários e permissões', allowed: false },
-    { label: 'Financeiro e cobrança', allowed: false },
-    { label: 'Configurar disponibilidade pública', allowed: false },
-  ],
-  VIEWER: [
-    { label: 'Agenda: somente visualizar', allowed: true },
-    { label: 'Agenda: criar, editar ou mudar status', allowed: false },
-    { label: 'Usuários e permissões', allowed: false },
-    { label: 'Financeiro e cobrança', allowed: false },
-  ],
+export type RolePermissionItem = {
+  role: AssignableRole;
+  label: string;
+  permissions: { label: string; allowed: boolean }[];
 };
