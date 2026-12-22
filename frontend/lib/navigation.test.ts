@@ -63,6 +63,14 @@ describe('navigation RBAC (Spec 030)', () => {
     expect(canAccessNavItem(dashboard, 'SUPPORT')).toBe(true);
   });
 
+  it('SUPPORT sees agenda but not financeiro or sistema', () => {
+    const hrefs = filterNavItems('SUPPORT').map((i) => i.href);
+    expect(hrefs).toContain('/agenda');
+    expect(hrefs).not.toContain('/financeiro');
+    expect(hrefs).not.toContain('/usuarios');
+    expect(hrefs).not.toContain('/permissoes');
+  });
+
   it('missing role denies access', () => {
     expect(filterNavItems(null)).toEqual([]);
     expect(canAccessPath('/', undefined)).toBe(false);

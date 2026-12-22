@@ -70,7 +70,7 @@ export class CalendarController {
   }
 
   @Put('availability-config')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
+  @Roles(UserRole.ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Update public-availability configuration (phase 2)' })
   updateAvailabilityConfig(@TenantId() tenantId: string, @Body() dto: UpdateAvailabilityConfigDto) {
     return this.calendar.updateAvailabilityConfig(tenantId, dto);
