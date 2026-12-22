@@ -6,14 +6,32 @@
         "httpMethod": "POST",
         "path": "lead-inbound",
         "responseMode": "responseNode",
-        "options": {}
+        "options": {
+          "rawBody": true
+        }
       },
       "id": "lead-webhook",
       "name": "Webhook Lead Inbound",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [240, 300],
+      "position": [
+        240,
+        300
+      ],
       "webhookId": "crm-lead-inbound"
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst secret = $env.CHATWOOT_WEBHOOK_SECRET || '';\nconst item = $input.first();\nconst headers = item.json.headers || {};\nconst ts = String(headers['x-chatwoot-timestamp'] || '');\nconst sig = String(headers['x-chatwoot-signature'] || '');\nif (!secret || !ts || !sig.startsWith('sha256=')) throw new Error('Missing Chatwoot webhook signature');\nif (Math.abs(Math.floor(Date.now() / 1000) - Number(ts)) > 300) throw new Error('Chatwoot webhook timestamp outside tolerance');\nconst raw = await this.helpers.getBinaryDataBuffer(0, 'data');\nconst expected = 'sha256=' + crypto.createHmac('sha256', secret).update(ts + '.').update(raw).digest('hex');\nconst a = Buffer.from(sig); const b = Buffer.from(expected);\nif (a.length !== b.length || !crypto.timingSafeEqual(a, b)) throw new Error('Invalid Chatwoot webhook signature');\nreturn [{ json: { body: JSON.parse(raw.toString('utf8')), headers }, pairedItem: { item: 0 } }];"
+      },
+      "id": "verify-chatwoot-signature",
+      "name": "Verify Chatwoot Signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
     },
     {
       "parameters": {
@@ -137,7 +155,10 @@
       "name": "Config Context",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
-      "position": [460, 300]
+      "position": [
+        460,
+        300
+      ]
     },
     {
       "parameters": {
@@ -148,7 +169,7 @@
           "parameters": [
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.API_TOKEN }}"
+              "value": "=Bearer {{ $env.N8N_API_TOKEN }}"
             },
             {
               "name": "X-Chatwoot-Account-Id",
@@ -173,7 +194,10 @@
       "name": "POST API Leads",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [680, 300]
+      "position": [
+        680,
+        300
+      ]
     },
     {
       "parameters": {
@@ -184,7 +208,10 @@
       "name": "Respond OK",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
-      "position": [900, 300]
+      "position": [
+        900,
+        300
+      ]
     }
   ],
   "connections": {
@@ -192,7 +219,7 @@
       "main": [
         [
           {
-            "node": "Config Context",
+            "node": "Verify Chatwoot Signature",
             "type": "main",
             "index": 0
           }
@@ -215,6 +242,17 @@
         [
           {
             "node": "Respond OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Chatwoot Signature": {
+      "main": [
+        [
+          {
+            "node": "Config Context",
             "type": "main",
             "index": 0
           }

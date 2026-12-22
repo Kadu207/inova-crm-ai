@@ -124,7 +124,9 @@ services:
       N8N_PROXY_HOPS: 1
       GENERIC_TIMEZONE: America/Sao_Paulo
       API_BASE_URL: ${API_BASE_URL:-https://api-crm.inovatitech.com.br}
-      API_TOKEN: ${API_TOKEN:-}
+      N8N_API_TOKEN: ${N8N_API_TOKEN:-}
+      CHATWOOT_WEBHOOK_SECRET: ${CHATWOOT_WEBHOOK_SECRET:-}
+      NODE_FUNCTION_ALLOW_BUILTIN: crypto
       WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
     volumes:
       - n8n_data:/home/node/.n8n
@@ -166,7 +168,9 @@ services:
       N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
       GENERIC_TIMEZONE: America/Sao_Paulo
       API_BASE_URL: ${API_BASE_URL:-https://api-crm.inovatitech.com.br}
-      API_TOKEN: ${API_TOKEN:-}
+      N8N_API_TOKEN: ${N8N_API_TOKEN:-}
+      CHATWOOT_WEBHOOK_SECRET: ${CHATWOOT_WEBHOOK_SECRET:-}
+      NODE_FUNCTION_ALLOW_BUILTIN: crypto
       WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
     volumes:
       - n8n_data:/home/node/.n8n
@@ -202,6 +206,7 @@ services:
       JWT_SECRET: ${JWT_SECRET}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://127.0.0.1:9400,http://localhost:9400}
       API_TOKEN: ${API_TOKEN:-}
+      N8N_API_TOKEN: ${N8N_API_TOKEN:-}
       WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
       AI_BASE_URL: http://ai:8000
       AI_API_TOKEN: ${AI_API_TOKEN:-}

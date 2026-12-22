@@ -41,7 +41,6 @@ Arquivos versionados em `n8n/workflows/`:
 | ------------------------ | ---------------------------- | --------------------------------- |
 | `lead-inbound.json`      | `/webhook/lead-inbound`      | `POST /v1/leads/inbound`          |
 | `sync-conversation.json` | `/webhook/sync-conversation` | `POST /v1/conversations/sync`     |
-| `notify-api.json`        | `/webhook/notify-api`        | `POST /v1/notifications/dispatch` |
 
 `lead-inbound` e `sync-conversation` encaminham `channel`, `senderIdentifier` e `telegramUsername`. A API decide se o identificador é Telegram ou WhatsApp.
 
@@ -52,7 +51,7 @@ Spec 033: `lead-inbound` também encaminha `messageId`, `messageType`, `contentT
 3. Ative cada workflow (toggle **Active**).
 4. Confirme URLs de produção em Settings → se `WEBHOOK_URL` estiver correto.
 
-**Regra:** somente nós Webhook, Set e HTTP Request — sem Function/Code/IF com lógica CRM. Ver [integracao-n8n.md](../docs/integracao-n8n.md) e ADR 003.
+**Regra:** somente nós Webhook, Code (só verificação HMAC), Set e HTTP Request — sem Function/Code/IF com lógica CRM. Ver [integracao-n8n.md](../docs/integracao-n8n.md) e ADR 003.
 
 ## Cloudflare Tunnel
 

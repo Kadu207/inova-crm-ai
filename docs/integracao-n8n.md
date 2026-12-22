@@ -73,7 +73,7 @@ Trigger (Webhook)
   → Respond to Webhook
 ```
 
-**Nós permitidos:** Webhook, Set, HTTP Request, Respond to Webhook.  
+**Nós permitidos:** Webhook, Code (só verificação HMAC), Set, HTTP Request, Respond to Webhook.  
 **Proibido:** Function, Code, IF com lógica CRM.
 
 ## O que é proibido
@@ -93,7 +93,6 @@ Arquivos em `n8n/workflows/` — importar no painel n8n e ativar.
 | ------------------------ | --------------------------------- | --------------------------------- |
 | `lead-inbound.json`      | `POST /webhook/lead-inbound`      | `POST /v1/leads/inbound`          |
 | `sync-conversation.json` | `POST /webhook/sync-conversation` | `POST /v1/conversations/sync`     |
-| `notify-api.json`        | `POST /webhook/notify-api`        | `POST /v1/notifications/dispatch` |
 
 Origem típica: webhooks Chatwoot (HMAC) → n8n → API (Bearer). Ver [webhook-signing.md](./webhook-signing.md).
 
@@ -110,7 +109,7 @@ Origem típica: webhooks Chatwoot (HMAC) → n8n → API (Bearer). Ver [webhook-
 **VPS / Docker (obrigatório):**
 
 - `API_BASE_URL=http://api:3000` — hostname do serviço Compose. **Não** use `http://127.0.0.1:9401` (o worker n8n não alcança a porta host → `ECONNREFUSED`).
-- `API_TOKEN` do n8n **deve** ser idêntico ao da API (mesmo valor em `infrastructure/.env`). Após mudar o `.env`, recreate:  
+- `N8N_API_TOKEN` do n8n **deve** ser idêntico ao da API e diferente do `API_TOKEN` de plataforma. Webhooks exigem assinatura HMAC do Chatwoot (`CHATWOOT_WEBHOOK_SECRET`). Após mudar o `.env`, recreate:  
   `docker compose … up -d --no-deps --force-recreate n8n n8n-worker`
 
 Nunca commitar `.env` — usar `infrastructure/.env.example`.
