@@ -43,10 +43,11 @@ export class CreateUserDto {
 }
 
 export class UpdateUserDto {
-  @ApiPropertyOptional()
-  @IsOptional()
+  @ApiProperty()
   @IsString()
-  name?: string;
+  @IsNotEmpty()
+  @MaxLength(120)
+  name!: string;
 
   @ApiPropertyOptional({ enum: AssignableUserRole })
   @IsOptional()

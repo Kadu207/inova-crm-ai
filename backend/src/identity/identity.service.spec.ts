@@ -1,4 +1,4 @@
-import { ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { UserRole } from '@prisma/client';
 import { IdentityService } from './identity.service';
 
@@ -21,6 +21,13 @@ describe('IdentityService', () => {
       }),
     });
     expect(user).not.toHaveProperty('passwordHash');
+  });
+
+  it('rejects blank name on update in the backend service', async () => {
+    const service = new IdentityService({ user: {} } as any);
+    await expect(service.update('t1', 'u1', { name: '   ' })).rejects.toThrow(
+      BadRequestException,
+    );
   });
 
   it('rejects assigning SUPER_ADMIN in the backend service', async () => {
