@@ -10,7 +10,7 @@ ENV DATABASE_URL="postgresql://inova:inova@localhost:5432/crm?schema=public"
 # postinstall runs prisma generate — schema must exist first
 RUN npm install
 
-COPY tsconfig.json nest-cli.json ./
+COPY tsconfig.json tsconfig.build.json nest-cli.json ./
 COPY src ./src
 
 RUN npx prisma generate
