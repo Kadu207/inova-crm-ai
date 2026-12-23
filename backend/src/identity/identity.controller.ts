@@ -3,7 +3,8 @@ import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { UserRole } from '@prisma/client';
 import { IdentityService } from './identity.service';
 import { CreateUserDto, UpdateUserDto } from './dto/user.dto';
-import { TenantId } from '../common/decorators/tenant.decorator';
+import { CurrentUser, TenantId } from '../common/decorators/tenant.decorator';
+import { JwtPayload } from '../common/constants';
 import { Roles } from '../common/constants';
 
 @ApiTags('identity')
@@ -39,7 +40,12 @@ export class IdentityController {
 
   @Patch(':id')
   @Roles(UserRole.ADMIN)
-  update(@TenantId() tenantId: string, @Param('id') id: string, @Body() dto: UpdateUserDto) {
-    return this.identityService.update(tenantId, id, dto);
+  update(
+    @TenantId() tenantId: string,
+    @CurrentUser() actor: JwtPayload,
+    @Param('id') id: string,
+    @Body() dto: UpdateUserDto,
+  ) {
+    return this.identityService.update(tenantId, id, dto, actor.sub);
   }
 }

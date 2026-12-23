@@ -1,5 +1,5 @@
-import { IsEmail, IsNotEmpty, IsString, MinLength } from 'class-validator';
-import { ApiProperty } from '@nestjs/swagger';
+import { IsEmail, IsNotEmpty, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class LoginDto {
   @ApiProperty({ example: 'user@acme.com' })
@@ -8,7 +8,8 @@ export class LoginDto {
 
   @ApiProperty({ example: 'securePassword123' })
   @IsString()
-  @MinLength(8)
+  @MinLength(1)
+  @MaxLength(128)
   password!: string;
 
   @ApiProperty({ example: 'acme-corp', description: 'Tenant slug' })
@@ -40,13 +41,75 @@ export class RegisterDto {
   @ApiProperty({ example: 'securePassword123' })
   @IsString()
   @MinLength(8)
+  @MaxLength(128)
   password!: string;
+}
+
+export class RefreshDto {
+  @ApiProperty()
+  @IsString()
+  @IsNotEmpty()
+  tenantSlug!: string;
+
+  @ApiProperty()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(256)
+  refreshToken!: string;
+}
+
+export class LogoutDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(256)
+  refreshToken?: string;
+}
+
+export class ChangePasswordDto {
+  @ApiProperty()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(128)
+  currentPassword!: string;
+
+  @ApiProperty()
+  @IsString()
+  @MinLength(8)
+  @MaxLength(128)
+  newPassword!: string;
 }
 
 export class AuthResponseDto {
   @ApiProperty()
   accessToken!: string;
 
+  @ApiProperty()
+  refreshToken!: string;
+
+  @ApiProperty()
+  tenantId!: string;
+
+  @ApiProperty()
+  tenantSlug!: string;
+
+  @ApiProperty()
+  tenantName!: string;
+
+  @ApiProperty()
+  userId!: string;
+
+  @ApiProperty()
+  userName!: string;
+
+  @ApiProperty()
+  email!: string;
+
+  @ApiProperty()
+  role!: string;
+}
+
+export class AuthProfileDto {
   @ApiProperty()
   tenantId!: string;
 

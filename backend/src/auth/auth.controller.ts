@@ -4,7 +4,15 @@ import { Throttle } from '@nestjs/throttler';
 import { Public, JwtPayload } from '../common/constants';
 import { CurrentUser } from '../common/decorators/tenant.decorator';
 import { AuthService } from './auth.service';
-import { LoginDto, RegisterDto, AuthResponseDto } from './dto/auth.dto';
+import {
+  AuthProfileDto,
+  AuthResponseDto,
+  ChangePasswordDto,
+  LoginDto,
+  LogoutDto,
+  RefreshDto,
+  RegisterDto,
+} from './dto/auth.dto';
 
 @ApiTags('auth')
 @Controller('auth')
@@ -27,17 +35,43 @@ export class AuthController {
     return this.authService.login(dto);
   }
 
+  @Public()
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @Post('refresh')
+  @ApiOperation({
+    summary: 'Rotate refresh token and issue a short-lived access token',
+  })
+  refresh(@Body() dto: RefreshDto): Promise<AuthResponseDto> {
+    return this.authService.refresh(dto);
+  }
+
+  @Post('logout')
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Revoke refresh token (or every session when omitted)',
+  })
+  logout(@CurrentUser() user: JwtPayload, @Body() dto: LogoutDto) {
+    return this.authService.logout(user, dto.refreshToken);
+  }
+
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('change-password')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Change own password and revoke other sessions' })
+  changePassword(
+    @CurrentUser() user: JwtPayload,
+    @Body() dto: ChangePasswordDto,
+  ): Promise<AuthResponseDto> {
+    return this.authService.changePassword(user, dto);
+  }
+
   @Get('me')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Current authenticated user + tenant' })
-  async me(@CurrentUser() user: JwtPayload): Promise<AuthResponseDto> {
-    if (!user.tenantId) {
-      throw new UnauthorizedException('Tenant context required');
-    }
+  async me(@CurrentUser() user: JwtPayload): Promise<AuthProfileDto> {
+    if (!user.tenantId) throw new UnauthorizedException('Tenant context required');
     const profile = await this.authService.me(user.sub, user.tenantId);
-    if (!profile) {
-      throw new UnauthorizedException('User not found');
-    }
+    if (!profile) throw new UnauthorizedException('User not found');
     return profile;
   }
 }

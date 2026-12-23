@@ -1,5 +1,6 @@
 export type AuthSession = {
   accessToken: string;
+  refreshToken?: string;
   tenantId: string;
   tenantSlug: string;
   tenantName: string;
@@ -36,4 +37,8 @@ export function getAccessToken(): string | null {
 
 export function getTenantId(): string | null {
   return getSession()?.tenantId ?? null;
+}
+
+export function getRefreshToken(): string | null {
+  return getSession()?.refreshToken ?? null;
 }

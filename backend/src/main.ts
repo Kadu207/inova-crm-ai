@@ -1,4 +1,5 @@
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
@@ -8,12 +9,19 @@ import { AppModule } from './app.module';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create(AppModule, { rawBody: true });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    rawBody: true,
+  });
 
   const config = app.get(ConfigService);
   const port = config.get<number>('PORT', 3000);
   const apiPrefix = config.get<string>('API_PREFIX', 'api/v1');
   const nodeEnv = config.get<string>('NODE_ENV', 'development');
+  const trustProxy = config.get<string>('TRUST_PROXY', nodeEnv === 'production' ? '1' : 'false');
+  app.set(
+    'trust proxy',
+    trustProxy === 'true' ? true : trustProxy === 'false' ? false : Number(trustProxy),
+  );
   const swaggerEnabled =
     config.get<string>('SWAGGER_ENABLED') === 'true' || nodeEnv !== 'production';
 

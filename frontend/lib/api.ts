@@ -1,4 +1,11 @@
-import { getAccessToken, getTenantId } from '@/lib/auth';
+import {
+  clearSession,
+  getAccessToken,
+  getRefreshToken,
+  getSession,
+  getTenantId,
+  setSession,
+} from '@/lib/auth';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://127.0.0.1:9401';
 
@@ -15,6 +22,7 @@ type RequestOptions = {
   token?: string;
   tenantId?: string;
   auth?: boolean;
+  _retried?: boolean;
 };
 
 function normalizePath(path: string): string {
@@ -24,11 +32,45 @@ function normalizePath(path: string): string {
   return `/api/v1/${path}`;
 }
 
+let refreshInFlight: Promise<boolean> | null = null;
+
+async function refreshSession(): Promise<boolean> {
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = (async () => {
+    const session = getSession();
+    const refreshToken = getRefreshToken();
+    if (!session || !refreshToken) return false;
+    try {
+      const response = await fetch(`${API_BASE}/api/v1/auth/refresh`, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ tenantSlug: session.tenantSlug, refreshToken }),
+        cache: 'no-store',
+      });
+      if (!response.ok) {
+        clearSession();
+        return false;
+      }
+      const data = (await response.json()) as AuthResponse;
+      setSession(data);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+  return refreshInFlight;
+}
+
 export async function apiFetch<T>(
   path: string,
   options: RequestOptions = {},
 ): Promise<ApiResult<T>> {
-  const { method = 'GET', body, token, tenantId, auth = true } = options;
+  const { method = 'GET', body, token, tenantId, auth = true, _retried = false } = options;
 
   try {
     const headers: Record<string, string> = {
@@ -56,6 +98,10 @@ export async function apiFetch<T>(
       cache: 'no-store',
     });
 
+    if (response.status === 401 && auth && !token && !_retried && (await refreshSession())) {
+      return apiFetch<T>(path, { ...options, _retried: true });
+    }
+
     if (!response.ok) {
       let message = response.statusText;
       try {
@@ -74,7 +120,10 @@ export async function apiFetch<T>(
       }
       return {
         ok: false,
-        error: { status: response.status, message: message || 'Request failed' },
+        error: {
+          status: response.status,
+          message: message || 'Request failed',
+        },
       };
     }
 
@@ -91,7 +140,10 @@ export async function apiFetch<T>(
       const data = JSON.parse(text) as T;
       return { ok: true, data };
     } catch {
-      return { ok: false, error: { status: response.status, message: 'Invalid JSON response' } };
+      return {
+        ok: false,
+        error: { status: response.status, message: 'Invalid JSON response' },
+      };
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Network error';
@@ -105,6 +157,7 @@ export function getApiBaseUrl(): string {
 
 export type AuthResponse = {
   accessToken: string;
+  refreshToken: string;
   tenantId: string;
   tenantSlug: string;
   tenantName: string;
@@ -163,7 +216,9 @@ export async function apiDownloadText(
   options: { token?: string; tenantId?: string } = {},
 ): Promise<ApiResult<string>> {
   try {
-    const headers: Record<string, string> = { Accept: 'text/csv, text/plain, */*' };
+    const headers: Record<string, string> = {
+      Accept: 'text/csv, text/plain, */*',
+    };
     const bearer = options.token ?? getAccessToken();
     if (bearer) headers.Authorization = `Bearer ${bearer}`;
     const tenant = options.tenantId ?? getTenantId();
@@ -177,7 +232,9 @@ export async function apiDownloadText(
     if (!response.ok) {
       let message = response.statusText;
       try {
-        const payload = (await response.json()) as { message?: string | string[] };
+        const payload = (await response.json()) as {
+          message?: string | string[];
+        };
         if (Array.isArray(payload.message)) message = payload.message.join(', ');
         else if (payload.message) message = payload.message;
       } catch {
@@ -185,7 +242,10 @@ export async function apiDownloadText(
       }
       return {
         ok: false,
-        error: { status: response.status, message: message || 'Download failed' },
+        error: {
+          status: response.status,
+          message: message || 'Download failed',
+        },
       };
     }
     return { ok: true, data: await response.text() };

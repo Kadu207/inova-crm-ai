@@ -17,6 +17,7 @@ export interface JwtPayload {
   email: string;
   tenantId?: string;
   role: UserRole;
+  tokenVersion?: number;
 }
 
 export interface RequestWithTenant extends Request {
