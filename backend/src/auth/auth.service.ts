@@ -235,7 +235,7 @@ export class AuthService {
     tx: Prisma.TransactionClient,
     user: SessionUser,
     tenant: SessionTenant,
-    familyId = randomUUID(),
+    familyId: string = randomUUID(),
   ): Promise<AuthResponseDto> {
     const refreshToken = randomBytes(48).toString('base64url');
     const ttlDays = Math.min(30, Math.max(1, Number(process.env.REFRESH_TOKEN_TTL_DAYS ?? 7) || 7));
