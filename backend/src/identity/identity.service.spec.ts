@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
-import { UserRole } from '@prisma/client';
+import { UserRole } from '../generated/prisma/client';
 import { IdentityService } from './identity.service';
 
 describe('IdentityService', () => {

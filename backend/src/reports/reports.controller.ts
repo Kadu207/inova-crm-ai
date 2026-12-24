@@ -1,6 +1,6 @@
 import { Controller, Get, Header, Param, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { UserRole } from '@prisma/client';
+import { UserRole } from '../generated/prisma/client';
 import { Roles } from '../common/constants';
 import { TenantId } from '../common/decorators/tenant.decorator';
 import { ReportPeriodQueryDto } from './dto/report-period-query.dto';

@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { BlueprintTransition, Opportunity, Prisma } from '@prisma/client';
+import { BlueprintTransition, Opportunity, Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateBlueprintTransitionDto, UpdateBlueprintTransitionDto } from './dto/blueprint.dto';
 

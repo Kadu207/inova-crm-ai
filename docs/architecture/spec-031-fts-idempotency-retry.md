@@ -42,7 +42,7 @@
 
 1. CI `Build images (CI)` no SHA `0a52666` (ou tip de `main` que o contenha)
 2. `load-ci-images-vps.sh` — ver [`../operations/ci-docker-images.md`](../operations/ci-docker-images.md)
-3. `bash infrastructure/scripts/migrate-api-vps.sh` (ou `npx prisma migrate deploy` no container api)
+3. `bash infrastructure/scripts/migrate-api-vps.sh` (ou `./node_modules/.bin/prisma migrate deploy` no container api)
 4. Smoke: `GET /api/v1/contacts?q=teste` (e leads) com tenant JWT — sem timeout / 500
 5. Workers: logs sem loop de poison; claim Redis ativo se `REDIS_URL` set
 

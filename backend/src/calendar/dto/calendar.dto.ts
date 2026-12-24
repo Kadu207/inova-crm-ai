@@ -1,5 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { CalendarEventStatus, CalendarServiceType, TaskPriority } from '@prisma/client';
+import {
+  CalendarEventStatus,
+  CalendarServiceType,
+  TaskPriority,
+} from '../../generated/prisma/client';
 import {
   IsArray,
   IsBoolean,

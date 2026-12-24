@@ -1,7 +1,7 @@
 import { UnauthorizedException } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import { createHash } from 'node:crypto';
-import { UserRole } from '@prisma/client';
+import { UserRole } from '../generated/prisma/client';
 import { AuthService } from './auth.service';
 
 describe('AuthService hardening', () => {

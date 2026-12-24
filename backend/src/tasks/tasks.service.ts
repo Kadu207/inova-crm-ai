@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { Task, TaskStatus, Prisma } from '@prisma/client';
+import { Task, TaskStatus, Prisma } from '../generated/prisma/client';
 import { actorCreateFields, actorUpdateFields, detailOwnerInclude } from '../common/audit-fields';
 import { listResult, ListQueryInput, ListResult, parseListQuery } from '../common/list-query';
 import { notDeleted } from '../common/soft-delete';

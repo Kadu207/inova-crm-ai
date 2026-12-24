@@ -37,7 +37,7 @@ $COMPOSE exec -T \
   -e SEED_ADMIN_PASSWORD="$OFFICIAL_PASS" \
   -e SEED_ADMIN_NAME="$OFFICIAL_USER_NAME" \
   -e SEED_CHATWOOT_ACCOUNT_ID="${SEED_CHATWOOT_ACCOUNT_ID:-1}" \
-  api sh -c 'cd /app && npx prisma db seed' || \
+  api sh -c 'cd /app && ./node_modules/.bin/prisma db seed' || \
 $COMPOSE exec -T \
   -e SEED_TENANT_SLUG="$OFFICIAL_SLUG" \
   -e SEED_TENANT_NAME="$OFFICIAL_NAME" \

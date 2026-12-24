@@ -246,7 +246,17 @@ function stepPrismaValidate() {
     record('prisma-validate', 'SKIP', 'no prisma schema yet');
     return true;
   }
-  const r = run('npx', ['prisma', 'validate', '--schema', schema]);
+  const prismaBin = fs.existsSync(path.join(ROOT, 'backend/node_modules/.bin/prisma'))
+    ? path.join(ROOT, 'backend/node_modules/.bin/prisma')
+    : path.join(ROOT, 'node_modules/.bin/prisma');
+  const r = run(prismaBin, ['validate'], {
+    cwd: path.join(ROOT, 'backend'),
+    env: {
+      DATABASE_URL:
+        process.env.DATABASE_URL ||
+        'postgresql://validate:validate@localhost:5432/validate?schema=public',
+    },
+  });
   if (r.ok) {
     record('prisma-validate', 'PASS');
     return true;

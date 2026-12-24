@@ -4,7 +4,7 @@ import { FinanceService } from './finance.service';
 import { CreateInvoiceDto, UpdateInvoiceDto } from './dto/invoice.dto';
 import { TenantId } from '../common/decorators/tenant.decorator';
 import { Roles } from '../common/constants';
-import { UserRole } from '@prisma/client';
+import { UserRole } from '../generated/prisma/client';
 
 @ApiTags('finance')
 @ApiBearerAuth()

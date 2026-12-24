@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Header, Param, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { UserRole } from '@prisma/client';
+import { UserRole } from '../generated/prisma/client';
 import { CurrentUser, TenantId } from '../common/decorators/tenant.decorator';
 import { JwtPayload, Roles } from '../common/constants';
 import { resolveActorId } from '../common/audit-fields';

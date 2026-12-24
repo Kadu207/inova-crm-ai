@@ -68,3 +68,6 @@ temp/
 # Bulk CSV local storage (Spec 024)
 .data/
 
+
+# Prisma generated client
+backend/src/generated/

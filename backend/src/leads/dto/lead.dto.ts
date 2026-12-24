@@ -12,7 +12,7 @@ import {
   IsObject,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { LeadSource, LeadStatus } from '@prisma/client';
+import { LeadSource, LeadStatus } from '../../generated/prisma/client';
 
 export class CreateLeadDto {
   @ApiProperty()

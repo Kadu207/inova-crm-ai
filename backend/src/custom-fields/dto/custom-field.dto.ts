@@ -7,7 +7,7 @@ import {
   Matches,
   MaxLength,
 } from 'class-validator';
-import { CustomFieldModule, CustomFieldType } from '@prisma/client';
+import { CustomFieldModule, CustomFieldType } from '../../generated/prisma/client';
 
 export class CreateCustomFieldDto {
   @IsEnum(CustomFieldModule)

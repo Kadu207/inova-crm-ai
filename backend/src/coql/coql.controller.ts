@@ -1,7 +1,7 @@
 import { Body, Controller, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
-import { UserRole } from '@prisma/client';
+import { UserRole } from '../generated/prisma/client';
 import { Roles } from '../common/constants';
 import { TenantId } from '../common/decorators/tenant.decorator';
 import { CoqlService } from './coql.service';

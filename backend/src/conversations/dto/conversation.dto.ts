@@ -1,6 +1,6 @@
 import { IsEnum, IsInt, IsOptional, IsString } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { ConversationStatus } from '@prisma/client';
+import { ConversationStatus } from '../../generated/prisma/client';
 
 export class CreateConversationDto {
   @ApiPropertyOptional()

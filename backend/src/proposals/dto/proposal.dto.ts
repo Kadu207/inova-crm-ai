@@ -1,6 +1,6 @@
 import { IsEnum, IsNotEmpty, IsNumber, IsOptional, IsString, Min } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { ProposalStatus } from '@prisma/client';
+import { ProposalStatus } from '../../generated/prisma/client';
 
 export class CreateProposalDto {
   @ApiProperty()

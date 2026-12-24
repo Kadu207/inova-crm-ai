@@ -11,7 +11,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { CalendarEventStatus, UserRole } from '@prisma/client';
+import { CalendarEventStatus, UserRole } from '../generated/prisma/client';
 import { CalendarService } from './calendar.service';
 import {
   ConfirmBookingRequestDto,

@@ -1,6 +1,6 @@
 import { Controller, Get, Post, Patch, Body, Param } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
-import { UserRole } from '@prisma/client';
+import { UserRole } from '../generated/prisma/client';
 import { BillingService } from './billing.service';
 import { CreatePaymentDto, UpdatePaymentDto } from './dto/payment.dto';
 import { TenantId } from '../common/decorators/tenant.decorator';

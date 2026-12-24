@@ -1,5 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import { ConversationStatus, LeadStatus, OpportunityStatus, Prisma } from '@prisma/client';
+import {
+  ConversationStatus,
+  LeadStatus,
+  OpportunityStatus,
+  Prisma,
+} from '../generated/prisma/client';
 import { notDeleted } from '../common/soft-delete';
 import { PrismaService } from '../prisma/prisma.service';
 

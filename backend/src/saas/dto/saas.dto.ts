@@ -9,7 +9,7 @@ import {
   MinLength,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { TenantPlan, TenantStatus } from '@prisma/client';
+import { TenantPlan, TenantStatus } from '../../generated/prisma/client';
 
 export class OnboardTenantDto {
   @ApiProperty()

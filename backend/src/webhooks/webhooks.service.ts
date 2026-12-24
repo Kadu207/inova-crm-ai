@@ -1,6 +1,6 @@
 import { Injectable, UnauthorizedException, BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { AuditAction, LeadSource } from '@prisma/client';
+import { AuditAction, LeadSource } from '../generated/prisma/client';
 import { verifyHmacSignature } from '../common/utils';
 import { AuditService } from '../audit/audit.service';
 import { LeadsService } from '../leads/leads.service';

@@ -1,5 +1,10 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { CustomFieldDefinition, CustomFieldModule, CustomFieldType, Prisma } from '@prisma/client';
+import {
+  CustomFieldDefinition,
+  CustomFieldModule,
+  CustomFieldType,
+  Prisma,
+} from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateCustomFieldDto, UpdateCustomFieldDto } from './dto/custom-field.dto';
 

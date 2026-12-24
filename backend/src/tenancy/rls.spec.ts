@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CallHandler, ExecutionContext } from '@nestjs/common';
 import { Observable, of, throwError } from 'rxjs';
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from '../prisma/prisma-client.factory';
 import { getRequestTenantId, runWithTenant } from './tenant-context';
 import { TenantRlsInterceptor } from './tenant-rls.interceptor';
 
@@ -129,7 +129,11 @@ describe('RLS migration SQL (Spec 029 webhook/bulk/custom)', () => {
 const isolationDescribe = process.env.RUN_RLS_INTEGRATION === '1' ? describe : describe.skip;
 
 isolationDescribe('RLS isolation (integration)', () => {
-  const prisma = new PrismaClient();
+  let prisma: ReturnType<typeof createPrismaClient>;
+
+  beforeAll(() => {
+    prisma = createPrismaClient();
+  });
 
   afterAll(async () => {
     await prisma.$disconnect();
@@ -169,6 +173,27 @@ isolationDescribe('RLS isolation (integration)', () => {
 
     expect(seenAsA.map((r) => r.title)).toEqual(['Lead A']);
     expect(seenAsB.map((r) => r.title)).toEqual(['Lead B']);
+
+    const seenWithoutContext = await prisma.$queryRaw<{ title: string }[]>`SELECT title FROM leads`;
+    expect(seenWithoutContext).toEqual([]);
+
+    await expect(
+      prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT set_config('app.tenant_id', ${tenantA.id}, true)`;
+        await tx.lead.create({
+          data: { tenantId: tenantB.id, title: 'Cross write', status: 'NEW', source: 'MANUAL' },
+        });
+      }),
+    ).rejects.toThrow();
+
+    const crossUpdate = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.tenant_id', ${tenantA.id}, true)`;
+      return tx.lead.updateMany({
+        where: { tenantId: tenantB.id },
+        data: { title: 'Hijacked' },
+      });
+    });
+    expect(crossUpdate.count).toBe(0);
 
     // Cleanup under each tenant context
     await prisma.$transaction(async (tx) => {

@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { Proposal, Prisma } from '@prisma/client';
+import { Proposal, Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateProposalDto, UpdateProposalDto } from './dto/proposal.dto';
 

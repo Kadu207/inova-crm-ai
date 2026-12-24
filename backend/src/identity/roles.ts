@@ -1,4 +1,4 @@
-import { UserRole } from '@prisma/client';
+import { UserRole } from '../generated/prisma/client';
 
 /** Fonte única (backend) dos papéis atribuíveis e da matriz exibida na UI. */
 export const ASSIGNABLE_ROLES = [

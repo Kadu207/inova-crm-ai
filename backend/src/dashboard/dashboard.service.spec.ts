@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { ConversationStatus, LeadStatus, OpportunityStatus } from '@prisma/client';
+import { ConversationStatus, LeadStatus, OpportunityStatus } from '../generated/prisma/client';
 import { DashboardService } from './dashboard.service';
 import { PrismaService } from '../prisma/prisma.service';
 

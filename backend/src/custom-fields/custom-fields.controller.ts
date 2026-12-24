@@ -11,7 +11,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { CustomFieldModule, UserRole } from '@prisma/client';
+import { CustomFieldModule, UserRole } from '../generated/prisma/client';
 import { TenantId } from '../common/decorators/tenant.decorator';
 import { Roles } from '../common/constants';
 import { CreateCustomFieldDto, UpdateCustomFieldDto } from './dto/custom-field.dto';
