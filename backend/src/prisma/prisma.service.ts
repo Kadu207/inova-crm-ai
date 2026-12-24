@@ -150,6 +150,21 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
   get proposal() {
     return this.client.proposal;
   }
+  get proposalItem() {
+    return this.client.proposalItem;
+  }
+  get serviceOrder() {
+    return this.client.serviceOrder;
+  }
+  get serviceOrderItem() {
+    return this.client.serviceOrderItem;
+  }
+  get serviceOrderEntry() {
+    return this.client.serviceOrderEntry;
+  }
+  get documentSequence() {
+    return this.client.documentSequence;
+  }
   get contract() {
     return this.client.contract;
   }

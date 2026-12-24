@@ -1,0 +1,563 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  DocumentSequenceKind,
+  Prisma,
+  ServiceOrderStatus,
+  UserRole,
+} from '../generated/prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import {
+  acceptanceExpiry,
+  generateAcceptanceToken,
+  hashAcceptanceToken,
+} from '../common/acceptance-token';
+import { Actor, assertCommercial, isCommercial, isDirector } from '../common/document-access';
+import {
+  assertTenantLink,
+  auditDocumentEvent,
+  nextDocumentNumber,
+} from '../common/document-sequence';
+import { computeServiceOrderTotals, money } from '../proposals/proposal-totals';
+import {
+  CreateServiceOrderDto,
+  CreateServiceOrderEntryDto,
+  PublicServiceOrderAcceptDto,
+  ServiceOrderItemDto,
+  UpdateServiceOrderDto,
+  UpdateServiceOrderExecutionDto,
+} from './dto/service-order.dto';
+import { assertValidAreas, EMPTY_CHECKLIST } from './service-order-constants';
+import { presentServiceOrder, ServiceOrderWithItems } from './service-order-presenter';
+
+const ORDER_INCLUDE = {
+  items: { orderBy: { sortOrder: 'asc' } },
+  entries: { orderBy: { entryDate: 'asc' } },
+} as const;
+
+/** Transições de execução permitidas ao técnico (regra no backend). */
+const EXECUTION_TRANSITIONS: Record<string, ServiceOrderStatus[]> = {
+  OPEN: [
+    ServiceOrderStatus.SCHEDULED,
+    ServiceOrderStatus.IN_PROGRESS,
+    ServiceOrderStatus.CANCELLED,
+  ],
+  SCHEDULED: [ServiceOrderStatus.IN_PROGRESS, ServiceOrderStatus.CANCELLED],
+  IN_PROGRESS: [
+    ServiceOrderStatus.WAITING_PART,
+    ServiceOrderStatus.WAITING_APPROVAL,
+    ServiceOrderStatus.COMPLETED,
+  ],
+  WAITING_PART: [ServiceOrderStatus.IN_PROGRESS, ServiceOrderStatus.CANCELLED],
+  WAITING_APPROVAL: [ServiceOrderStatus.IN_PROGRESS, ServiceOrderStatus.CANCELLED],
+  COMPLETED: [],
+  DELIVERED: [],
+  CANCELLED: [],
+};
+
+/**
+ * Ordens de Serviço (docs/spec-propostas-os.md).
+ * Técnico executa a OS dele sem ver margem e sem alterar valor aprovado;
+ * gestor/comercial não alteram total de OS vinda de proposta — só o diretor.
+ */
+@Injectable()
+export class ServiceOrdersService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async findAll(
+    tenantId: string,
+    actor: Actor,
+    filters: { status?: ServiceOrderStatus; assignedToId?: string } = {},
+  ): Promise<Record<string, unknown>[]> {
+    const orders = await this.prisma.serviceOrder.findMany({
+      where: {
+        tenantId,
+        ...(filters.status ? { status: filters.status } : {}),
+        // Técnico só enxerga a própria fila, mesmo pedindo outra na query.
+        ...(actor.role === UserRole.SUPPORT
+          ? { assignedToId: actor.sub }
+          : filters.assignedToId
+            ? { assignedToId: filters.assignedToId }
+            : {}),
+      },
+      include: ORDER_INCLUDE,
+      orderBy: { createdAt: 'desc' },
+    });
+    return orders.map((order) => presentServiceOrder(order, actor));
+  }
+
+  async findOne(tenantId: string, actor: Actor, id: string): Promise<Record<string, unknown>> {
+    return presentServiceOrder(await this.getVisibleOrThrow(tenantId, actor, id), actor);
+  }
+
+  async create(
+    tenantId: string,
+    actor: Actor,
+    dto: CreateServiceOrderDto,
+  ): Promise<Record<string, unknown>> {
+    assertCommercial(actor);
+    const areas = assertValidAreas(dto.areas);
+    const items = dto.items ?? [];
+    const totals = computeServiceOrderTotals(items, dto);
+    const created = await this.prisma.withTenant(tenantId, async (tx) => {
+      await this.assertLinks(tx, tenantId, dto);
+      const number = await nextDocumentNumber(
+        tx,
+        tenantId,
+        DocumentSequenceKind.SERVICE_ORDER,
+        'OS',
+      );
+      const order = await tx.serviceOrder.create({
+        data: {
+          tenantId,
+          number,
+          title: dto.title,
+          leadId: dto.leadId,
+          companyId: dto.companyId,
+          contactId: dto.contactId,
+          calendarEventId: dto.calendarEventId,
+          assignedToId: dto.assignedToId,
+          status: dto.scheduledFor ? ServiceOrderStatus.SCHEDULED : ServiceOrderStatus.OPEN,
+          type: dto.type,
+          priority: dto.priority,
+          location: dto.location,
+          areas,
+          problem: dto.problem,
+          diagnosis: dto.diagnosis,
+          observations: dto.observations,
+          checklist: EMPTY_CHECKLIST,
+          scheduledFor: dto.scheduledFor ? new Date(dto.scheduledFor) : undefined,
+          laborTotal: totals.laborTotal,
+          materialsTotal: totals.materialsTotal,
+          travelValue: totals.travelValue,
+          subtotal: totals.subtotal,
+          discountPercent: totals.discountPercent,
+          discountValue: totals.discountValue,
+          totalValue: totals.totalValue,
+          totalCost: totals.totalCost,
+          paymentMethod: dto.paymentMethod,
+          pixKey: dto.pixKey,
+          pixBeneficiary: dto.pixBeneficiary,
+          dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
+          warrantyDays: dto.warrantyDays,
+          warrantyTerms: dto.warrantyTerms,
+          createdById: actor.sub,
+          updatedById: actor.sub,
+          items: { create: this.itemRows(tenantId, items, totals.lineTotals) },
+        },
+        include: ORDER_INCLUDE,
+      });
+      await auditDocumentEvent(tx, tenantId, actor.sub, 'ServiceOrder', order.id, 'created', {
+        number,
+      });
+      return order;
+    });
+    return presentServiceOrder(created, actor);
+  }
+
+  /** Edição comercial (gestor/comercial/diretor), com trava de valor aprovado. */
+  async update(
+    tenantId: string,
+    actor: Actor,
+    id: string,
+    dto: UpdateServiceOrderDto,
+  ): Promise<Record<string, unknown>> {
+    assertCommercial(actor);
+    const current = await this.getOrThrow(tenantId, id);
+    if (
+      current.status === ServiceOrderStatus.DELIVERED ||
+      current.status === ServiceOrderStatus.CANCELLED
+    ) {
+      throw new ConflictException('OS entregue ou cancelada não pode ser editada');
+    }
+    const areas = dto.areas === undefined ? undefined : assertValidAreas(dto.areas);
+    const items: ServiceOrderItemDto[] =
+      dto.items ??
+      current.items.map((item) => ({
+        kind: item.kind,
+        description: item.description,
+        quantity: Number(item.quantity),
+        unitValue: Number(item.unitValue),
+        unitCost: item.unitCost === null ? undefined : Number(item.unitCost),
+        brandModel: item.brandModel ?? undefined,
+        serialNumber: item.serialNumber ?? undefined,
+        accessories: item.accessories ?? undefined,
+      }));
+    const totals = computeServiceOrderTotals(items, {
+      travelValue: dto.travelValue ?? current.travelValue,
+      discountValue:
+        dto.discountPercent !== undefined
+          ? undefined
+          : (dto.discountValue ?? (current.discountPercent ? undefined : current.discountValue)),
+      discountPercent:
+        dto.discountPercent ??
+        (dto.discountValue !== undefined ? undefined : (current.discountPercent ?? undefined)),
+    });
+    // Valor aprovado pelo cliente só muda com o diretor.
+    if (
+      current.proposalId &&
+      current.approvedTotalValue &&
+      !totals.totalValue.equals(current.approvedTotalValue) &&
+      !isDirector(actor)
+    ) {
+      throw new ForbiddenException(
+        'Total de OS vinda de proposta aprovada só pode ser alterado pelo diretor',
+      );
+    }
+    const updated = await this.prisma.withTenant(tenantId, async (tx) => {
+      await this.assertLinks(tx, tenantId, dto);
+      if (dto.items) {
+        await tx.serviceOrderItem.deleteMany({ where: { tenantId, serviceOrderId: id } });
+      }
+      const order = await tx.serviceOrder.update({
+        where: { id },
+        data: {
+          title: dto.title,
+          leadId: dto.leadId,
+          companyId: dto.companyId,
+          contactId: dto.contactId,
+          calendarEventId: dto.calendarEventId,
+          assignedToId: dto.assignedToId,
+          type: dto.type,
+          priority: dto.priority,
+          location: dto.location,
+          areas,
+          problem: dto.problem,
+          diagnosis: dto.diagnosis,
+          observations: dto.observations,
+          scheduledFor: dto.scheduledFor ? new Date(dto.scheduledFor) : undefined,
+          laborTotal: totals.laborTotal,
+          materialsTotal: totals.materialsTotal,
+          travelValue: totals.travelValue,
+          subtotal: totals.subtotal,
+          discountPercent: totals.discountPercent,
+          discountValue: totals.discountValue,
+          totalValue: totals.totalValue,
+          totalCost: totals.totalCost,
+          paymentMethod: dto.paymentMethod,
+          pixKey: dto.pixKey,
+          pixBeneficiary: dto.pixBeneficiary,
+          dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
+          warrantyDays: dto.warrantyDays,
+          warrantyTerms: dto.warrantyTerms,
+          updatedById: actor.sub,
+          ...(dto.items
+            ? { items: { create: this.itemRows(tenantId, items, totals.lineTotals) } }
+            : {}),
+        },
+        include: ORDER_INCLUDE,
+      });
+      if (
+        current.proposalId &&
+        current.approvedTotalValue &&
+        !totals.totalValue.equals(current.approvedTotalValue)
+      ) {
+        await auditDocumentEvent(
+          tx,
+          tenantId,
+          actor.sub,
+          'ServiceOrder',
+          id,
+          'approved_total_changed_by_director',
+          {
+            approvedTotalValue: current.approvedTotalValue.toString(),
+            newTotalValue: totals.totalValue.toString(),
+          },
+        );
+      }
+      return order;
+    });
+    return presentServiceOrder(updated, actor);
+  }
+
+  /**
+   * Execução pelo técnico responsável (ou gestor/diretor): diagnóstico,
+   * checklist, fotos e status. Nenhum campo de valor entra por aqui.
+   */
+  async updateExecution(
+    tenantId: string,
+    actor: Actor,
+    id: string,
+    dto: UpdateServiceOrderExecutionDto,
+  ): Promise<Record<string, unknown>> {
+    const current = await this.getVisibleOrThrow(tenantId, actor, id);
+    this.assertCanExecute(actor, current);
+    if (dto.status && dto.status !== current.status) {
+      const allowed = EXECUTION_TRANSITIONS[current.status] ?? [];
+      // Cancelar OS é decisão comercial, não do técnico.
+      const technicianCancelling =
+        actor.role === UserRole.SUPPORT && dto.status === ServiceOrderStatus.CANCELLED;
+      if (!allowed.includes(dto.status) || technicianCancelling) {
+        throw new ConflictException(
+          `Transição de status inválida: ${current.status} → ${dto.status}`,
+        );
+      }
+    }
+    const now = new Date();
+    const updated = await this.prisma.withTenant(tenantId, (tx) =>
+      tx.serviceOrder.update({
+        where: { id },
+        data: {
+          diagnosis: dto.diagnosis,
+          observations: dto.observations,
+          checklist: dto.checklist
+            ? {
+                ...EMPTY_CHECKLIST,
+                ...((current.checklist as Record<string, boolean> | null) ?? {}),
+                ...dto.checklist,
+              }
+            : undefined,
+          photoUrls: dto.photoUrls,
+          status: dto.status,
+          startedAt:
+            dto.status === ServiceOrderStatus.IN_PROGRESS && !current.startedAt ? now : undefined,
+          completedAt: dto.status === ServiceOrderStatus.COMPLETED ? now : undefined,
+          updatedById: actor.sub,
+        },
+        include: ORDER_INCLUDE,
+      }),
+    );
+    return presentServiceOrder(updated, actor);
+  }
+
+  async addEntry(
+    tenantId: string,
+    actor: Actor,
+    id: string,
+    dto: CreateServiceOrderEntryDto,
+  ): Promise<Record<string, unknown>> {
+    const current = await this.getVisibleOrThrow(tenantId, actor, id);
+    this.assertCanExecute(actor, current);
+    if (dto.arrivedAt && dto.leftAt && new Date(dto.leftAt) < new Date(dto.arrivedAt)) {
+      throw new BadRequestException('Horário de saída não pode ser antes da chegada');
+    }
+    const updated = await this.prisma.withTenant(tenantId, async (tx) => {
+      await assertTenantLink(
+        (args) => tx.user.findFirst(args),
+        tenantId,
+        'technicianId',
+        dto.technicianId,
+      );
+      await tx.serviceOrderEntry.create({
+        data: {
+          tenantId,
+          serviceOrderId: id,
+          technicianId: dto.technicianId ?? actor.sub,
+          entryDate: dto.entryDate ? new Date(dto.entryDate) : new Date(),
+          arrivedAt: dto.arrivedAt ? new Date(dto.arrivedAt) : undefined,
+          leftAt: dto.leftAt ? new Date(dto.leftAt) : undefined,
+          status: dto.status,
+          notes: dto.notes,
+        },
+      });
+      return tx.serviceOrder.findFirstOrThrow({
+        where: { id, tenantId },
+        include: ORDER_INCLUDE,
+      });
+    });
+    return presentServiceOrder(updated, actor);
+  }
+
+  /** Gera o link de aceite do cliente para OS concluída (token cru uma vez). */
+  async sendAcceptance(
+    tenantId: string,
+    actor: Actor,
+    id: string,
+  ): Promise<Record<string, unknown>> {
+    assertCommercial(actor);
+    const current = await this.getOrThrow(tenantId, id);
+    if (current.status !== ServiceOrderStatus.COMPLETED) {
+      throw new ConflictException('Aceite do cliente só pode ser enviado com a OS concluída');
+    }
+    const { token, tokenHash } = generateAcceptanceToken();
+    const expiresAt = acceptanceExpiry(null);
+    const updated = await this.prisma.withTenant(tenantId, async (tx) => {
+      const order = await tx.serviceOrder.update({
+        where: { id },
+        data: {
+          acceptanceTokenHash: tokenHash,
+          acceptanceTokenExpiresAt: expiresAt,
+          updatedById: actor.sub,
+        },
+        include: ORDER_INCLUDE,
+      });
+      await auditDocumentEvent(tx, tenantId, actor.sub, 'ServiceOrder', id, 'acceptance_sent', {
+        acceptanceTokenExpiresAt: expiresAt.toISOString(),
+      });
+      return order;
+    });
+    return {
+      ...presentServiceOrder(updated, actor),
+      acceptanceToken: token,
+      acceptanceTokenExpiresAt: expiresAt,
+    };
+  }
+
+  // ─── Cliente (link público com token) ─────────────────────────────────────
+
+  async publicView(tenantSlug: string, token: string): Promise<Record<string, unknown>> {
+    const tenant = await this.resolveTenant(tenantSlug);
+    const order = await this.prisma.withTenant(tenant.id, (tx) =>
+      this.findByToken(tx, tenant.id, token),
+    );
+    return { ...presentServiceOrder(order, null), tenantName: tenant.name };
+  }
+
+  async publicAccept(
+    tenantSlug: string,
+    dto: PublicServiceOrderAcceptDto,
+  ): Promise<Record<string, unknown>> {
+    const tenant = await this.resolveTenant(tenantSlug);
+    const updated = await this.prisma.withTenant(tenant.id, async (tx) => {
+      const order = await this.findByToken(tx, tenant.id, dto.token);
+      const accepted = await tx.serviceOrder.update({
+        where: { id: order.id },
+        data: {
+          status: ServiceOrderStatus.DELIVERED,
+          acceptedAt: new Date(),
+          acceptedByName: dto.acceptedByName,
+          acceptedByDocument: dto.acceptedByDocument,
+          acceptanceTokenHash: null,
+          acceptanceTokenExpiresAt: null,
+        },
+        include: ORDER_INCLUDE,
+      });
+      await auditDocumentEvent(
+        tx,
+        tenant.id,
+        null,
+        'ServiceOrder',
+        order.id,
+        'accepted_by_client',
+        {
+          acceptedByName: dto.acceptedByName,
+          totalValue: order.totalValue.toString(),
+        },
+      );
+      return accepted;
+    });
+    return { ...presentServiceOrder(updated, null), tenantName: tenant.name };
+  }
+
+  // ─── Internos ─────────────────────────────────────────────────────────────
+
+  private async getOrThrow(tenantId: string, id: string): Promise<ServiceOrderWithItems> {
+    const order = await this.prisma.serviceOrder.findFirst({
+      where: { id, tenantId },
+      include: ORDER_INCLUDE,
+    });
+    if (!order) throw new NotFoundException('Ordem de serviço não encontrada');
+    return order;
+  }
+
+  /** Técnico só enxerga a OS dele; a de outro técnico responde 404. */
+  private async getVisibleOrThrow(
+    tenantId: string,
+    actor: Actor,
+    id: string,
+  ): Promise<ServiceOrderWithItems> {
+    const order = await this.getOrThrow(tenantId, id);
+    if (actor.role === UserRole.SUPPORT && order.assignedToId !== actor.sub) {
+      throw new NotFoundException('Ordem de serviço não encontrada');
+    }
+    return order;
+  }
+
+  private assertCanExecute(actor: Actor, order: ServiceOrderWithItems): void {
+    if (isCommercial(actor) && actor.role !== UserRole.SALES) return;
+    if (actor.role === UserRole.SUPPORT && order.assignedToId === actor.sub) return;
+    throw new ForbiddenException(
+      'Apenas o técnico responsável, gestor ou diretor executam esta OS',
+    );
+  }
+
+  private async resolveTenant(slug: string): Promise<{ id: string; name: string }> {
+    const tenant = await this.prisma.tenant.findFirst({
+      where: { OR: [{ slug }, { id: slug }] },
+      select: { id: true, name: true },
+    });
+    if (!tenant) throw new NotFoundException('Link inválido');
+    return tenant;
+  }
+
+  private async findByToken(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    token: string,
+  ): Promise<ServiceOrderWithItems> {
+    const order = await tx.serviceOrder.findFirst({
+      where: { tenantId, acceptanceTokenHash: hashAcceptanceToken(token) },
+      include: ORDER_INCLUDE,
+    });
+    if (!order || order.status !== ServiceOrderStatus.COMPLETED) {
+      throw new NotFoundException('Link de aceite inválido ou já utilizado');
+    }
+    if (order.acceptanceTokenExpiresAt && order.acceptanceTokenExpiresAt.getTime() < Date.now()) {
+      throw new BadRequestException('Link de aceite expirado; peça um novo link à Inova TI');
+    }
+    return order;
+  }
+
+  private async assertLinks(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    dto: {
+      leadId?: string;
+      companyId?: string;
+      contactId?: string;
+      calendarEventId?: string;
+      assignedToId?: string;
+    },
+  ): Promise<void> {
+    await assertTenantLink((args) => tx.lead.findFirst(args), tenantId, 'leadId', dto.leadId);
+    await assertTenantLink(
+      (args) => tx.company.findFirst(args),
+      tenantId,
+      'companyId',
+      dto.companyId,
+    );
+    await assertTenantLink(
+      (args) => tx.contact.findFirst(args),
+      tenantId,
+      'contactId',
+      dto.contactId,
+    );
+    await assertTenantLink(
+      (args) => tx.calendarEvent.findFirst(args),
+      tenantId,
+      'calendarEventId',
+      dto.calendarEventId,
+    );
+    await assertTenantLink(
+      (args) => tx.user.findFirst(args),
+      tenantId,
+      'assignedToId',
+      dto.assignedToId,
+    );
+  }
+
+  private itemRows(
+    tenantId: string,
+    items: ServiceOrderItemDto[],
+    lineTotals: Prisma.Decimal[],
+  ): Prisma.ServiceOrderItemCreateWithoutServiceOrderInput[] {
+    return items.map((item, index) => ({
+      tenant: { connect: { id: tenantId } },
+      kind: item.kind,
+      description: item.description,
+      quantity: item.quantity ?? 1,
+      unitValue: money(item.unitValue ?? 0),
+      unitCost: item.unitCost === undefined ? null : money(item.unitCost),
+      totalValue: lineTotals[index],
+      brandModel: item.brandModel,
+      serialNumber: item.serialNumber,
+      accessories: item.accessories,
+      sortOrder: index,
+    }));
+  }
+}

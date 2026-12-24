@@ -1,10 +1,22 @@
-import { Controller, Get, Post, Patch, Body, Param } from '@nestjs/common';
-import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
-import { UserRole } from '../generated/prisma/client';
+import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
+import { ProposalStatus, UserRole } from '../generated/prisma/client';
+import { Public, Roles } from '../common/constants';
+import { CurrentUser, TenantId } from '../common/decorators/tenant.decorator';
+import { JwtPayload } from '../common/constants';
+import {
+  ConvertProposalDto,
+  CreateProposalDto,
+  ProposalApprovalDto,
+  PublicProposalAcceptDto,
+  PublicProposalRejectDto,
+  PublicProposalTokenDto,
+  UpdateProposalDto,
+} from './dto/proposal.dto';
 import { ProposalsService } from './proposals.service';
-import { CreateProposalDto, UpdateProposalDto } from './dto/proposal.dto';
-import { TenantId } from '../common/decorators/tenant.decorator';
-import { Roles } from '../common/constants';
+
+const COMMERCIAL = [UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES] as const;
 
 @ApiTags('proposals')
 @ApiBearerAuth()
@@ -13,24 +25,115 @@ export class ProposalsController {
   constructor(private readonly proposalsService: ProposalsService) {}
 
   @Get()
-  findAll(@TenantId() tenantId: string) {
-    return this.proposalsService.findAll(tenantId);
+  findAll(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Query('status') status?: ProposalStatus,
+  ) {
+    return this.proposalsService.findAll(tenantId, user, status);
   }
 
   @Get(':id')
-  findOne(@TenantId() tenantId: string, @Param('id') id: string) {
-    return this.proposalsService.findOne(tenantId, id);
+  findOne(@TenantId() tenantId: string, @CurrentUser() user: JwtPayload, @Param('id') id: string) {
+    return this.proposalsService.findOne(tenantId, user, id);
   }
 
   @Post()
-  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES)
-  create(@TenantId() tenantId: string, @Body() dto: CreateProposalDto) {
-    return this.proposalsService.create(tenantId, dto);
+  @Roles(...COMMERCIAL)
+  create(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Body() dto: CreateProposalDto,
+  ) {
+    return this.proposalsService.create(tenantId, user, dto);
   }
 
   @Patch(':id')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES)
-  update(@TenantId() tenantId: string, @Param('id') id: string, @Body() dto: UpdateProposalDto) {
-    return this.proposalsService.update(tenantId, id, dto);
+  @Roles(...COMMERCIAL)
+  update(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+    @Body() dto: UpdateProposalDto,
+  ) {
+    return this.proposalsService.update(tenantId, user, id, dto);
+  }
+
+  @Post(':id/submit-approval')
+  @Roles(...COMMERCIAL)
+  submitForApproval(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+  ) {
+    return this.proposalsService.submitForApproval(tenantId, user, id);
+  }
+
+  /** Aprovação do diretor (proposta, desconto e margem). */
+  @Post(':id/approve')
+  @Roles(UserRole.ADMIN)
+  approve(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+    @Body() dto: ProposalApprovalDto,
+  ) {
+    return this.proposalsService.approve(tenantId, user, id, dto);
+  }
+
+  @Post(':id/return')
+  @Roles(UserRole.ADMIN)
+  returnToDraft(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+    @Body() dto: ProposalApprovalDto,
+  ) {
+    return this.proposalsService.returnToDraft(tenantId, user, id, dto);
+  }
+
+  @Post(':id/send')
+  @Roles(...COMMERCIAL)
+  send(@TenantId() tenantId: string, @CurrentUser() user: JwtPayload, @Param('id') id: string) {
+    return this.proposalsService.send(tenantId, user, id);
+  }
+
+  @Post(':id/convert-to-service-order')
+  @Roles(...COMMERCIAL)
+  convertToServiceOrder(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+    @Body() dto: ConvertProposalDto,
+  ) {
+    return this.proposalsService.convertToServiceOrder(tenantId, user, id, dto);
+  }
+}
+
+/** Aceite do cliente por link: token no corpo, slug resolve o tenant (RLS). */
+@ApiTags('public-proposals')
+@Controller('public/proposals')
+export class PublicProposalsController {
+  constructor(private readonly proposalsService: ProposalsService) {}
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post(':tenantSlug/view')
+  view(@Param('tenantSlug') tenantSlug: string, @Body() dto: PublicProposalTokenDto) {
+    return this.proposalsService.publicView(tenantSlug, dto.token);
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post(':tenantSlug/accept')
+  accept(@Param('tenantSlug') tenantSlug: string, @Body() dto: PublicProposalAcceptDto) {
+    return this.proposalsService.publicAccept(tenantSlug, dto);
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post(':tenantSlug/reject')
+  reject(@Param('tenantSlug') tenantSlug: string, @Body() dto: PublicProposalRejectDto) {
+    return this.proposalsService.publicReject(tenantSlug, dto);
   }
 }

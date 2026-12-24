@@ -17,48 +17,56 @@ export class CoqlService {
     switch (ast.filterModule) {
       case 'lead': {
         const [data, count] = await Promise.all([
+          // Cast via unknown: com o schema crescendo, inferir o select
+          // dinâmico estoura a profundidade de tipos (TS2321).
           this.prisma.lead.findMany({
             where: where as Prisma.LeadWhereInput,
             orderBy: { [ast.sortField]: ast.sortDir },
             take: ast.limit,
-            ...(select ? { select: select as Prisma.LeadSelect } : {}),
-          }),
+            ...(select ? { select } : {}),
+          } as unknown as Prisma.LeadFindManyArgs),
           this.prisma.lead.count({ where: where as Prisma.LeadWhereInput }),
         ]);
         return envelope(ast, data, count);
       }
       case 'contact': {
         const [data, count] = await Promise.all([
+          // Cast via unknown: com o schema crescendo, inferir o select
+          // dinâmico estoura a profundidade de tipos (TS2321).
           this.prisma.contact.findMany({
             where: where as Prisma.ContactWhereInput,
             orderBy: { [ast.sortField]: ast.sortDir },
             take: ast.limit,
-            ...(select ? { select: select as Prisma.ContactSelect } : {}),
-          }),
+            ...(select ? { select } : {}),
+          } as unknown as Prisma.ContactFindManyArgs),
           this.prisma.contact.count({ where: where as Prisma.ContactWhereInput }),
         ]);
         return envelope(ast, data, count);
       }
       case 'opportunity': {
         const [data, count] = await Promise.all([
+          // Cast via unknown: com o schema crescendo, inferir o select
+          // dinâmico estoura a profundidade de tipos (TS2321).
           this.prisma.opportunity.findMany({
             where: where as Prisma.OpportunityWhereInput,
             orderBy: { [ast.sortField]: ast.sortDir },
             take: ast.limit,
-            ...(select ? { select: select as Prisma.OpportunitySelect } : {}),
-          }),
+            ...(select ? { select } : {}),
+          } as unknown as Prisma.OpportunityFindManyArgs),
           this.prisma.opportunity.count({ where: where as Prisma.OpportunityWhereInput }),
         ]);
         return envelope(ast, data, count);
       }
       case 'company': {
         const [data, count] = await Promise.all([
+          // Cast via unknown: com o schema crescendo, inferir o select
+          // dinâmico estoura a profundidade de tipos (TS2321).
           this.prisma.company.findMany({
             where: where as Prisma.CompanyWhereInput,
             orderBy: { [ast.sortField]: ast.sortDir },
             take: ast.limit,
-            ...(select ? { select: select as Prisma.CompanySelect } : {}),
-          }),
+            ...(select ? { select } : {}),
+          } as unknown as Prisma.CompanyFindManyArgs),
           this.prisma.company.count({ where: where as Prisma.CompanyWhereInput }),
         ]);
         return envelope(ast, data, count);
