@@ -220,6 +220,12 @@ services:
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
       MINIO_BUCKET: ${MINIO_BUCKET:-inova-crm}
       MINIO_USE_SSL: ${MINIO_USE_SSL:-false}
+      # Spec 042: criptografia de arquivos em repouso (ligar = passo do dono,
+      # ver docs/criptografia-recuperacao.md; sem chave com mode=on a API nao sobe)
+      STORAGE_ENCRYPTION_MODE: ${STORAGE_ENCRYPTION_MODE:-off}
+      STORAGE_ENCRYPTION_KEY: ${STORAGE_ENCRYPTION_KEY:-}
+      STORAGE_ENCRYPTION_KEY_ID: ${STORAGE_ENCRYPTION_KEY_ID:-}
+      STORAGE_ENCRYPTION_KEYS_PREVIOUS: ${STORAGE_ENCRYPTION_KEYS_PREVIOUS:-}
       # Telegram notice for new public booking requests (existing bot;
       # token = same as Chatwoot Telegram inbox, chat id = Carlos numeric id).
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
