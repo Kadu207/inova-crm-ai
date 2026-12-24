@@ -9,8 +9,8 @@
  * chave de idempotência e são reenviadas quando a conexão volta.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { apiDownloadBlob, apiFetch, apiUploadForm } from '@/lib/api';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { apiFetch } from '@/lib/api';
 import { getSession } from '@/lib/auth';
 import {
   canComplete,
@@ -23,14 +23,12 @@ import {
   isSameDay,
   nextActions,
   parseOfflineQueue,
-  photoKindLabel,
   routeOrder,
   statusLabel,
-  uploadBlockedReason,
   type FieldAppointment,
   type FieldChecklistItem,
-  type FieldPhoto,
-  type FieldPhotoKind,
+  type FieldDayRoute,
+  type FieldReminderConfig,
   type FieldLayout,
   type OfflineTransition,
 } from '@/lib/field-app';
@@ -41,12 +39,11 @@ type ExecutionDetail = {
     notes?: string | null;
     materials?: string | null;
     signatureName?: string | null;
-    hasSignature?: boolean;
     signatureWaivedReason?: string | null;
     notDoneReason?: string | null;
   } | null;
   checklist: FieldChecklistItem[];
-  photos: FieldPhoto[];
+  photos: { id: string; kind: string; caption?: string | null; createdAt: string }[];
 };
 
 const QUEUE_KEY = 'inova-field-offline-queue';
@@ -93,15 +90,13 @@ export function FieldAppClient() {
   const [waivedReason, setWaivedReason] = useState('');
   const [checklistDraft, setChecklistDraft] = useState('');
   const [clientLink, setClientLink] = useState<string | null>(null);
-  const [photoKind, setPhotoKind] = useState<FieldPhotoKind>('BEFORE');
-  const [photoCaption, setPhotoCaption] = useState('');
-  const [pendingPhoto, setPendingPhoto] = useState<File | null>(null);
-  const [photoUrls, setPhotoUrls] = useState<Record<string, string>>({});
-  const [signatureUrl, setSignatureUrl] = useState<string | null>(null);
-  const [hasDrawn, setHasDrawn] = useState(false);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const drawingRef = useRef(false);
-  const lastPointRef = useRef<{ x: number; y: number } | null>(null);
+  // Spec 043: rota do dia + lembretes (regra no backend; aqui só apresenta).
+  const [dayRoute, setDayRoute] = useState<FieldDayRoute | null>(null);
+  const [reminderConfigs, setReminderConfigs] = useState<FieldReminderConfig[]>([]);
+  const [reminderTechId, setReminderTechId] = useState<string>('');
+  const [reminderEnabled, setReminderEnabled] = useState(false);
+  const [reminderLead, setReminderLead] = useState(60);
+  const [reminderChatId, setReminderChatId] = useState('');
 
   const today = useMemo(() => new Date(), []);
   const ordered = useMemo(() => routeOrder(appointments), [appointments]);
@@ -145,6 +140,10 @@ export function FieldAppClient() {
     }
     setAppointments(result.data);
     setSelectedId((current) => current ?? routeOrder(result.data)[0]?.id ?? null);
+    const route = await apiFetch<FieldDayRoute>('/calendar/field/route');
+    if (route.ok) setDayRoute(route.data);
+    const configs = await apiFetch<FieldReminderConfig[]>('/calendar/field/reminders/configs');
+    if (configs.ok) setReminderConfigs(configs.data);
   }, [today]);
 
   const loadDetail = useCallback(async (id: string) => {
@@ -176,40 +175,17 @@ export function FieldAppClient() {
     if (selectedId) void loadDetail(selectedId);
   }, [selectedId, loadDetail]);
 
-  // Miniaturas/assinatura via download autorizado (blob com login):
-  // nenhuma URL pública nem caminho de storage chega à tela.
+  // Gestor vê a rota do técnico do atendimento selecionado (backend decide).
+  const routeTechId = isManager ? detail?.event.assignedTo?.id : undefined;
   useEffect(() => {
-    if (!detail) return;
-    let cancelled = false;
-    const created: string[] = [];
+    if (!routeTechId) return;
     void (async () => {
-      const urls: Record<string, string> = {};
-      for (const photo of detail.photos) {
-        const result = await apiDownloadBlob(photo.downloadPath);
-        if (result.ok && !cancelled) {
-          urls[photo.id] = URL.createObjectURL(result.data);
-          created.push(urls[photo.id]);
-        }
-      }
-      if (!cancelled) setPhotoUrls(urls);
-      if (detail.execution?.hasSignature) {
-        const result = await apiDownloadBlob(`/calendar/events/${detail.event.id}/field/signature`);
-        if (result.ok && !cancelled) {
-          const url = URL.createObjectURL(result.data);
-          created.push(url);
-          setSignatureUrl(url);
-        }
-      } else if (!cancelled) {
-        setSignatureUrl(null);
-      }
+      const route = await apiFetch<FieldDayRoute>(
+        `/calendar/field/route?technicianId=${encodeURIComponent(routeTechId)}`,
+      );
+      if (route.ok) setDayRoute(route.data);
     })();
-    return () => {
-      cancelled = true;
-      created.forEach((url) => URL.revokeObjectURL(url));
-    };
-    // detail muda a cada recarga; fotos/assinatura acompanham o detalhe.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [detail?.event.id, detail?.photos.length, detail?.execution?.hasSignature]);
+  }, [routeTechId]);
 
   async function transition(to: string) {
     if (!detail) return;
@@ -282,123 +258,6 @@ export function FieldAppClient() {
     await loadDetail(detail.event.id);
   }
 
-  async function uploadPendingPhoto() {
-    if (!detail || !pendingPhoto) return;
-    const blocked = uploadBlockedReason(navigator.onLine);
-    if (blocked) {
-      setError(blocked);
-      return;
-    }
-    const form = new FormData();
-    form.append('photo', pendingPhoto);
-    form.append('kind', photoKind);
-    if (photoCaption.trim()) form.append('caption', photoCaption.trim());
-    form.append('takenAt', new Date(pendingPhoto.lastModified).toISOString());
-    setBusy(true);
-    const result = await apiUploadForm(
-      `/calendar/events/${detail.event.id}/field/photos/upload`,
-      form,
-    );
-    setBusy(false);
-    if (!result.ok) {
-      // Arquivo continua selecionado para reenviar; nada foi dado como salvo.
-      setError(
-        result.error.status === 0
-          ? (uploadBlockedReason(false) ?? result.error.message)
-          : result.error.message,
-      );
-      return;
-    }
-    setPendingPhoto(null);
-    setPhotoCaption('');
-    setError(null);
-    setNotice(`Foto (${photoKindLabel(photoKind).toLowerCase()}) salva no atendimento.`);
-    await loadDetail(detail.event.id);
-  }
-
-  function canvasPoint(event: React.PointerEvent<HTMLCanvasElement>) {
-    const canvas = canvasRef.current;
-    if (!canvas) return { x: 0, y: 0 };
-    const rect = canvas.getBoundingClientRect();
-    return {
-      x: ((event.clientX - rect.left) / rect.width) * canvas.width,
-      y: ((event.clientY - rect.top) / rect.height) * canvas.height,
-    };
-  }
-
-  function startDrawing(event: React.PointerEvent<HTMLCanvasElement>) {
-    event.preventDefault();
-    canvasRef.current?.setPointerCapture(event.pointerId);
-    drawingRef.current = true;
-    lastPointRef.current = canvasPoint(event);
-  }
-
-  function draw(event: React.PointerEvent<HTMLCanvasElement>) {
-    if (!drawingRef.current) return;
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext('2d');
-    if (!canvas || !ctx || !lastPointRef.current) return;
-    const point = canvasPoint(event);
-    ctx.strokeStyle = '#1b1b1d';
-    ctx.lineWidth = 3;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    ctx.moveTo(lastPointRef.current.x, lastPointRef.current.y);
-    ctx.lineTo(point.x, point.y);
-    ctx.stroke();
-    lastPointRef.current = point;
-    setHasDrawn(true);
-  }
-
-  function clearSignature() {
-    const canvas = canvasRef.current;
-    canvas?.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
-    setHasDrawn(false);
-  }
-
-  async function saveSignature() {
-    if (!detail || !canvasRef.current) return;
-    if (!signatureName.trim()) {
-      setError('Informe o nome de quem assinou antes de salvar a assinatura.');
-      return;
-    }
-    const blocked = uploadBlockedReason(navigator.onLine);
-    if (blocked) {
-      setError(blocked);
-      return;
-    }
-    const blob = await new Promise<Blob | null>((resolve) =>
-      canvasRef.current?.toBlob(resolve, 'image/png'),
-    );
-    if (!blob) {
-      setError('Não foi possível gerar a imagem da assinatura; assine de novo.');
-      return;
-    }
-    const form = new FormData();
-    form.append('signature', blob, 'assinatura.png');
-    form.append('signatureName', signatureName.trim());
-    setBusy(true);
-    const result = await apiUploadForm(
-      `/calendar/events/${detail.event.id}/field/signature/upload`,
-      form,
-    );
-    setBusy(false);
-    if (!result.ok) {
-      // Desenho continua no canvas para reenviar.
-      setError(
-        result.error.status === 0
-          ? (uploadBlockedReason(false) ?? result.error.message)
-          : result.error.message,
-      );
-      return;
-    }
-    clearSignature();
-    setError(null);
-    setNotice('Assinatura salva no atendimento.');
-    await loadDetail(detail.event.id);
-  }
-
   async function generateClientLink() {
     if (!detail) return;
     const result = await apiFetch<{ token: string; expiresAt: string }>(
@@ -424,13 +283,132 @@ export function FieldAppClient() {
     }
   }
 
+  const technicians = Array.from(
+    new Map(
+      appointments
+        .filter((item) => item.assignedTo)
+        .map((item) => [item.assignedTo!.id, item.assignedTo!]),
+    ).values(),
+  );
+  const ownReminder = reminderConfigs[0] ?? null;
+  const selectedStop = dayRoute?.stops.find((stop) => stop.id === detail?.event.id) ?? null;
+
+  function pickReminderTech(techId: string) {
+    setReminderTechId(techId);
+    const existing = reminderConfigs.find((config) => config.userId === techId);
+    setReminderEnabled(existing?.enabled ?? false);
+    setReminderLead(existing?.leadMinutes ?? 60);
+    setReminderChatId(existing?.telegramChatId ?? '');
+  }
+
+  async function saveReminderConfig() {
+    if (!reminderTechId) return;
+    setBusy(true);
+    const result = await apiFetch(`/calendar/field/reminders/configs/${reminderTechId}`, {
+      method: 'PUT',
+      body: {
+        enabled: reminderEnabled,
+        leadMinutes: reminderLead,
+        telegramChatId: reminderChatId.trim() || null,
+      },
+    });
+    setBusy(false);
+    if (!result.ok) {
+      setError(result.error.message);
+      return;
+    }
+    setNotice('Lembrete do técnico atualizado.');
+    await load();
+  }
+
+  const reminderPanel = isManager ? (
+    <section className="space-y-3">
+      <h3 className="font-semibold">Lembrete Telegram do técnico (gestor)</h3>
+      <p className="text-sm opacity-80">
+        Aviso pelo bot da Inova antes do atendimento. O técnico precisa ter conversado com o bot;
+        informe o id numérico do chat dele.
+      </p>
+      <select
+        value={reminderTechId}
+        onChange={(event) => pickReminderTech(event.target.value)}
+        className="w-full rounded-lg border border-line bg-transparent p-3 text-sm"
+        aria-label="Técnico do lembrete"
+      >
+        <option value="">Selecione o técnico…</option>
+        {technicians.map((tech) => (
+          <option key={tech.id} value={tech.id}>
+            {tech.name}
+          </option>
+        ))}
+      </select>
+      {reminderTechId ? (
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="flex min-h-11 items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={reminderEnabled}
+              onChange={(event) => setReminderEnabled(event.target.checked)}
+              className="h-5 w-5"
+            />
+            Lembrete ligado
+          </label>
+          <label className="text-sm">
+            Antecedência (min)
+            <input
+              type="number"
+              min={5}
+              max={1440}
+              value={reminderLead}
+              onChange={(event) => setReminderLead(Number(event.target.value))}
+              className="mt-1 w-full rounded-lg border border-line bg-transparent p-3"
+            />
+          </label>
+          <label className="text-sm">
+            Chat id no Telegram
+            <input
+              value={reminderChatId}
+              onChange={(event) => setReminderChatId(event.target.value)}
+              placeholder="Ex.: 123456789"
+              className="mt-1 w-full rounded-lg border border-line bg-transparent p-3"
+            />
+          </label>
+        </div>
+      ) : null}
+      <button
+        type="button"
+        className="btn-primary"
+        disabled={busy || !reminderTechId}
+        onClick={() => void saveReminderConfig()}
+      >
+        Salvar lembrete
+      </button>
+    </section>
+  ) : (
+    <section className="space-y-1">
+      <h3 className="font-semibold">Seu lembrete no Telegram</h3>
+      <p className="text-sm opacity-80">
+        {ownReminder?.enabled
+          ? `Ligado: aviso ${ownReminder.leadMinutes} min antes de cada atendimento confirmado.`
+          : 'Desligado. Peça ao gestor para ligar o seu lembrete.'}
+      </p>
+    </section>
+  );
+
+  const routePanel = dayRoute?.routeUrl ? (
+    <a
+      href={dayRoute.routeUrl}
+      target="_blank"
+      rel="noreferrer"
+      className="btn-primary inline-block"
+    >
+      Abrir rota do dia no mapa ({dayRoute.stops.length} parada
+      {dayRoute.stops.length === 1 ? '' : 's'})
+    </a>
+  ) : null;
+
   const actions = detail ? nextActions(detail.event.status) : [];
   const completeReady = detail
-    ? canComplete(detail.checklist, {
-        signatureName,
-        hasSignature: detail.execution?.hasSignature,
-        signatureWaivedReason: waivedReason,
-      })
+    ? canComplete(detail.checklist, { signatureName, signatureWaivedReason: waivedReason })
     : false;
 
   const detailPanel = detail ? (
@@ -443,6 +421,18 @@ export function FieldAppClient() {
           {detail.event.assignedTo ? ` · ${detail.event.assignedTo.name}` : ''}
         </p>
         {detail.event.address ? <p className="mt-1 text-sm">{detail.event.address}</p> : null}
+        {selectedStop?.mapsUrl ? (
+          <p className="mt-1 text-sm">
+            <a
+              href={selectedStop.mapsUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="font-medium underline"
+            >
+              Como chegar (mapa)
+            </a>
+          </p>
+        ) : null}
         {detail.event.notes ? (
           <p className="mt-1 text-sm opacity-80">{detail.event.notes}</p>
         ) : null}
@@ -486,97 +476,14 @@ export function FieldAppClient() {
       ) : null}
 
       {detail.photos.length > 0 ? (
-        <div className="space-y-2">
-          <h3 className="font-semibold">Fotos do atendimento</h3>
-          <div className="grid grid-cols-3 gap-2">
-            {detail.photos.map((photo) => (
-              <figure key={photo.id} className="space-y-1">
-                {photoUrls[photo.id] ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={photoUrls[photo.id]}
-                    alt={`Foto ${photoKindLabel(photo.kind).toLowerCase()} do atendimento`}
-                    className="aspect-square w-full rounded-lg object-cover"
-                  />
-                ) : (
-                  <div className="flex aspect-square w-full items-center justify-center rounded-lg bg-black/5 text-xs opacity-60">
-                    carregando…
-                  </div>
-                )}
-                <figcaption className="text-xs opacity-70">
-                  {photoKindLabel(photo.kind)}
-                  {photo.caption ? ` · ${photo.caption}` : ''}
-                </figcaption>
-              </figure>
-            ))}
-          </div>
-        </div>
-      ) : null}
-
-      {detail.execution?.hasSignature && signatureUrl ? (
-        <div className="space-y-1">
-          <h3 className="font-semibold">Assinatura do cliente</h3>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={signatureUrl}
-            alt={`Assinatura de ${detail.execution.signatureName ?? 'cliente'}`}
-            className="max-h-28 rounded-lg border border-line bg-white object-contain p-2"
-          />
-          <p className="text-xs opacity-70">{detail.execution.signatureName}</p>
-        </div>
+        <p className="text-sm opacity-80">
+          Fotos registradas: {detail.photos.length} (
+          {detail.photos.map((photo) => photo.kind).join(', ')})
+        </p>
       ) : null}
 
       {canExecute && actions.length > 0 ? (
         <div className="space-y-3">
-          <div className="space-y-2">
-            <h3 className="font-semibold">Foto do atendimento</h3>
-            <div className="flex gap-2" role="group" aria-label="Momento da foto">
-              {(['BEFORE', 'DURING', 'AFTER'] as FieldPhotoKind[]).map((kind) => (
-                <button
-                  key={kind}
-                  type="button"
-                  onClick={() => setPhotoKind(kind)}
-                  className={photoKind === kind ? 'btn-primary' : 'btn-ghost'}
-                >
-                  {photoKindLabel(kind)}
-                </button>
-              ))}
-            </div>
-            <label className="btn-primary flex min-h-12 cursor-pointer items-center justify-center">
-              Tirar foto / escolher da galeria
-              <input
-                type="file"
-                accept="image/*"
-                capture="environment"
-                className="hidden"
-                onChange={(event) => {
-                  setPendingPhoto(event.target.files?.[0] ?? null);
-                  setError(null);
-                }}
-              />
-            </label>
-            {pendingPhoto ? (
-              <div className="space-y-2">
-                <p className="text-sm opacity-80">
-                  Selecionada: {pendingPhoto.name} ({photoKindLabel(photoKind).toLowerCase()})
-                </p>
-                <input
-                  value={photoCaption}
-                  onChange={(event) => setPhotoCaption(event.target.value)}
-                  placeholder="Legenda (opcional)"
-                  className="w-full rounded-lg border border-line bg-transparent p-3 text-sm"
-                />
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void uploadPendingPhoto()}
-                  className="btn-primary min-h-12 w-full"
-                >
-                  Enviar foto
-                </button>
-              </div>
-            ) : null}
-          </div>
           <textarea
             value={notes}
             onChange={(event) => setNotes(event.target.value)}
@@ -591,57 +498,18 @@ export function FieldAppClient() {
             className="w-full rounded-lg border border-line bg-transparent p-3 text-sm"
           />
           {actions.includes('COMPLETED') ? (
-            <div className="space-y-2">
-              <h3 className="font-semibold">Assinatura do cliente</h3>
+            <div className="grid gap-3 sm:grid-cols-2">
               <input
                 value={signatureName}
                 onChange={(event) => setSignatureName(event.target.value)}
                 placeholder="Nome de quem assinou (cliente)"
-                className="w-full rounded-lg border border-line bg-transparent p-3 text-sm"
+                className="rounded-lg border border-line bg-transparent p-3 text-sm"
               />
-              <canvas
-                ref={canvasRef}
-                width={600}
-                height={220}
-                aria-label="Área para o cliente assinar com o dedo"
-                className="h-44 w-full touch-none rounded-lg border border-line bg-white"
-                onPointerDown={startDrawing}
-                onPointerMove={draw}
-                onPointerUp={() => {
-                  drawingRef.current = false;
-                }}
-                onPointerCancel={() => {
-                  drawingRef.current = false;
-                }}
-              />
-              <p className="text-xs opacity-70">
-                {detail.execution?.hasSignature
-                  ? 'Assinatura já salva. Assinar de novo substitui a anterior.'
-                  : 'Peça para o cliente assinar com o dedo na área branca e toque em salvar.'}
-              </p>
-              <div className="flex gap-3">
-                <button
-                  type="button"
-                  disabled={busy || !hasDrawn}
-                  onClick={() => void saveSignature()}
-                  className="btn-primary min-h-12 flex-1"
-                >
-                  Salvar assinatura
-                </button>
-                <button
-                  type="button"
-                  disabled={busy || !hasDrawn}
-                  onClick={clearSignature}
-                  className="btn-ghost min-h-12"
-                >
-                  Limpar
-                </button>
-              </div>
               <input
                 value={waivedReason}
                 onChange={(event) => setWaivedReason(event.target.value)}
                 placeholder="Ou justificativa de ausência do cliente"
-                className="w-full rounded-lg border border-line bg-transparent p-3 text-sm"
+                className="rounded-lg border border-line bg-transparent p-3 text-sm"
               />
             </div>
           ) : null}
@@ -672,8 +540,7 @@ export function FieldAppClient() {
           </div>
           {actions.includes('COMPLETED') && !completeReady ? (
             <p className="text-sm opacity-80">
-              Para concluir: checklist obrigatório completo e assinatura desenhada salva (com nome)
-              ou justificativa.
+              Para concluir: checklist obrigatório completo e assinatura ou justificativa.
             </p>
           ) : null}
         </div>
@@ -772,6 +639,8 @@ export function FieldAppClient() {
         {ordered.length === 0 ? (
           <p className="text-sm opacity-70">Nenhum atendimento nos próximos 7 dias.</p>
         ) : null}
+        {routePanel}
+        <div className="rounded-2xl bg-white p-5">{reminderPanel}</div>
         <div className="rounded-2xl bg-white p-5">{detailPanel}</div>
       </div>
     );
@@ -795,6 +664,8 @@ export function FieldAppClient() {
           </div>
         ))}
       </section>
+      {routePanel}
+      <section className="card-panel">{reminderPanel}</section>
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="card-panel overflow-x-auto">
           <table className="w-full text-left text-sm">

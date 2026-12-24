@@ -349,6 +349,8 @@ model Tenant {
   slaPauses               SlaPause[]
   slaEvents               SlaEvent[]
   slaProtocolSequences    SlaProtocolSequence[]
+  fieldReminderConfigs    FieldReminderConfig[]
+  fieldReminderDeliveries FieldReminderDelivery[]
 
   @@map("tenants")
 }
@@ -377,6 +379,8 @@ model User {
   createdCalendarEvents  CalendarEvent[] @relation("CalendarEventCreatedBy")
   updatedCalendarEvents  CalendarEvent[] @relation("CalendarEventUpdatedBy")
   auditLogs              AuditLog[]
+  fieldReminderConfigs   FieldReminderConfig[]
+  fieldReminderDeliveries FieldReminderDelivery[]
 
   createdCompanies      Company[]           @relation("CompanyCreatedBy")
   updatedCompanies      Company[]           @relation("CompanyUpdatedBy")
@@ -795,6 +799,7 @@ model CalendarEvent {
   serviceOrders ServiceOrder[]
   fieldExecution FieldExecution?
   fieldClientLinks FieldClientLink[]
+  fieldReminderDeliveries FieldReminderDelivery[]
 
   @@unique([tenantId, provider, externalId])
   @@index([tenantId])
@@ -1542,4 +1547,63 @@ model SlaProtocolSequence {
   @@unique([tenantId, dayKey])
   @@index([tenantId])
   @@map("sla_protocol_sequences")
+}
+
+/// Spec 043 — lembrete Telegram do técnico: configuração por técnico do
+/// tenant. Só gestor configura (regra no backend); antecedência em minutos.
+enum FieldReminderDeliveryStatus {
+  PENDING
+  SENT
+  FAILED
+  SKIPPED
+}
+
+model FieldReminderConfig {
+  id             String   @id @default(cuid())
+  tenantId       String   @map("tenant_id")
+  userId         String   @map("user_id")
+  enabled        Boolean  @default(false)
+  leadMinutes    Int      @default(60) @map("lead_minutes")
+  /// Destino do técnico no Telegram (id numérico do chat). Sem ele o
+  /// lembrete é SKIPPED auditado — nunca cai no chat de outro aviso.
+  telegramChatId String?  @map("telegram_chat_id")
+  updatedById    String?  @map("updated_by_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, userId])
+  @@index([tenantId])
+  @@map("field_reminder_configs")
+}
+
+/// Spec 043 — uma linha por lembrete devido: idempotência e auditoria do
+/// envio. A unicidade inclui o horário snapshot do atendimento, então
+/// reagendar gera um lembrete novo e repetir o cron não duplica.
+model FieldReminderDelivery {
+  id              String                      @id @default(cuid())
+  tenantId        String                      @map("tenant_id")
+  calendarEventId String                      @map("calendar_event_id")
+  userId          String                      @map("user_id")
+  leadMinutes     Int                         @map("lead_minutes")
+  eventStartsAt   DateTime                    @map("event_starts_at")
+  scheduledFor    DateTime                    @map("scheduled_for")
+  status          FieldReminderDeliveryStatus @default(PENDING)
+  attempts        Int                         @default(0)
+  sentAt          DateTime?                   @map("sent_at")
+  lastError       String?                     @map("last_error")
+  createdAt       DateTime                    @default(now()) @map("created_at")
+  updatedAt       DateTime                    @updatedAt @map("updated_at")
+
+  tenant        Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  calendarEvent CalendarEvent @relation(fields: [calendarEventId], references: [id], onDelete: Cascade)
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, calendarEventId, userId, leadMinutes, eventStartsAt])
+  @@index([tenantId])
+  @@index([tenantId, userId, scheduledFor])
+  @@index([tenantId, status, scheduledFor])
+  @@map("field_reminder_deliveries")
 }

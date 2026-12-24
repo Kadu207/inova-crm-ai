@@ -1,0 +1,70 @@
+# PWA do técnico — slatec.inovatitech.com.br (spec 043)
+
+O app do técnico vira PWA instalável ("Inova Técnico") em dois endereços:
+
+- **https://slatec.inovatitech.com.br/** — endereço oficial do técnico.
+  A raiz abre direto o app do técnico (middleware por host). **Este
+  subdomínio ainda precisa ser criado por Carlos** (checklist abaixo);
+  este documento não afirma que ele já existe.
+- **https://crm.inovatitech.com.br/app-tecnico** — continua funcionando e
+  já é instalável a partir daí, sem depender do DNS novo.
+
+`app.inovatitech.com.br` é outro projeto (PWA de agenda) e não é usado
+aqui. O manifest é gerado por host (`/app-tecnico/manifest.webmanifest`):
+no slatec `start_url`/`scope` = `/`; no CRM `start_url` =
+`/app-tecnico` com `scope` = `/` (login dentro do app instalado).
+
+Service worker (`/tecnico-sw.js`): cacheia só casca estática pública
+(assets com hash, ícones, manifest). **Nunca** cacheia API, login nem
+dado de cliente; sem rede, navegação mostra página offline estática.
+
+## Checklist para Carlos criar o slatec (depois do merge/deploy desta spec)
+
+1. **DNS + túnel** (mesmo padrão dos outros hosts `*-crm`, Cloudflare
+   Tunnel apontando para o frontend em `127.0.0.1:9400`):
+   - Pelo painel: Zero Trust → Networks → Tunnels → túnel do CRM →
+     Public Hostname → Add: Subdomain `slatec`, Domain
+     `inovatitech.com.br`, Service `http://127.0.0.1:9400`. O painel cria
+     o registro DNS (CNAME para o túnel, proxied) sozinho.
+   - Ou pelo arquivo de ingress da VPS (`/etc/cloudflared/config.yml`),
+     adicionando **antes** do catch-all 404 (exemplo já atualizado em
+     `infrastructure/cloudflare-tunnel-ingress.example.yml`):
+     ```yaml
+     - hostname: slatec.inovatitech.com.br
+       service: http://127.0.0.1:9400
+     ```
+     e criando o DNS com `cloudflared tunnel route dns <nome-do-tunel> slatec.inovatitech.com.br`,
+     depois reiniciando o `cloudflared`.
+   - Conferir: `https://slatec.inovatitech.com.br/` abre a tela do app do
+     técnico (pede login se não houver sessão) e
+     `https://slatec.inovatitech.com.br/app-tecnico/manifest.webmanifest`
+     responde com `"start_url": "/"`.
+2. **CORS da API**: o navegador no slatec chama `api-crm` de outra origem,
+   então adicionar `https://slatec.inovatitech.com.br` à variável
+   `CORS_ORIGINS` no `.env` da VPS (mantendo as origens atuais), ex.:
+   `CORS_ORIGINS=https://crm.inovatitech.com.br,https://slatec.inovatitech.com.br`
+   e recriar só a API no deploy (sempre com os dois arquivos de compose,
+   `--profile apps`, `--no-deps` e imagem CI explícita — regra do
+   overlay). Sem isso o login no slatec falha no navegador.
+3. **Link do lembrete** (opcional): `FIELD_APP_URL=https://slatec.inovatitech.com.br/`
+   no `.env` da VPS para a mensagem do Telegram apontar para o slatec.
+   Sem a variável, o lembrete usa `https://crm.inovatitech.com.br/app-tecnico`.
+4. **Instalar no celular**: abrir o slatec no Chrome/Android ou
+   Safari/iPhone → menu → "Adicionar à tela inicial"/"Instalar app".
+   Ícone "Técnico" abre em tela cheia, direto na rota do dia.
+
+## Rota do dia e lembretes (resumo operacional)
+
+- **Rota**: botão "Abrir rota do dia no mapa" e "Como chegar" por
+  atendimento. Links montados no backend a partir dos endereços; sem
+  rastreamento e sem pedir localização — o app de mapas usa a posição
+  atual só se o técnico autorizar lá. Atendimento sem endereço fica fora
+  da rota completa.
+- **Lembrete Telegram**: gestor configura por técnico no layout B do app
+  (ligar, antecedência em minutos, id numérico do chat do técnico com o
+  bot @InovaCRMAtendimentoBot — o técnico precisa ter iniciado conversa
+  com o bot). Cron a cada 5 min envia uma vez por atendimento
+  (idempotente, auditado em `field_reminder_deliveries` + `audit_logs`).
+  Sem chat id ou sem `TELEGRAM_BOT_TOKEN` no ambiente, o lembrete fica
+  `SKIPPED` auditado e nada é enviado para destino errado. Nenhum secret
+  novo: é o mesmo token já usado nos avisos de agendamento/SLA.

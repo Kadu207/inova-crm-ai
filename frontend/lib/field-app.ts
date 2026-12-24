@@ -21,16 +21,6 @@ export type FieldAppointment = {
   fieldExecution?: { id: string } | null;
 };
 
-export type FieldPhotoKind = 'BEFORE' | 'DURING' | 'AFTER';
-
-export type FieldPhoto = {
-  id: string;
-  kind: string;
-  caption?: string | null;
-  createdAt: string;
-  downloadPath: string;
-};
-
 export type FieldChecklistItem = {
   id: string;
   label: string;
@@ -116,47 +106,15 @@ export function routeOrder(list: FieldAppointment[]): FieldAppointment[] {
  * Espelho de UX da regra do backend: concluir exige checklist obrigatório
  * completo e assinatura ou justificativa. O backend continua recusando.
  */
-export type SignatureState = {
-  signatureName?: string;
-  /** Assinatura desenhada já salva no backend (hasSignature do detalhe). */
-  hasSignature?: boolean;
-  signatureWaivedReason?: string;
-};
-
-/**
- * Espelho de UX: assinatura pronta = nome + desenho salvo no backend,
- * ou justificativa de ausência. Nome sozinho não conclui (backend recusa).
- */
-export function signatureReady(signature: SignatureState): boolean {
-  if (signature.signatureWaivedReason?.trim()) return true;
-  return Boolean(signature.signatureName?.trim() && signature.hasSignature);
-}
-
-export function canComplete(checklist: FieldChecklistItem[], signature: SignatureState): boolean {
+export function canComplete(
+  checklist: FieldChecklistItem[],
+  signature: { signatureName?: string; signatureWaivedReason?: string },
+): boolean {
   const checklistOk = checklist.every((item) => !item.required || item.done);
-  return checklistOk && signatureReady(signature);
-}
-
-const PHOTO_KIND_LABEL: Record<string, string> = {
-  BEFORE: 'Antes',
-  DURING: 'Durante',
-  AFTER: 'Depois',
-};
-
-export function photoKindLabel(kind: string): string {
-  return PHOTO_KIND_LABEL[kind] ?? kind;
-}
-
-/**
- * Offline honesto: foto/assinatura (arquivo) não entram na fila local de
- * transições. Sem rede o envio é bloqueado com aviso e o desenho/arquivo
- * fica na tela para reenviar — nada é dado como salvo sem o backend.
- */
-export function uploadBlockedReason(online: boolean): string | null {
-  return online
-    ? null
-    : 'Sem conexão: foto e assinatura precisam de rede para salvar. ' +
-        'O desenho/arquivo fica nesta tela; reenvie quando a conexão voltar.';
+  const signatureOk = Boolean(
+    signature.signatureName?.trim() || signature.signatureWaivedReason?.trim(),
+  );
+  return checklistOk && signatureOk;
 }
 
 export function enqueueOffline(
@@ -206,3 +164,31 @@ export function isSameDay(a: Date, b: Date): boolean {
     a.getDate() === b.getDate()
   );
 }
+
+/** Spec 043 — rota do dia montada no backend; frontend só apresenta links. */
+export type FieldRouteStop = {
+  id: string;
+  title: string;
+  startsAt: string;
+  endsAt: string;
+  status: string;
+  address?: string | null;
+  mapsUrl: string | null;
+};
+
+export type FieldDayRoute = {
+  date: string;
+  technicianId: string;
+  stops: FieldRouteStop[];
+  routeUrl: string | null;
+};
+
+/** Spec 043 — config do lembrete Telegram (só gestor altera; backend valida). */
+export type FieldReminderConfig = {
+  id: string;
+  userId: string;
+  enabled: boolean;
+  leadMinutes: number;
+  telegramChatId?: string | null;
+  user?: { id: string; name: string; role: string } | null;
+};

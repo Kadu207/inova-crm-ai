@@ -10,6 +10,11 @@ ingress:
   - hostname: crm.inovatitech.com.br
     service: http://127.0.0.1:9400
 
+  # PWA do técnico — slatec.inovatitech.com.br (spec 043; mesmo frontend,
+  # a raiz abre /app-tecnico via middleware por host)
+  - hostname: slatec.inovatitech.com.br
+    service: http://127.0.0.1:9400
+
   # API NestJS — api-crm.inovatitech.com.br
   - hostname: api-crm.inovatitech.com.br
     service: http://127.0.0.1:9401
