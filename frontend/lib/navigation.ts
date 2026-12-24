@@ -66,7 +66,7 @@ export const NAV_ITEMS: NavItem[] = [
     label: 'App do técnico',
     group: 'Operação',
     icon: 'wrench',
-    roles: ['ADMIN', 'MANAGER', 'SUPPORT'],
+    roles: ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'SUPPORT'],
   },
   { href: '/tarefas', label: 'Tarefas', group: 'Operação', icon: 'check' },
   { href: '/produtos', label: 'Produtos', group: 'Catálogo', icon: 'box' },

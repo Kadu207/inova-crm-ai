@@ -70,6 +70,39 @@ describe('acesso negado nas rotas de campo (spec 038)', () => {
     );
   });
 
+  it('matriz ADMIN/MANAGER/SUPPORT: os três acessam agenda e execução', () => {
+    for (const role of [UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPPORT]) {
+      expect(guard.canActivate(contextFor(proto.list, role))).toBe(true);
+      expect(guard.canActivate(contextFor(proto.get, role))).toBe(true);
+    }
+  });
+
+  it('MANAGER não marca checklist, não assina e não revoga link de execução alheia', () => {
+    for (const handler of [proto.markChecklistItem, proto.setSignature]) {
+      expect(() => guard.canActivate(contextFor(handler, UserRole.MANAGER))).toThrow(
+        ForbiddenException,
+      );
+    }
+    expect(guard.canActivate(contextFor(proto.revokeClientLinks, UserRole.MANAGER))).toBe(true);
+    expect(guard.canActivate(contextFor(proto.createClientLink, UserRole.MANAGER))).toBe(true);
+  });
+
+  it('SUPER_ADMIN acessa todas as rotas de campo (alinhado ao menu)', () => {
+    for (const handler of [
+      proto.list,
+      proto.get,
+      proto.transition,
+      proto.defineChecklist,
+      proto.markChecklistItem,
+      proto.addPhoto,
+      proto.setSignature,
+      proto.createClientLink,
+      proto.revokeClientLinks,
+    ]) {
+      expect(guard.canActivate(contextFor(handler, UserRole.SUPER_ADMIN))).toBe(true);
+    }
+  });
+
   it('técnico opera o próprio campo; admin também', () => {
     for (const handler of [proto.list, proto.get, proto.transition, proto.addPhoto]) {
       expect(guard.canActivate(contextFor(handler, UserRole.SUPPORT))).toBe(true);

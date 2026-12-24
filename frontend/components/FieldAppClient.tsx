@@ -14,6 +14,8 @@ import { apiFetch } from '@/lib/api';
 import { getSession } from '@/lib/auth';
 import {
   canComplete,
+  canExecuteField,
+  isFieldManager,
   defaultLayoutForRole,
   enqueueOffline,
   formatDay,
@@ -68,7 +70,9 @@ function saveQueue(queue: OfflineTransition[]) {
 
 export function FieldAppClient() {
   const role = getSession()?.role ?? null;
-  const isManager = role === 'ADMIN' || role === 'MANAGER';
+  // Espelho de UX da matriz do backend: gestor gere, técnico executa.
+  const isManager = isFieldManager(role);
+  const canExecute = canExecuteField(role);
   const [layout, setLayout] = useState<FieldLayout>(() => defaultLayoutForRole(role));
   const [appointments, setAppointments] = useState<FieldAppointment[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -282,7 +286,7 @@ export function FieldAppClient() {
               <input
                 type="checkbox"
                 checked={item.done}
-                disabled={busy || !actions.length}
+                disabled={busy || !canExecute || !actions.length}
                 onChange={() => void toggleChecklist(item)}
                 className="h-5 w-5"
               />
@@ -318,7 +322,7 @@ export function FieldAppClient() {
         </p>
       ) : null}
 
-      {actions.length > 0 ? (
+      {canExecute && actions.length > 0 ? (
         <div className="space-y-3">
           <textarea
             value={notes}
