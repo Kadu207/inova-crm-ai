@@ -327,14 +327,11 @@ export class CalendarService {
     // on the same connection — the documented pattern for public flows.
     return this.prisma.withTenant(tenant.id, async (tx) => {
       const config = await this.getAvailabilityConfig(tenant.id, tx);
-      let technicianIds = config.technicianIds;
-      if (technicianIds.length === 0) {
-        const users = await tx.user.findMany({
-          where: { tenantId: tenant.id },
-          select: { id: true },
-        });
-        technicianIds = users.map((user) => user.id);
-      }
+      // Fail-closed: capacity is exactly the configured participating
+      // technicians. With none configured, no slot is offered; never fall
+      // back to every tenant user (any role, active or not), otherwise
+      // creating a non-technician user would silently inflate capacity.
+      const technicianIds = config.technicianIds;
       const now = new Date();
       const horizonEnd = new Date(now.getTime() + (config.horizonDays + 1) * 24 * 60 * 60_000);
       const events = await tx.calendarEvent.findMany({
@@ -540,14 +537,9 @@ export class CalendarService {
 
       // Revalidate the slot against the live public grid (window,
       // min notice, horizon, occupation with travel buffer).
-      let technicianIds = config.technicianIds;
-      if (technicianIds.length === 0) {
-        const users = await tx.user.findMany({
-          where: { tenantId: tenant.id },
-          select: { id: true },
-        });
-        technicianIds = users.map((user) => user.id);
-      }
+      // Same fail-closed rule as publicAvailability: only configured
+      // participating technicians count as capacity.
+      const technicianIds = config.technicianIds;
       const events = await tx.calendarEvent.findMany({
         where: {
           tenantId: tenant.id,
