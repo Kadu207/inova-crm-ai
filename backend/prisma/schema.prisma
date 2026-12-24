@@ -106,10 +106,65 @@ enum ConversationStatus {
 
 enum ProposalStatus {
   DRAFT
+  PENDING_APPROVAL
+  APPROVED
   SENT
   ACCEPTED
   REJECTED
   EXPIRED
+  CANCELLED
+}
+
+enum ProposalItemKind {
+  EQUIPMENT
+  SERVICE
+  OPTIONAL
+}
+
+enum ServiceOrderStatus {
+  OPEN
+  SCHEDULED
+  IN_PROGRESS
+  WAITING_PART
+  WAITING_APPROVAL
+  COMPLETED
+  DELIVERED
+  CANCELLED
+}
+
+enum ServiceOrderType {
+  INSTALLATION
+  CORRECTIVE_MAINTENANCE
+  PREVENTIVE_MAINTENANCE
+  TECHNICAL_VISIT
+  MONTHLY_CONTRACT
+  WARRANTY
+  OTHER
+}
+
+enum ServiceOrderLocation {
+  CLIENT_SITE
+  LAB
+  REMOTE
+}
+
+enum ServiceOrderItemKind {
+  SERVICE
+  MATERIAL
+  EQUIPMENT
+}
+
+enum ServiceOrderEntryStatus {
+  COMPLETED
+  PENDING
+  WAITING_PART
+  WAITING_APPROVAL
+  RETURN
+}
+
+enum DocumentSequenceKind {
+  PROPOSAL
+  SERVICE_ORDER
 }
 
 enum ContractStatus {
@@ -198,32 +253,37 @@ model Tenant {
   maxStorageMb     Int? @map("max_storage_mb")
   maxAiRequestsDay Int? @map("max_ai_requests_day")
 
-  users                   User[]
-  refreshTokens           RefreshToken[]
-  companies               Company[]
-  contacts                Contact[]
-  leads                   Lead[]
-  pipelines               Pipeline[]
-  opportunities           Opportunity[]
-  tasks                   Task[]
-  products                Product[]
-  services                Service[]
-  conversations           Conversation[]
-  conversationMessages    ConversationMessage[]
-  aiSuggestions           AiSuggestion[]
-  calendarEvents          CalendarEvent[]
-  calendarAccounts        CalendarAccount[]
-  auditLogs               AuditLog[]
-  proposals               Proposal[]
-  contracts               Contract[]
-  invoices                Invoice[]
-  payments                Payment[]
-  outboxEvents            OutboxEvent[]
-  tenantConfigs           TenantConfig[]
-  webhookSubscriptions    WebhookSubscription[]
-  bulkJobs                BulkJob[]
-  customFieldDefinitions  CustomFieldDefinition[]
-  blueprintTransitions    BlueprintTransition[]
+  users                  User[]
+  refreshTokens          RefreshToken[]
+  companies              Company[]
+  contacts               Contact[]
+  leads                  Lead[]
+  pipelines              Pipeline[]
+  opportunities          Opportunity[]
+  tasks                  Task[]
+  products               Product[]
+  services               Service[]
+  conversations          Conversation[]
+  conversationMessages   ConversationMessage[]
+  aiSuggestions          AiSuggestion[]
+  calendarEvents         CalendarEvent[]
+  calendarAccounts       CalendarAccount[]
+  auditLogs              AuditLog[]
+  proposals              Proposal[]
+  proposalItems          ProposalItem[]
+  serviceOrders          ServiceOrder[]
+  serviceOrderItems      ServiceOrderItem[]
+  serviceOrderEntries    ServiceOrderEntry[]
+  documentSequences      DocumentSequence[]
+  contracts              Contract[]
+  invoices               Invoice[]
+  payments               Payment[]
+  outboxEvents           OutboxEvent[]
+  tenantConfigs          TenantConfig[]
+  webhookSubscriptions   WebhookSubscription[]
+  bulkJobs               BulkJob[]
+  customFieldDefinitions CustomFieldDefinition[]
+  blueprintTransitions   BlueprintTransition[]
   fieldExecutions         FieldExecution[]
   fieldChecklistItems     FieldChecklistItem[]
   fieldPhotos             FieldPhoto[]
@@ -234,45 +294,52 @@ model Tenant {
 }
 
 model User {
-  id           String   @id @default(cuid())
-  tenantId     String   @map("tenant_id")
-  email        String
-  passwordHash String   @map("password_hash")
-  role         UserRole @default(SALES)
-  name         String
-  isActive     Boolean  @default(true) @map("is_active")
-  tokenVersion Int      @default(0) @map("token_version")
-  failedLoginAttempts Int @default(0) @map("failed_login_attempts")
-  lockedUntil  DateTime? @map("locked_until")
-  createdAt    DateTime @default(now()) @map("created_at")
-  updatedAt    DateTime @updatedAt @map("updated_at")
+  id                  String    @id @default(cuid())
+  tenantId            String    @map("tenant_id")
+  email               String
+  passwordHash        String    @map("password_hash")
+  role                UserRole  @default(SALES)
+  name                String
+  isActive            Boolean   @default(true) @map("is_active")
+  tokenVersion        Int       @default(0) @map("token_version")
+  failedLoginAttempts Int       @default(0) @map("failed_login_attempts")
+  lockedUntil         DateTime? @map("locked_until")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   refreshTokens RefreshToken[]
 
-  assignedLeads         Lead[]         @relation("LeadAssignee")
-  assignedOpportunities Opportunity[]  @relation("OpportunityAssignee")
-  assignedTasks         Task[]         @relation("TaskAssignee")
+  assignedLeads          Lead[]          @relation("LeadAssignee")
+  assignedOpportunities  Opportunity[]   @relation("OpportunityAssignee")
+  assignedTasks          Task[]          @relation("TaskAssignee")
   assignedCalendarEvents CalendarEvent[] @relation("CalendarEventAssignee")
   createdCalendarEvents  CalendarEvent[] @relation("CalendarEventCreatedBy")
   updatedCalendarEvents  CalendarEvent[] @relation("CalendarEventUpdatedBy")
-  auditLogs             AuditLog[]
+  auditLogs              AuditLog[]
 
-  createdCompanies      Company[]      @relation("CompanyCreatedBy")
-  updatedCompanies      Company[]      @relation("CompanyUpdatedBy")
-  createdContacts       Contact[]      @relation("ContactCreatedBy")
-  updatedContacts       Contact[]      @relation("ContactUpdatedBy")
-  createdLeads          Lead[]         @relation("LeadCreatedBy")
-  updatedLeads          Lead[]         @relation("LeadUpdatedBy")
-  createdOpportunities  Opportunity[]  @relation("OpportunityCreatedBy")
-  updatedOpportunities  Opportunity[]  @relation("OpportunityUpdatedBy")
-  createdTasks          Task[]         @relation("TaskCreatedBy")
-  updatedTasks          Task[]         @relation("TaskUpdatedBy")
-  createdProducts       Product[]      @relation("ProductCreatedBy")
-  updatedProducts       Product[]      @relation("ProductUpdatedBy")
-  createdServices       Service[]      @relation("ServiceCreatedBy")
-  updatedServices       Service[]      @relation("ServiceUpdatedBy")
-  createdBulkJobs       BulkJob[]      @relation("BulkJobCreatedBy")
+  createdCompanies      Company[]           @relation("CompanyCreatedBy")
+  updatedCompanies      Company[]           @relation("CompanyUpdatedBy")
+  createdContacts       Contact[]           @relation("ContactCreatedBy")
+  updatedContacts       Contact[]           @relation("ContactUpdatedBy")
+  createdLeads          Lead[]              @relation("LeadCreatedBy")
+  updatedLeads          Lead[]              @relation("LeadUpdatedBy")
+  createdOpportunities  Opportunity[]       @relation("OpportunityCreatedBy")
+  updatedOpportunities  Opportunity[]       @relation("OpportunityUpdatedBy")
+  createdTasks          Task[]              @relation("TaskCreatedBy")
+  updatedTasks          Task[]              @relation("TaskUpdatedBy")
+  createdProducts       Product[]           @relation("ProductCreatedBy")
+  updatedProducts       Product[]           @relation("ProductUpdatedBy")
+  createdServices       Service[]           @relation("ServiceCreatedBy")
+  updatedServices       Service[]           @relation("ServiceUpdatedBy")
+  createdBulkJobs       BulkJob[]           @relation("BulkJobCreatedBy")
+  createdProposals      Proposal[]          @relation("ProposalCreatedBy")
+  updatedProposals      Proposal[]          @relation("ProposalUpdatedBy")
+  approvedProposals     Proposal[]          @relation("ProposalApprovedBy")
+  assignedServiceOrders ServiceOrder[]      @relation("ServiceOrderAssignee")
+  createdServiceOrders  ServiceOrder[]      @relation("ServiceOrderCreatedBy")
+  updatedServiceOrders  ServiceOrder[]      @relation("ServiceOrderUpdatedBy")
+  serviceOrderEntries   ServiceOrderEntry[] @relation("ServiceOrderEntryTechnician")
 
   @@unique([tenantId, email])
   @@index([tenantId])
@@ -329,14 +396,15 @@ model Company {
   updatedAt   DateTime  @updatedAt @map("updated_at")
   deletedAt   DateTime? @map("deleted_at")
 
-  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  createdBy User?      @relation("CompanyCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
-  updatedBy User?      @relation("CompanyUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
-  contacts  Contact[]
-  leads     Lead[]
-  proposals Proposal[]
-  contracts Contract[]
-  invoices  Invoice[]
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdBy     User?          @relation("CompanyCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy     User?          @relation("CompanyUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  contacts      Contact[]
+  leads         Lead[]
+  proposals     Proposal[]
+  serviceOrders ServiceOrder[]
+  contracts     Contract[]
+  invoices      Invoice[]
 
   @@index([tenantId])
   @@index([tenantId, deletedAt])
@@ -371,6 +439,8 @@ model Contact {
   leads         Lead[]
   opportunities Opportunity[]
   conversations Conversation[]
+  proposals     Proposal[]
+  serviceOrders ServiceOrder[]
 
   @@index([tenantId])
   @@index([tenantId, email])
@@ -398,15 +468,17 @@ model Lead {
   updatedAt    DateTime   @updatedAt @map("updated_at")
   deletedAt    DateTime?  @map("deleted_at")
 
-  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  contact       Contact?       @relation(fields: [contactId], references: [id], onDelete: SetNull)
-  company       Company?       @relation(fields: [companyId], references: [id], onDelete: SetNull)
-  assignedTo    User?          @relation("LeadAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
-  createdBy     User?          @relation("LeadCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
-  updatedBy     User?          @relation("LeadUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  contact        Contact?        @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  company        Company?        @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  assignedTo     User?           @relation("LeadAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  createdBy      User?           @relation("LeadCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy      User?           @relation("LeadUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
   opportunities  Opportunity[]
   conversations  Conversation[]
   calendarEvents CalendarEvent[]
+  proposals      Proposal[]
+  serviceOrders  ServiceOrder[]
 
   @@index([tenantId])
   @@index([tenantId, status])
@@ -423,7 +495,7 @@ model Pipeline {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  tenant        Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant               Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   stages               PipelineStage[]
   opportunities        Opportunity[]
   blueprintTransitions BlueprintTransition[]
@@ -433,19 +505,19 @@ model Pipeline {
 }
 
 model PipelineStage {
-  id         String   @id @default(cuid())
-  tenantId   String   @map("tenant_id")
-  pipelineId String   @map("pipeline_id")
-  name       String
-  order      Int
-  probability Int     @default(0)
-  createdAt  DateTime @default(now()) @map("created_at")
-  updatedAt  DateTime @updatedAt @map("updated_at")
+  id          String   @id @default(cuid())
+  tenantId    String   @map("tenant_id")
+  pipelineId  String   @map("pipeline_id")
+  name        String
+  order       Int
+  probability Int      @default(0)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
 
-  pipeline             Pipeline              @relation(fields: [pipelineId], references: [id], onDelete: Cascade)
-  opportunities        Opportunity[]
-  transitionsFrom      BlueprintTransition[] @relation("BlueprintFromStage")
-  transitionsTo        BlueprintTransition[] @relation("BlueprintToStage")
+  pipeline        Pipeline              @relation(fields: [pipelineId], references: [id], onDelete: Cascade)
+  opportunities   Opportunity[]
+  transitionsFrom BlueprintTransition[] @relation("BlueprintFromStage")
+  transitionsTo   BlueprintTransition[] @relation("BlueprintToStage")
 
   @@index([tenantId])
   @@index([pipelineId])
@@ -463,8 +535,8 @@ model BlueprintTransition {
   createdAt         DateTime @default(now()) @map("created_at")
   updatedAt         DateTime @updatedAt @map("updated_at")
 
-  tenant   Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  pipeline Pipeline      @relation(fields: [pipelineId], references: [id], onDelete: Cascade)
+  tenant    Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  pipeline  Pipeline      @relation(fields: [pipelineId], references: [id], onDelete: Cascade)
   fromStage PipelineStage @relation("BlueprintFromStage", fields: [fromStageId], references: [id], onDelete: Cascade)
   toStage   PipelineStage @relation("BlueprintToStage", fields: [toStageId], references: [id], onDelete: Cascade)
 
@@ -528,11 +600,11 @@ model Task {
   updatedAt     DateTime     @updatedAt @map("updated_at")
   deletedAt     DateTime?    @map("deleted_at")
 
-  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  opportunity Opportunity? @relation(fields: [opportunityId], references: [id], onDelete: SetNull)
-  assignedTo  User?        @relation("TaskAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
-  createdBy   User?        @relation("TaskCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
-  updatedBy   User?        @relation("TaskUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  opportunity    Opportunity?    @relation(fields: [opportunityId], references: [id], onDelete: SetNull)
+  assignedTo     User?           @relation("TaskAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  createdBy      User?           @relation("TaskCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy      User?           @relation("TaskUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
   calendarEvents CalendarEvent[]
 
   @@index([tenantId])
@@ -555,9 +627,10 @@ model Product {
   updatedAt   DateTime  @updatedAt @map("updated_at")
   deletedAt   DateTime? @map("deleted_at")
 
-  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  createdBy User?  @relation("ProductCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
-  updatedBy User?  @relation("ProductUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdBy     User?          @relation("ProductCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy     User?          @relation("ProductUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  proposalItems ProposalItem[]
 
   @@index([tenantId])
   @@index([tenantId, deletedAt])
@@ -578,9 +651,10 @@ model Service {
   updatedAt   DateTime  @updatedAt @map("updated_at")
   deletedAt   DateTime? @map("deleted_at")
 
-  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  createdBy User?  @relation("ServiceCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
-  updatedBy User?  @relation("ServiceUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdBy     User?          @relation("ServiceCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy     User?          @relation("ServiceUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  proposalItems ProposalItem[]
 
   @@index([tenantId])
   @@index([tenantId, deletedAt])
@@ -588,23 +662,23 @@ model Service {
 }
 
 model Conversation {
-  id               String             @id @default(cuid())
-  tenantId         String             @map("tenant_id")
-  contactId        String?            @map("contact_id")
-  leadId           String?            @map("lead_id")
-  chatwootId       Int?               @map("chatwoot_id")
-  chatwootAccountId Int?              @map("chatwoot_account_id")
-  status           ConversationStatus @default(OPEN)
-  channel          String?
-  isGroup          Boolean            @default(false) @map("is_group")
-  title            String?
-  lastMessageAt    DateTime?          @map("last_message_at")
-  createdAt        DateTime           @default(now()) @map("created_at")
-  updatedAt        DateTime           @updatedAt @map("updated_at")
+  id                String             @id @default(cuid())
+  tenantId          String             @map("tenant_id")
+  contactId         String?            @map("contact_id")
+  leadId            String?            @map("lead_id")
+  chatwootId        Int?               @map("chatwoot_id")
+  chatwootAccountId Int?               @map("chatwoot_account_id")
+  status            ConversationStatus @default(OPEN)
+  channel           String?
+  isGroup           Boolean            @default(false) @map("is_group")
+  title             String?
+  lastMessageAt     DateTime?          @map("last_message_at")
+  createdAt         DateTime           @default(now()) @map("created_at")
+  updatedAt         DateTime           @updatedAt @map("updated_at")
 
-  tenant      Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  contact     Contact?               @relation(fields: [contactId], references: [id], onDelete: SetNull)
-  lead        Lead?                  @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  tenant         Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  contact        Contact?              @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  lead           Lead?                 @relation(fields: [leadId], references: [id], onDelete: SetNull)
   messages       ConversationMessage[]
   suggestions    AiSuggestion[]
   calendarEvents CalendarEvent[]
@@ -619,45 +693,46 @@ model Conversation {
 
 /// Spec 036/037 — native agenda + external calendar mirror
 model CalendarEvent {
-  id             String              @id @default(cuid())
-  tenantId       String              @map("tenant_id")
-  title          String
-  startsAt       DateTime            @map("starts_at")
-  endsAt         DateTime            @map("ends_at")
-  allDay         Boolean             @default(false) @map("all_day")
+  id                 String               @id @default(cuid())
+  tenantId           String               @map("tenant_id")
+  title              String
+  startsAt           DateTime             @map("starts_at")
+  endsAt             DateTime             @map("ends_at")
+  allDay             Boolean              @default(false) @map("all_day")
   /// meeting | follow_up | task
-  type           String              @default("meeting")
+  type               String               @default("meeting")
   /// Technical-service lifecycle (agenda fase 1). Existing and synced
   /// events default to CONFIRMED so current behaviour is unchanged.
-  status         CalendarEventStatus @default(CONFIRMED)
-  serviceType    CalendarServiceType? @map("service_type")
-  priority       TaskPriority        @default(MEDIUM)
-  address        String?
-  travelMinutes  Int                 @default(0) @map("travel_minutes")
-  notes          String?
-  assignedToId   String?             @map("assigned_to_id")
-  conversationId String?             @map("conversation_id")
-  leadId         String?             @map("lead_id")
-  taskId         String?             @map("task_id")
+  status             CalendarEventStatus  @default(CONFIRMED)
+  serviceType        CalendarServiceType? @map("service_type")
+  priority           TaskPriority         @default(MEDIUM)
+  address            String?
+  travelMinutes      Int                  @default(0) @map("travel_minutes")
+  notes              String?
+  assignedToId       String?              @map("assigned_to_id")
+  conversationId     String?              @map("conversation_id")
+  leadId             String?              @map("lead_id")
+  taskId             String?              @map("task_id")
   /// google | outlook | crm
-  provider       String              @default("crm")
-  externalId     String?             @map("external_id")
-  createdById    String?             @map("created_by_id")
-  updatedById    String?             @map("updated_by_id")
-  cancelledAt    DateTime?           @map("cancelled_at")
+  provider           String               @default("crm")
+  externalId         String?              @map("external_id")
+  createdById        String?              @map("created_by_id")
+  updatedById        String?              @map("updated_by_id")
+  cancelledAt        DateTime?            @map("cancelled_at")
   /// Public booking request (phase 2): slot held until this instant while
   /// REQUESTED; null once confirmed/rejected/expired.
-  retentionExpiresAt DateTime?       @map("retention_expires_at")
-  createdAt      DateTime            @default(now()) @map("created_at")
-  updatedAt      DateTime            @updatedAt @map("updated_at")
+  retentionExpiresAt DateTime?            @map("retention_expires_at")
+  createdAt          DateTime             @default(now()) @map("created_at")
+  updatedAt          DateTime             @updatedAt @map("updated_at")
 
-  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
-  lead         Lead?         @relation(fields: [leadId], references: [id], onDelete: SetNull)
-  task         Task?         @relation(fields: [taskId], references: [id], onDelete: SetNull)
-  assignedTo   User?         @relation("CalendarEventAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
-  createdBy    User?         @relation("CalendarEventCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
-  updatedBy    User?         @relation("CalendarEventUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversation  Conversation?  @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  lead          Lead?          @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  task          Task?          @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  assignedTo    User?          @relation("CalendarEventAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  createdBy     User?          @relation("CalendarEventCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy     User?          @relation("CalendarEventUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  serviceOrders ServiceOrder[]
   fieldExecution FieldExecution?
   fieldClientLinks FieldClientLink[]
 
@@ -758,24 +833,238 @@ model AuditLog {
 // ─── Phase 5 — Finance ───────────────────────────────────────────────────────
 
 model Proposal {
-  id            String         @id @default(cuid())
-  tenantId      String         @map("tenant_id")
-  opportunityId String?        @map("opportunity_id")
-  companyId     String?        @map("company_id")
-  title         String
-  status        ProposalStatus @default(DRAFT)
-  totalValue    Decimal        @default(0) @map("total_value") @db.Decimal(15, 2)
-  validUntil    DateTime?      @map("valid_until")
-  createdAt     DateTime       @default(now()) @map("created_at")
-  updatedAt     DateTime       @updatedAt @map("updated_at")
+  id                       String         @id @default(cuid())
+  tenantId                 String         @map("tenant_id")
+  /// Sequential per tenant/year (PROP-2026-0001); null on legacy rows.
+  number                   String?
+  leadId                   String?        @map("lead_id")
+  contactId                String?        @map("contact_id")
+  opportunityId            String?        @map("opportunity_id")
+  companyId                String?        @map("company_id")
+  title                    String
+  objective                String?
+  scope                    String?
+  outOfScope               String?        @map("out_of_scope")
+  status                   ProposalStatus @default(DRAFT)
+  /// Totals are always computed by the backend from items (spec-propostas-os).
+  subtotalEquipment        Decimal        @default(0) @map("subtotal_equipment") @db.Decimal(15, 2)
+  subtotalServices         Decimal        @default(0) @map("subtotal_services") @db.Decimal(15, 2)
+  optionalsTotal           Decimal        @default(0) @map("optionals_total") @db.Decimal(15, 2)
+  discountValue            Decimal        @default(0) @map("discount_value") @db.Decimal(15, 2)
+  totalValue               Decimal        @default(0) @map("total_value") @db.Decimal(15, 2)
+  /// Internal cost snapshot for margin; never exposed to SUPPORT/VIEWER/public.
+  totalCost                Decimal        @default(0) @map("total_cost") @db.Decimal(15, 2)
+  validUntil               DateTime?      @map("valid_until")
+  paymentTerms             String?        @map("payment_terms")
+  executionDeadline        String?        @map("execution_deadline")
+  scheduleSummary          String?        @map("schedule_summary")
+  warrantyTerms            String?        @map("warranty_terms")
+  createdById              String?        @map("created_by_id")
+  updatedById              String?        @map("updated_by_id")
+  submittedAt              DateTime?      @map("submitted_at")
+  approvedById             String?        @map("approved_by_id")
+  approvedAt               DateTime?      @map("approved_at")
+  approvalNote             String?        @map("approval_note")
+  sentAt                   DateTime?      @map("sent_at")
+  /// SHA-256 of the client acceptance token; raw token is shown once on send.
+  acceptanceTokenHash      String?        @map("acceptance_token_hash")
+  acceptanceTokenExpiresAt DateTime?      @map("acceptance_token_expires_at")
+  acceptedAt               DateTime?      @map("accepted_at")
+  acceptedByName           String?        @map("accepted_by_name")
+  acceptedByDocument       String?        @map("accepted_by_document")
+  rejectedAt               DateTime?      @map("rejected_at")
+  rejectionReason          String?        @map("rejection_reason")
+  createdAt                DateTime       @default(now()) @map("created_at")
+  updatedAt                DateTime       @updatedAt @map("updated_at")
 
-  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  opportunity Opportunity? @relation(fields: [opportunityId], references: [id], onDelete: SetNull)
-  company     Company?     @relation(fields: [companyId], references: [id], onDelete: SetNull)
-  contracts   Contract[]
+  tenant       Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  lead         Lead?          @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  contact      Contact?       @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  opportunity  Opportunity?   @relation(fields: [opportunityId], references: [id], onDelete: SetNull)
+  company      Company?       @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  createdBy    User?          @relation("ProposalCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy    User?          @relation("ProposalUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  approvedBy   User?          @relation("ProposalApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+  items        ProposalItem[]
+  contracts    Contract[]
+  serviceOrder ServiceOrder?
+
+  @@unique([tenantId, number])
+  @@index([tenantId])
+  @@index([tenantId, status])
+  @@index([tenantId, leadId])
+  @@index([acceptanceTokenHash])
+  @@map("proposals")
+}
+
+model ProposalItem {
+  id               String           @id @default(cuid())
+  tenantId         String           @map("tenant_id")
+  proposalId       String           @map("proposal_id")
+  kind             ProposalItemKind
+  description      String
+  quantity         Decimal          @default(1) @db.Decimal(12, 3)
+  unitValue        Decimal          @default(0) @map("unit_value") @db.Decimal(15, 2)
+  /// Internal cost; never exposed to SUPPORT/VIEWER/public.
+  unitCost         Decimal?         @map("unit_cost") @db.Decimal(15, 2)
+  totalValue       Decimal          @default(0) @map("total_value") @db.Decimal(15, 2)
+  /// OPTIONAL items only enter the total when the client accepts them.
+  optionalAccepted Boolean          @default(false) @map("optional_accepted")
+  productId        String?          @map("product_id")
+  serviceId        String?          @map("service_id")
+  sortOrder        Int              @default(0) @map("sort_order")
+  createdAt        DateTime         @default(now()) @map("created_at")
+  updatedAt        DateTime         @updatedAt @map("updated_at")
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  proposal Proposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  product  Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+  service  Service? @relation(fields: [serviceId], references: [id], onDelete: SetNull)
 
   @@index([tenantId])
-  @@map("proposals")
+  @@index([tenantId, proposalId])
+  @@map("proposal_items")
+}
+
+model ServiceOrder {
+  id                       String               @id @default(cuid())
+  tenantId                 String               @map("tenant_id")
+  /// Sequential per tenant/year (OS-2026-0001).
+  number                   String?
+  /// Unique: converting an accepted proposal is idempotent.
+  proposalId               String?              @unique @map("proposal_id")
+  leadId                   String?              @map("lead_id")
+  companyId                String?              @map("company_id")
+  contactId                String?              @map("contact_id")
+  calendarEventId          String?              @map("calendar_event_id")
+  assignedToId             String?              @map("assigned_to_id")
+  title                    String
+  status                   ServiceOrderStatus   @default(OPEN)
+  type                     ServiceOrderType     @default(OTHER)
+  priority                 TaskPriority         @default(MEDIUM)
+  location                 ServiceOrderLocation @default(CLIENT_SITE)
+  /// Validated against the backend allowlist (areas do modelo v2).
+  areas                    String[]             @default([])
+  problem                  String?
+  diagnosis                String?
+  observations             String?
+  checklist                Json?
+  photoUrls                String[]             @default([]) @map("photo_urls")
+  /// Totals are always computed by the backend from items.
+  laborTotal               Decimal              @default(0) @map("labor_total") @db.Decimal(15, 2)
+  materialsTotal           Decimal              @default(0) @map("materials_total") @db.Decimal(15, 2)
+  travelValue              Decimal              @default(0) @map("travel_value") @db.Decimal(15, 2)
+  subtotal                 Decimal              @default(0) @db.Decimal(15, 2)
+  discountPercent          Decimal?             @map("discount_percent") @db.Decimal(5, 2)
+  discountValue            Decimal              @default(0) @map("discount_value") @db.Decimal(15, 2)
+  totalValue               Decimal              @default(0) @map("total_value") @db.Decimal(15, 2)
+  /// Snapshot of the client-accepted proposal total; locked for non-directors.
+  approvedTotalValue       Decimal?             @map("approved_total_value") @db.Decimal(15, 2)
+  /// Internal cost snapshot for margin; never exposed to SUPPORT/VIEWER/public.
+  totalCost                Decimal              @default(0) @map("total_cost") @db.Decimal(15, 2)
+  paymentMethod            PaymentMethod?       @map("payment_method")
+  pixKey                   String?              @map("pix_key")
+  pixBeneficiary           String?              @map("pix_beneficiary")
+  dueDate                  DateTime?            @map("due_date")
+  warrantyDays             Int?                 @map("warranty_days")
+  warrantyTerms            String?              @map("warranty_terms")
+  scheduledFor             DateTime?            @map("scheduled_for")
+  startedAt                DateTime?            @map("started_at")
+  completedAt              DateTime?            @map("completed_at")
+  acceptanceTokenHash      String?              @map("acceptance_token_hash")
+  acceptanceTokenExpiresAt DateTime?            @map("acceptance_token_expires_at")
+  acceptedAt               DateTime?            @map("accepted_at")
+  acceptedByName           String?              @map("accepted_by_name")
+  acceptedByDocument       String?              @map("accepted_by_document")
+  createdById              String?              @map("created_by_id")
+  updatedById              String?              @map("updated_by_id")
+  createdAt                DateTime             @default(now()) @map("created_at")
+  updatedAt                DateTime             @updatedAt @map("updated_at")
+
+  tenant        Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  proposal      Proposal?           @relation(fields: [proposalId], references: [id], onDelete: SetNull)
+  lead          Lead?               @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  company       Company?            @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  contact       Contact?            @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  calendarEvent CalendarEvent?      @relation(fields: [calendarEventId], references: [id], onDelete: SetNull)
+  assignedTo    User?               @relation("ServiceOrderAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  createdBy     User?               @relation("ServiceOrderCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy     User?               @relation("ServiceOrderUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  items         ServiceOrderItem[]
+  entries       ServiceOrderEntry[]
+
+  @@unique([tenantId, number])
+  @@index([tenantId])
+  @@index([tenantId, status])
+  @@index([tenantId, assignedToId])
+  @@index([tenantId, leadId])
+  @@index([acceptanceTokenHash])
+  @@map("service_orders")
+}
+
+model ServiceOrderItem {
+  id             String               @id @default(cuid())
+  tenantId       String               @map("tenant_id")
+  serviceOrderId String               @map("service_order_id")
+  kind           ServiceOrderItemKind
+  description    String
+  quantity       Decimal              @default(1) @db.Decimal(12, 3)
+  unitValue      Decimal              @default(0) @map("unit_value") @db.Decimal(15, 2)
+  /// Internal cost; never exposed to SUPPORT/VIEWER/public.
+  unitCost       Decimal?             @map("unit_cost") @db.Decimal(15, 2)
+  totalValue     Decimal              @default(0) @map("total_value") @db.Decimal(15, 2)
+  /// EQUIPMENT lines (registro do modelo v2): brand/model, serial, accessories.
+  brandModel     String?              @map("brand_model")
+  serialNumber   String?              @map("serial_number")
+  accessories    String?
+  sortOrder      Int                  @default(0) @map("sort_order")
+  createdAt      DateTime             @default(now()) @map("created_at")
+  updatedAt      DateTime             @updatedAt @map("updated_at")
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  serviceOrder ServiceOrder @relation(fields: [serviceOrderId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([tenantId, serviceOrderId])
+  @@map("service_order_items")
+}
+
+model ServiceOrderEntry {
+  id             String                  @id @default(cuid())
+  tenantId       String                  @map("tenant_id")
+  serviceOrderId String                  @map("service_order_id")
+  technicianId   String?                 @map("technician_id")
+  entryDate      DateTime                @map("entry_date")
+  arrivedAt      DateTime?               @map("arrived_at")
+  leftAt         DateTime?               @map("left_at")
+  status         ServiceOrderEntryStatus @default(PENDING)
+  notes          String?
+  createdAt      DateTime                @default(now()) @map("created_at")
+  updatedAt      DateTime                @updatedAt @map("updated_at")
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  serviceOrder ServiceOrder @relation(fields: [serviceOrderId], references: [id], onDelete: Cascade)
+  technician   User?        @relation("ServiceOrderEntryTechnician", fields: [technicianId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+  @@index([tenantId, serviceOrderId])
+  @@map("service_order_entries")
+}
+
+model DocumentSequence {
+  id        String               @id @default(cuid())
+  tenantId  String               @map("tenant_id")
+  kind      DocumentSequenceKind
+  year      Int
+  lastValue Int                  @default(0) @map("last_value")
+  createdAt DateTime             @default(now()) @map("created_at")
+  updatedAt DateTime             @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, kind, year])
+  @@index([tenantId])
+  @@map("document_sequences")
 }
 
 model Contract {
@@ -801,20 +1090,20 @@ model Contract {
 }
 
 model Invoice {
-  id         String        @id @default(cuid())
-  tenantId   String        @map("tenant_id")
-  contractId String?       @map("contract_id")
-  companyId  String?       @map("company_id")
-  number     String
-  clientName String?       @map("client_name")
-  location   String?
+  id          String        @id @default(cuid())
+  tenantId    String        @map("tenant_id")
+  contractId  String?       @map("contract_id")
+  companyId   String?       @map("company_id")
+  number      String
+  clientName  String?       @map("client_name")
+  location    String?
   description String?
-  status     InvoiceStatus @default(DRAFT)
-  amount     Decimal       @default(0) @db.Decimal(15, 2)
-  dueDate    DateTime?     @map("due_date")
-  paidAt     DateTime?     @map("paid_at")
-  createdAt  DateTime      @default(now()) @map("created_at")
-  updatedAt  DateTime      @updatedAt @map("updated_at")
+  status      InvoiceStatus @default(DRAFT)
+  amount      Decimal       @default(0) @db.Decimal(15, 2)
+  dueDate     DateTime?     @map("due_date")
+  paidAt      DateTime?     @map("paid_at")
+  createdAt   DateTime      @default(now()) @map("created_at")
+  updatedAt   DateTime      @updatedAt @map("updated_at")
 
   tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   contract Contract? @relation(fields: [contractId], references: [id], onDelete: SetNull)
