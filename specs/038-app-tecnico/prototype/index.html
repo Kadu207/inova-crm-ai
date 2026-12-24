@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inova TI — App do técnico (protótipo)</title>
+<style>
+  :root{--bg:#17191d;--panel:#22252b;--panel2:#2b2f37;--text:#f4f4f2;--muted:#b9bcc4;--orange:#ff7a1a;--ok:#3ecf8e;--warn:#ffc24b;--bad:#ff6b6b;--line:#3a3f49}
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text)}
+  header{padding:16px;background:linear-gradient(135deg,#1d1f24,#2b2118);border-bottom:3px solid var(--orange)}
+  header h1{margin:0;font-size:22px} header p{margin:4px 0 0;color:var(--muted);font-size:14px}
+  .badge{display:inline-block;background:var(--orange);color:#1a1206;font-weight:700;border-radius:999px;padding:2px 10px;font-size:12px}
+  nav{display:flex;gap:8px;padding:12px 16px;flex-wrap:wrap}
+  button{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:12px 16px;font-size:15px;cursor:pointer;min-height:48px}
+  button[aria-pressed="true"]{background:var(--orange);color:#1a1206;font-weight:700;border-color:var(--orange)}
+  button.primary{background:var(--orange);color:#1a1206;font-weight:700;border-color:var(--orange);width:100%}
+  main{padding:0 16px 40px;max-width:760px;margin:0 auto}
+  section{display:none} section.active{display:block}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px;margin:12px 0}
+  .card h2,.card h3{margin:0 0 8px} .muted{color:var(--muted)} .row{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}
+  .status{font-weight:700} .ok{color:var(--ok)} .warn{color:var(--warn)} .bad{color:var(--bad)}
+  .tabs{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+  label.check{display:flex;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line);font-size:16px}
+  input[type="checkbox"]{width:24px;height:24px;accent-color:var(--orange)}
+  input[type="text"],textarea{width:100%;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:12px;font-size:16px;margin:6px 0 12px}
+  canvas{background:#fff;border-radius:12px;width:100%;height:160px;touch-action:none}
+  .photo{border:2px dashed var(--line);border-radius:12px;padding:18px;text-align:center;color:var(--muted)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+  .day{background:var(--panel2);border-radius:12px;padding:12px} .day strong{color:var(--orange)}
+  .notice{border-left:4px solid var(--warn);background:#2b2617;padding:12px;border-radius:8px}
+  .queue li{margin:6px 0} footer{color:var(--muted);padding:16px;text-align:center;font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <span class="badge">PROTÓTIPO — dados fictícios</span>
+  <h1>Inova TI · App do técnico</h1>
+  <p>app.inovatitech.com.br · vinculado ao CRM (fonte única) · spec 038-app-tecnico</p>
+</header>
+
+<nav aria-label="Perfil">
+  <button data-role="tecnico" aria-pressed="true">Técnico</button>
+  <button data-role="gestor" aria-pressed="false">Gestor</button>
+  <button data-role="cliente" aria-pressed="false">Cliente</button>
+</nav>
+
+<main>
+<!-- TÉCNICO -->
+<section id="tecnico" class="active">
+  <div class="tabs" role="tablist" aria-label="Visões do técnico">
+    <button data-view="dia" aria-pressed="true">Hoje</button>
+    <button data-view="semana" aria-pressed="false">Semana</button>
+    <button data-view="rota" aria-pressed="false">Rota</button>
+    <button data-view="atendimento" aria-pressed="false">Atendimento</button>
+  </div>
+  <p class="notice" id="syncBanner">Online · tudo confirmado no CRM.</p>
+
+  <div data-panel="dia">
+    <div class="card"><div class="row"><h2>Hoje — Carlos</h2><span class="muted">seg–sex 8h–18h30 · sáb 8h30–12h30</span></div>
+      <p><strong>08:30</strong> · Cliente Exemplo A — manutenção de rede<br><span class="muted">Bairro Exemplo, Conselheiro Lafaiete - MG</span> · <span class="status ok">Confirmado</span></p>
+      <p><strong>10:30</strong> · Cliente Exemplo B — câmera sem imagem<br><span class="muted">Centro Exemplo</span> · <span class="status warn">Próximo</span></p>
+      <p><strong>14:00</strong> · Cliente Exemplo C — Wi-Fi corporativo<br><span class="muted">Distrito Exemplo</span> · <span class="status">Confirmado</span></p>
+    </div>
+  </div>
+
+  <div data-panel="semana" hidden>
+    <div class="card"><h2>Semana — só a minha agenda</h2><div class="grid">
+      <div class="day"><strong>Seg</strong><br>3 atendimentos</div><div class="day"><strong>Ter</strong><br>2 atendimentos</div>
+      <div class="day"><strong>Qua</strong><br>4 atendimentos</div><div class="day"><strong>Qui</strong><br>1 atendimento</div>
+      <div class="day"><strong>Sex</strong><br>3 atendimentos</div><div class="day"><strong>Sáb</strong><br>8h30–12h30 · 1 atendimento</div>
+    </div><p class="muted">Bloqueios de empresa e do técnico vêm do CRM; o app só exibe.</p></div>
+  </div>
+
+  <div data-panel="rota" hidden>
+    <div class="card"><h2>Rota do dia</h2>
+      <ol><li>08:30 Cliente Exemplo A (+20 min deslocamento)</li><li>10:30 Cliente Exemplo B (+20 min)</li><li>14:00 Cliente Exemplo C (+20 min)</li></ol>
+      <button type="button">Abrir no aplicativo de mapas</button>
+      <p class="muted">Sem rastreamento contínuo: localização só nos marcos de chegada/conclusão, se aprovado.</p>
+    </div>
+  </div>
+
+  <div data-panel="atendimento" hidden>
+    <div class="card"><h2>Atendimento — Cliente Exemplo B</h2>
+      <p class="muted">10:30 · câmera sem imagem · contato e endereço completos vêm do CRM.</p>
+      <div class="tabs">
+        <button type="button" data-status="A caminho">A caminho</button>
+        <button type="button" data-status="Cheguei">Cheguei</button>
+        <button type="button" data-status="Em atendimento">Em atendimento</button>
+      </div>
+      <p>Status atual: <strong id="statusAtual">Confirmado</strong></p>
+      <h3>Checklist</h3>
+      <label class="check"><input type="checkbox" class="obrigatorio"> Conferir alimentação e cabo da câmera *</label>
+      <label class="check"><input type="checkbox" class="obrigatorio"> Testar imagem no gravador e no aplicativo *</label>
+      <label class="check"><input type="checkbox"> Orientar o cliente sobre o uso</label>
+      <h3>Fotos</h3>
+      <div class="grid"><div class="photo">Foto antes<br><button type="button">Adicionar</button></div>
+      <div class="photo">Foto depois<br><button type="button">Adicionar</button></div></div>
+      <h3>Observações</h3>
+      <textarea rows="3" placeholder="O que foi feito, materiais utilizados..."></textarea>
+      <h3>Assinatura do cliente</h3>
+      <canvas id="assinatura" width="640" height="160" aria-label="Área de assinatura"></canvas>
+      <p><button type="button" id="limparAssinatura">Limpar assinatura</button></p>
+      <input type="text" id="nomeAssinante" placeholder="Nome de quem assinou">
+      <button class="primary" type="button" id="concluir">Concluir atendimento</button>
+      <p id="concluirMsg" role="status"></p>
+      <p class="muted">No produto real, checklist obrigatório, assinatura, permissão e conflito são validados no backend — esta tela não decide nada sozinha.</p>
+    </div>
+    <div class="card"><h3>Offline e sincronização</h3>
+      <button type="button" id="alternarOffline">Simular ficar offline</button>
+      <ul class="queue" id="fila"></ul>
+    </div>
+  </div>
+</section>
+
+<!-- GESTOR -->
+<section id="gestor">
+  <div class="card"><h2>Painel do dia — equipe</h2>
+    <div class="grid">
+      <div class="day"><strong>Carlos</strong><br>3 atendimentos<br><span class="ok">Em rota</span></div>
+      <div class="day"><strong>Nicolas Henrique</strong><br>2 atendimentos<br><span class="ok">Confirmado</span></div>
+    </div>
+  </div>
+  <div class="card"><h2>Fila de solicitações</h2>
+    <p>Solicitação Exemplo D — amanhã, 09:00 · instalação de Starlink</p>
+    <div class="tabs"><button type="button">Confirmar com Carlos</button><button type="button">Confirmar com Nicolas Henrique</button><button type="button">Recusar com motivo</button></div>
+    <p class="muted">Mesmo fluxo da agenda do CRM; conflito de horário é recusado pelo backend. Solicitação nova também avisa no Telegram existente.</p>
+  </div>
+  <div class="card"><h2>Semana da equipe</h2><p class="muted">Grade com os dois técnicos, bloqueios de empresa/técnico e conflitos sinalizados pelo servidor. Reatribuir notifica o técnico afetado no Telegram e no app.</p></div>
+</section>
+
+<!-- CLIENTE -->
+<section id="cliente">
+  <div class="card"><h2>Seu atendimento — Inova TI</h2>
+    <p><strong>Hoje, 10:30</strong> · câmera sem imagem<br>Técnico: Carlos</p>
+    <p>Status: <span class="status warn">Técnico a caminho</span></p>
+    <div class="tabs"><button type="button">Falar com a Inova TI</button><button type="button">Pedir reagendamento</button></div>
+    <p class="muted">Acesso por link seguro com expiração, sem conta. O cliente vê só o próprio atendimento; pedir reagendamento cai na fila do gestor e no Telegram, sem alterar a agenda sozinho.</p>
+  </div>
+</section>
+</main>
+<footer>Protótipo da spec 038-app-tecnico · nenhum dado real · nenhuma regra decidida nesta tela</footer>
+
+<script>
+"use strict";
+var offline=false, fila=[];
+function mostrar(id){document.querySelectorAll("main > section").forEach(function(s){s.classList.toggle("active",s.id===id);});
+  document.querySelectorAll("[data-role]").forEach(function(b){b.setAttribute("aria-pressed",String(b.dataset.role===id));});}
+document.querySelectorAll("[data-role]").forEach(function(b){b.addEventListener("click",function(){mostrar(b.dataset.role);});});
+document.querySelectorAll("[data-view]").forEach(function(b){b.addEventListener("click",function(){
+  document.querySelectorAll("[data-view]").forEach(function(x){x.setAttribute("aria-pressed",String(x===b));});
+  document.querySelectorAll("[data-panel]").forEach(function(p){p.hidden=p.dataset.panel!==b.dataset.view;});});});
+function registrar(acao){ if(offline){fila.push(acao+" — aguardando sincronização");renderFila();}
+  document.getElementById("syncBanner").textContent=offline?("Offline · "+fila.length+" alteração(ões) na fila do aparelho."):"Online · tudo confirmado no CRM.";}
+function renderFila(){document.getElementById("fila").innerHTML=fila.map(function(i){return "<li>"+i+"</li>";}).join("");}
+document.querySelectorAll("[data-status]").forEach(function(b){b.addEventListener("click",function(){
+  document.getElementById("statusAtual").textContent=b.dataset.status; registrar("Status: "+b.dataset.status);});});
+document.getElementById("alternarOffline").addEventListener("click",function(){
+  offline=!offline; this.textContent=offline?"Simular voltar online (sincronizar)":"Simular ficar offline";
+  if(!offline){fila=[];renderFila();} registrar("conexão");});
+document.getElementById("concluir").addEventListener("click",function(){
+  var pendentes=document.querySelectorAll(".obrigatorio:not(:checked)").length;
+  var nome=document.getElementById("nomeAssinante").value.trim();
+  var msg=document.getElementById("concluirMsg");
+  if(pendentes>0){msg.textContent="Faltam "+pendentes+" item(ns) obrigatório(s) do checklist.";msg.className="bad";return;}
+  if(!nome){msg.textContent="Informe o nome de quem assinou.";msg.className="bad";return;}
+  msg.textContent=offline?"Registrado no aparelho; confirma no CRM ao sincronizar.":"Concluído e confirmado no CRM (simulação).";
+  msg.className="ok"; registrar("Conclusão do atendimento");});
+var canvas=document.getElementById("assinatura"),ctx=canvas.getContext("2d"),desenhando=false;
+ctx.lineWidth=3;ctx.lineCap="round";ctx.strokeStyle="#17191d";
+function pos(e){var r=canvas.getBoundingClientRect();return{x:(e.clientX-r.left)*canvas.width/r.width,y:(e.clientY-r.top)*canvas.height/r.height};}
+canvas.addEventListener("pointerdown",function(e){desenhando=true;var p=pos(e);ctx.beginPath();ctx.moveTo(p.x,p.y);});
+canvas.addEventListener("pointermove",function(e){if(!desenhando)return;var p=pos(e);ctx.lineTo(p.x,p.y);ctx.stroke();});
+["pointerup","pointerleave"].forEach(function(ev){canvas.addEventListener(ev,function(){desenhando=false;});});
+document.getElementById("limparAssinatura").addEventListener("click",function(){ctx.clearRect(0,0,canvas.width,canvas.height);});
+</script>
+</body>
+</html>

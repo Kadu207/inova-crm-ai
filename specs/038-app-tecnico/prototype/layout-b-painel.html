@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inova TI — Layout B · Painel de comando (protótipo)</title>
+<style>
+  :root{--bg:#101216;--rail:#171a20;--panel:#1c2028;--panel2:#232833;--text:#f4f4f2;--muted:#a7adb9;--orange:#ff7a1a;--ok:#3ecf8e;--warn:#ffc24b;--bad:#ff6b6b;--line:#2e3442}
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text)}
+  .app{display:grid;grid-template-columns:230px 1fr;min-height:100dvh;max-width:1180px;margin:0 auto}
+  aside{background:var(--rail);border-right:1px solid var(--line);padding:22px 16px;display:flex;flex-direction:column;gap:6px}
+  .logo{font-size:20px;font-weight:900;letter-spacing:-.02em} .logo span{color:var(--orange)}
+  .badge{display:inline-block;background:var(--orange);color:#1a1206;font-weight:800;border-radius:6px;padding:2px 8px;font-size:11px;margin:8px 0 18px}
+  aside h4{color:var(--muted);text-transform:uppercase;font-size:11px;letter-spacing:.1em;margin:16px 8px 6px}
+  aside button{width:100%;text-align:left;background:transparent;border:0;color:var(--text);padding:12px;border-radius:10px;font-size:15px;cursor:pointer;min-height:48px}
+  aside button[aria-pressed="true"]{background:var(--orange);color:#1a1206;font-weight:800}
+  aside .foot{margin-top:auto;color:var(--muted);font-size:12px;line-height:1.5}
+  main{padding:22px;min-width:0}
+  .topbar{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:16px}
+  h1{font-size:24px;margin:0;letter-spacing:-.02em} .sub{color:var(--muted);margin:3px 0 0;font-size:14px}
+  .sync{border:1px solid var(--ok);color:var(--ok);border-radius:999px;padding:8px 14px;font-weight:700;font-size:14px}
+  .sync.off{border-color:var(--warn);color:var(--warn)}
+  section{display:none} section.active{display:block}
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:14px}
+  .kpi{background:var(--panel);border:1px solid var(--line);border-top:4px solid var(--orange);border-radius:14px;padding:14px}
+  .kpi b{font-size:28px;display:block} .kpi span{color:var(--muted);font-size:13px}
+  .cols{display:grid;grid-template-columns:1.5fr 1fr;gap:14px;align-items:start}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px;margin-bottom:14px}
+  .card h2,.card h3{margin:0 0 10px} .muted{color:var(--muted)}
+  table{width:100%;border-collapse:collapse;font-size:15px}
+  th{color:var(--muted);text-align:left;font-size:12px;text-transform:uppercase;letter-spacing:.06em;padding:8px;border-bottom:1px solid var(--line)}
+  td{padding:13px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+  tr.next td{background:rgba(255,122,26,.09)} tr.done{opacity:.55}
+  .chip{display:inline-block;font-size:12px;font-weight:800;border-radius:999px;padding:3px 10px;background:var(--panel2);color:var(--muted)}
+  .chip.ok{background:rgba(62,207,142,.15);color:var(--ok)} .chip.warn{background:rgba(255,194,75,.15);color:var(--warn)}
+  .chip.hot{background:var(--orange);color:#1a1206}
+  .map{background:linear-gradient(160deg,#20242e,#171a20);border:1px solid var(--line);border-radius:14px;padding:8px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+  .day{background:var(--panel2);border-radius:12px;padding:14px} .day strong{color:var(--orange);display:block}
+  .steps{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+  .steps button,.ghost{flex:1;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:13px 10px;font-size:15px;cursor:pointer;min-height:52px}
+  .steps button[aria-pressed="true"]{background:var(--orange);color:#1a1206;font-weight:800;border-color:var(--orange)}
+  label.check{display:flex;gap:12px;align-items:center;padding:13px 0;border-bottom:1px solid var(--line);font-size:16px}
+  input[type="checkbox"]{width:24px;height:24px;accent-color:var(--orange);flex:none}
+  input[type="text"],textarea{width:100%;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:16px;margin:6px 0 12px}
+  canvas{background:#fff;border-radius:10px;width:100%;height:150px;touch-action:none}
+  .photo{border:2px dashed var(--line);border-radius:12px;padding:18px 8px;text-align:center;color:var(--muted)}
+  .photo button{margin-top:8px;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:10px 14px;cursor:pointer;min-height:44px}
+  .primary{background:var(--orange);color:#1a1206;border:0;width:100%;padding:16px;border-radius:12px;font-size:17px;font-weight:900;cursor:pointer;min-height:56px}
+  .ok{color:var(--ok)} .bad{color:var(--bad)} .warn{color:var(--warn)}
+  .bar{height:8px;background:var(--panel2);border-radius:99px;overflow:hidden;margin:8px 0}
+  .bar i{display:block;height:100%;background:var(--orange)}
+  footer{color:var(--muted);font-size:12px;padding:6px 0 18px} a{color:var(--orange);font-weight:700}
+  @media (max-width:820px){
+    .app{grid-template-columns:1fr} aside{flex-direction:row;flex-wrap:wrap;align-items:center;border-right:0;border-bottom:1px solid var(--line)}
+    aside h4,.foot{display:none} aside button{width:auto;flex:1;white-space:nowrap;text-align:center}
+    .cols{grid-template-columns:1fr} .kpis{grid-template-columns:1fr 1fr} main{padding:16px}
+    th:nth-child(3),td:nth-child(3){display:none}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+<aside>
+  <div><div class="logo">INOVA<span>TI</span></div><span class="badge">LAYOUT B · PROTÓTIPO</span></div>
+  <h4>Perfil</h4>
+  <button data-role="tecnico" aria-pressed="true">🔧 Técnico</button>
+  <button data-role="gestor" aria-pressed="false">🧭 Gestor</button>
+  <button data-role="cliente" aria-pressed="false">👤 Cliente</button>
+  <h4 id="viewsTitle">Visões</h4>
+  <div id="views">
+    <button data-view="dia" aria-pressed="true">Hoje</button>
+    <button data-view="semana" aria-pressed="false">Semana</button>
+    <button data-view="rota" aria-pressed="false">Rota</button>
+    <button data-view="atendimento" aria-pressed="false">Atendimento</button>
+  </div>
+  <p class="foot">app.inovatitech.com.br<br>CRM = fonte única<br>Dados fictícios</p>
+</aside>
+
+<main>
+<div class="topbar">
+  <div><h1 id="titulo">Painel do técnico — Carlos</h1><p class="sub">seg–sex 8h–18h30 · sáb 8h30–12h30 · vinculado ao CRM</p></div>
+  <span class="sync" id="syncBanner">● Online · confirmado no CRM</span>
+</div>
+
+<section id="tecnico" class="active">
+  <div data-panel="dia">
+    <div class="kpis">
+      <div class="kpi"><b>3</b><span>atendimentos hoje</span></div>
+      <div class="kpi"><b>1</b><span>concluído</span></div>
+      <div class="kpi"><b>10:30</b><span>próximo início</span></div>
+      <div class="kpi"><b>60<span style="font-size:16px"> min</span></b><span>deslocamento previsto</span></div>
+    </div>
+    <div class="cols">
+      <div class="card"><h2>Agenda de hoje</h2>
+        <table><thead><tr><th>Hora</th><th>Cliente / serviço</th><th>Local</th><th>Status</th></tr></thead><tbody>
+          <tr class="done"><td><strong>08:30</strong></td><td>Cliente Exemplo A<br><span class="muted">Manutenção de rede</span></td><td>Bairro Exemplo</td><td><span class="chip ok">Concluído</span></td></tr>
+          <tr class="next"><td><strong>10:30</strong></td><td>Cliente Exemplo B<br><span class="muted">Câmera sem imagem</span></td><td>Centro Exemplo</td><td><span class="chip hot">Próximo</span></td></tr>
+          <tr><td><strong>14:00</strong></td><td>Cliente Exemplo C<br><span class="muted">Wi-Fi corporativo</span></td><td>Distrito Exemplo</td><td><span class="chip">Confirmado</span></td></tr>
+        </tbody></table>
+        <p><button class="ghost" type="button" data-goto="atendimento" style="width:100%">Abrir próximo atendimento →</button></p>
+      </div>
+      <div>
+        <div class="card"><h3>Progresso do dia</h3><div class="bar"><i style="width:33%"></i></div><p class="muted">1 de 3 atendimentos concluídos.</p></div>
+        <div class="card"><h3>Rota resumida</h3><p class="muted">A → B → C · 20 min entre paradas.<br>Sem rastreamento contínuo.</p>
+        <button class="ghost" type="button" data-goto="rota" style="width:100%">Ver rota</button></div>
+      </div>
+    </div>
+  </div>
+
+  <div data-panel="semana" hidden>
+    <div class="card"><h2>Semana — só a minha agenda</h2><div class="grid">
+      <div class="day"><strong>Seg</strong>3 atendimentos</div><div class="day"><strong>Ter</strong>2 atendimentos</div>
+      <div class="day"><strong>Qua</strong>4 atendimentos</div><div class="day"><strong>Qui</strong>1 atendimento</div>
+      <div class="day"><strong>Sex</strong>3 atendimentos</div><div class="day"><strong>Sáb</strong>8h30–12h30 · 1</div>
+    </div><p class="muted">Bloqueios de empresa e do técnico vêm do CRM; o app só exibe.</p></div>
+  </div>
+
+  <div data-panel="rota" hidden>
+    <div class="cols">
+      <div class="card"><h2>Rota do dia</h2>
+        <div class="map" role="img" aria-label="Mapa estilizado da rota com três paradas">
+        <svg viewBox="0 0 520 300" width="100%">
+          <path d="M70 240 C160 180 190 210 260 150 S400 90 450 60" fill="none" stroke="#ff7a1a" stroke-width="5" stroke-dasharray="12 9" stroke-linecap="round"/>
+          <g font-family="system-ui" font-size="15" fill="#f4f4f2">
+            <circle cx="70" cy="240" r="17" fill="#3ecf8e"/><text x="70" y="246" text-anchor="middle" font-weight="800" fill="#101216">1</text><text x="96" y="246">08:30 · Exemplo A</text>
+            <circle cx="260" cy="150" r="17" fill="#ff7a1a"/><text x="260" y="156" text-anchor="middle" font-weight="800" fill="#101216">2</text><text x="286" y="156">10:30 · Exemplo B</text>
+            <circle cx="450" cy="60" r="17" fill="#232833" stroke="#a7adb9"/><text x="450" y="66" text-anchor="middle" font-weight="800">3</text><text x="356" y="40">14:00 · Exemplo C</text>
+          </g>
+        </svg></div>
+        <p class="muted">Mapa ilustrativo do protótipo. No produto, abre no aplicativo de mapas do aparelho.</p>
+        <button class="ghost" type="button" style="width:100%">Abrir no aplicativo de mapas</button>
+      </div>
+      <div class="card"><h3>Paradas</h3>
+        <table><tbody>
+          <tr class="done"><td>08:30</td><td>Exemplo A</td><td><span class="chip ok">Feito</span></td></tr>
+          <tr class="next"><td>10:30</td><td>Exemplo B</td><td><span class="chip hot">+20 min</span></td></tr>
+          <tr><td>14:00</td><td>Exemplo C</td><td><span class="chip">+20 min</span></td></tr>
+        </tbody></table>
+        <p class="muted">Localização só nos marcos de chegada/conclusão, se aprovado.</p>
+      </div>
+    </div>
+  </div>
+
+  <div data-panel="atendimento" hidden>
+    <div class="cols">
+      <div class="card"><h2>Atendimento — Cliente Exemplo B</h2>
+        <p class="muted">10:30 · câmera sem imagem · contato e endereço completos vêm do CRM.</p>
+        <div class="steps">
+          <button type="button" data-status="A caminho" aria-pressed="false">A caminho</button>
+          <button type="button" data-status="Cheguei" aria-pressed="false">Cheguei</button>
+          <button type="button" data-status="Em atendimento" aria-pressed="false">Em atendimento</button>
+        </div>
+        <p>Status atual: <strong id="statusAtual">Confirmado</strong></p>
+        <h3>Checklist</h3>
+        <label class="check"><input type="checkbox" class="obrigatorio"> Conferir alimentação e cabo da câmera *</label>
+        <label class="check"><input type="checkbox" class="obrigatorio"> Testar imagem no gravador e no aplicativo *</label>
+        <label class="check"><input type="checkbox"> Orientar o cliente sobre o uso</label>
+        <h3 style="margin-top:18px">Observações</h3>
+        <textarea rows="3" placeholder="O que foi feito, materiais utilizados..."></textarea>
+      </div>
+      <div>
+        <div class="card"><h3>Fotos</h3><div class="grid">
+          <div class="photo">Foto antes<br><button type="button">Adicionar</button></div>
+          <div class="photo">Foto depois<br><button type="button">Adicionar</button></div>
+        </div></div>
+        <div class="card"><h3>Assinatura do cliente</h3>
+          <canvas id="assinatura" width="640" height="150" aria-label="Área de assinatura"></canvas>
+          <p><button class="ghost" type="button" id="limparAssinatura">Limpar assinatura</button></p>
+          <input type="text" id="nomeAssinante" placeholder="Nome de quem assinou">
+          <button class="primary" type="button" id="concluir">Concluir atendimento</button>
+          <p id="concluirMsg" role="status"></p>
+          <p class="muted">Checklist, assinatura, permissão e conflito validados no backend.</p>
+        </div>
+        <div class="card"><h3>Offline e sincronização</h3>
+          <button class="ghost" type="button" id="alternarOffline" style="width:100%">Simular ficar offline</button>
+          <ul id="fila"></ul>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="gestor">
+  <div class="kpis">
+    <div class="kpi"><b>5</b><span>atendimentos da equipe</span></div>
+    <div class="kpi"><b>2</b><span>técnicos em campo</span></div>
+    <div class="kpi"><b>1</b><span>solicitação aguardando</span></div>
+    <div class="kpi"><b>0</b><span>conflitos de horário</span></div>
+  </div>
+  <div class="cols">
+    <div class="card"><h2>Equipe hoje</h2>
+      <table><thead><tr><th>Técnico</th><th>Agenda</th><th>Status</th></tr></thead><tbody>
+        <tr><td><strong>Carlos</strong></td><td>3 atendimentos</td><td><span class="chip warn">Em rota</span></td></tr>
+        <tr><td><strong>Nicolas Henrique</strong></td><td>2 atendimentos</td><td><span class="chip ok">Confirmado</span></td></tr>
+      </tbody></table>
+      <p class="muted">Semana da equipe com bloqueios e conflitos sinalizados pelo servidor. Reatribuir notifica no Telegram e no app.</p>
+    </div>
+    <div class="card"><h2>Fila de solicitações</h2>
+      <p><strong>Cliente Exemplo D</strong><br><span class="muted">Amanhã, 09:00 · instalação de Starlink</span></p>
+      <div class="steps"><button type="button">Confirmar com Carlos</button><button type="button">Confirmar com Nicolas</button></div>
+      <button class="ghost" type="button" style="width:100%">Recusar com motivo</button>
+      <p class="muted">Mesmo fluxo do CRM; conflito recusado pelo backend. Aviso também no Telegram existente.</p>
+    </div>
+  </div>
+</section>
+
+<section id="cliente">
+  <div class="cols">
+    <div class="card"><h2>Seu atendimento — Inova TI</h2>
+      <p><strong>Hoje, 10:30</strong> · câmera sem imagem<br>Técnico: Carlos</p>
+      <p>Status: <span class="chip warn">Técnico a caminho</span></p>
+      <div class="bar"><i style="width:55%"></i></div>
+      <p class="muted">Confirmado → a caminho → em atendimento → concluído</p>
+      <div class="steps"><button type="button">Falar com a Inova TI</button><button type="button">Pedir reagendamento</button></div>
+    </div>
+    <div class="card"><h3>Como funciona</h3>
+      <p class="muted">Acesso por link seguro com expiração, sem conta. Você vê só o seu atendimento; pedir reagendamento cai na fila do gestor e no Telegram, sem alterar a agenda sozinho.</p>
+    </div>
+  </div>
+</section>
+
+<footer>Layout B · painel de comando · <a href="comparativo.html">comparar layouts</a></footer>
+</main>
+</div>
+
+<script>
+"use strict";
+var offline=false, fila=[];
+var titulos={tecnico:"Painel do técnico — Carlos",gestor:"Painel do gestor",cliente:"Acompanhamento do cliente"};
+function mostrar(id){document.querySelectorAll("main > section").forEach(function(s){s.classList.toggle("active",s.id===id);});
+  document.querySelectorAll("[data-role]").forEach(function(b){b.setAttribute("aria-pressed",String(b.dataset.role===id));});
+  document.getElementById("titulo").textContent=titulos[id];
+  var showViews=id==="tecnico";
+  document.getElementById("views").style.display=showViews?"":"none";
+  document.getElementById("viewsTitle").style.display=showViews?"":"none";}
+document.querySelectorAll("[data-role]").forEach(function(b){b.addEventListener("click",function(){mostrar(b.dataset.role);});});
+function ver(view){document.querySelectorAll("[data-view]").forEach(function(x){x.setAttribute("aria-pressed",String(x.dataset.view===view));});
+  document.querySelectorAll("[data-panel]").forEach(function(p){p.hidden=p.dataset.panel!==view;});}
+document.querySelectorAll("[data-view]").forEach(function(b){b.addEventListener("click",function(){ver(b.dataset.view);});});
+document.querySelectorAll("[data-goto]").forEach(function(b){b.addEventListener("click",function(){ver(b.dataset.goto);});});
+function registrar(acao){ if(offline){fila.push(acao+" — aguardando sincronização");renderFila();}
+  var banner=document.getElementById("syncBanner");
+  banner.classList.toggle("off",offline);
+  banner.textContent=offline?("● Offline · "+fila.length+" na fila"):("● Online · confirmado no CRM");}
+function renderFila(){document.getElementById("fila").innerHTML=fila.map(function(i){return "<li>"+i+"</li>";}).join("");}
+document.querySelectorAll("[data-status]").forEach(function(b){b.addEventListener("click",function(){
+  document.querySelectorAll("[data-status]").forEach(function(x){x.setAttribute("aria-pressed",String(x===b));});
+  document.getElementById("statusAtual").textContent=b.dataset.status; registrar("Status: "+b.dataset.status);});});
+document.getElementById("alternarOffline").addEventListener("click",function(){
+  offline=!offline; this.textContent=offline?"Simular voltar online (sincronizar)":"Simular ficar offline";
+  if(!offline){fila=[];renderFila();} registrar("conexão");});
+document.getElementById("concluir").addEventListener("click",function(){
+  var pendentes=document.querySelectorAll(".obrigatorio:not(:checked)").length;
+  var nome=document.getElementById("nomeAssinante").value.trim();
+  var msg=document.getElementById("concluirMsg");
+  if(pendentes>0){msg.textContent="Faltam "+pendentes+" item(ns) obrigatório(s) do checklist.";msg.className="bad";return;}
+  if(!nome){msg.textContent="Informe o nome de quem assinou.";msg.className="bad";return;}
+  msg.textContent=offline?"Registrado no aparelho; confirma no CRM ao sincronizar.":"Concluído e confirmado no CRM (simulação).";
+  msg.className="ok"; registrar("Conclusão do atendimento");});
+var canvas=document.getElementById("assinatura"),ctx=canvas.getContext("2d"),desenhando=false;
+ctx.lineWidth=3;ctx.lineCap="round";ctx.strokeStyle="#17191d";
+function pos(e){var r=canvas.getBoundingClientRect();return{x:(e.clientX-r.left)*canvas.width/r.width,y:(e.clientY-r.top)*canvas.height/r.height};}
+canvas.addEventListener("pointerdown",function(e){desenhando=true;var p=pos(e);ctx.beginPath();ctx.moveTo(p.x,p.y);});
+canvas.addEventListener("pointermove",function(e){if(!desenhando)return;var p=pos(e);ctx.lineTo(p.x,p.y);ctx.stroke();});
+["pointerup","pointerleave"].forEach(function(ev){canvas.addEventListener(ev,function(){desenhando=false;});});
+document.getElementById("limparAssinatura").addEventListener("click",function(){ctx.clearRect(0,0,canvas.width,canvas.height);});
+</script>
+</body>
+</html>
