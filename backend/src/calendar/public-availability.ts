@@ -11,9 +11,11 @@ import { AvailabilityConfig } from './availability-config';
  * travelMinutes, or the configured default when the event has none (0).
  * A candidate slot occupies [start - configuredTravel, start + duration]
  * and is free when at least one participating technician is free, i.e.
- * busy capacity < number of participating technicians. Unassigned
- * occupying events (e.g. a pending public request, or a company BLOCK)
- * consume one unit of capacity each.
+ * busy capacity < number of participating technicians. An unassigned
+ * CRM BLOCK is a company block and closes every participating technician;
+ * other unassigned occupying events (e.g. a pending public request)
+ * consume one unit of capacity each. A BLOCK assigned to one technician
+ * closes only that technician.
  *
  * Google/Outlook decision (recorded in this PR): synced external events
  * only block when assigned to a participating technician; unassigned
@@ -124,6 +126,7 @@ export function computePublicAvailability(
       from: event.startsAt.getTime() - (event.travelMinutes || config.travelMinutes) * MINUTE,
       to: event.endsAt.getTime(),
       assignedToId: event.assignedToId,
+      closesAllTechnicians: event.serviceType === 'BLOCK' && !event.assignedToId,
     }));
 
   const days: PublicAvailabilityDay[] = [];
@@ -146,13 +149,15 @@ export function computePublicAvailability(
         if (range?.to && start >= range.to.getTime()) continue;
         const busyTechnicians = new Set<string>();
         let unassignedBusy = 0;
+        let companyBlocked = false;
         for (const occupied of windows) {
           if (occupied.from < candidateTo && candidateFrom < occupied.to) {
-            if (occupied.assignedToId) busyTechnicians.add(occupied.assignedToId);
+            if (occupied.closesAllTechnicians) companyBlocked = true;
+            else if (occupied.assignedToId) busyTechnicians.add(occupied.assignedToId);
             else unassignedBusy += 1;
           }
         }
-        if (busyTechnicians.size + unassignedBusy < capacity) {
+        if (!companyBlocked && busyTechnicians.size + unassignedBusy < capacity) {
           slots.push(new Date(start).toISOString());
         }
       }

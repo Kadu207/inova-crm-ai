@@ -81,6 +81,47 @@ describe('computePublicAvailability (phase 2, PR 2)', () => {
     expect(externalAssigned.days[1].slots).not.toContain('2026-12-21T13:00:00.000Z');
   });
 
+  it('unassigned company BLOCK closes every technician for the whole day', () => {
+    const blockedDates = ['2026-12-24', '2026-12-25', '2026-12-26', '2027-01-01', '2027-01-02'];
+    const blocks = blockedDates.map((date) => {
+      const startsAt = new Date(`${date}T03:00:00.000Z`); // 00:00 Sao Paulo
+      return event({
+        startsAt,
+        endsAt: new Date(startsAt.getTime() + 24 * 60 * 60_000),
+        travelMinutes: 0,
+        assignedToId: null,
+        serviceType: 'BLOCK',
+      });
+    });
+
+    const result = computePublicAvailability(config, techs, blocks, now);
+
+    for (const date of blockedDates) {
+      expect(result.days.find((d) => d.date === date)?.slots).toEqual([]);
+    }
+    // Neighbouring open days are untouched.
+    expect(result.days.find((d) => d.date === '2026-12-23')?.slots.length).toBeGreaterThan(0);
+    expect(result.days.find((d) => d.date === '2026-12-28')?.slots.length).toBeGreaterThan(0);
+  });
+
+  it('assigned BLOCK and unassigned non-BLOCK each consume only one capacity unit', () => {
+    const assignedBlock = computePublicAvailability(
+      config,
+      techs,
+      [event({ serviceType: 'BLOCK' })],
+      now,
+    );
+    expect(assignedBlock.days[1].slots).toContain('2026-12-21T13:00:00.000Z');
+
+    const pending = computePublicAvailability(
+      config,
+      techs,
+      [event({ assignedToId: null, serviceType: 'TECHNICAL_VISIT' })],
+      now,
+    );
+    expect(pending.days[1].slots).toContain('2026-12-21T13:00:00.000Z');
+  });
+
   it('never leaks event fields: output is only timezone, duration, dates and slots', () => {
     const result = computePublicAvailability(config, techs, [event({})], now);
     expect(Object.keys(result).sort()).toEqual(['days', 'durationMinutes', 'timezone']);
