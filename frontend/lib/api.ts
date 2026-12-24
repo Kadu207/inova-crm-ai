@@ -254,3 +254,89 @@ export async function apiDownloadText(
     return { ok: false, error: { status: 0, message } };
   }
 }
+
+/** Baixa arquivo binário (PDF/foto) com login; devolve Blob para salvar/exibir. */
+export async function apiDownloadBlob(
+  path: string,
+  options: { method?: 'GET' | 'POST'; body?: unknown; auth?: boolean } = {},
+): Promise<ApiResult<Blob>> {
+  const { method = 'GET', body, auth = true } = options;
+  try {
+    const headers: Record<string, string> = {};
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (auth) {
+      const bearer = getAccessToken();
+      if (bearer) headers.Authorization = `Bearer ${bearer}`;
+      const tenant = getTenantId();
+      if (tenant) headers['x-tenant-id'] = tenant;
+    }
+    const response = await fetch(`${API_BASE}${normalizePath(path)}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      cache: 'no-store',
+    });
+    if (!response.ok) {
+      let message = response.statusText;
+      try {
+        const payload = (await response.json()) as { message?: string | string[] };
+        message = Array.isArray(payload.message)
+          ? payload.message.join(', ')
+          : (payload.message ?? message);
+      } catch {
+        /* mantém statusText */
+      }
+      return { ok: false, error: { status: response.status, message } };
+    }
+    return { ok: true, data: await response.blob() };
+  } catch (err) {
+    return {
+      ok: false,
+      error: { status: 0, message: err instanceof Error ? err.message : 'Network error' },
+    };
+  }
+}
+
+export function saveBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+/** Upload multipart com login (foto da OS). */
+export async function apiUploadForm<T>(path: string, form: FormData): Promise<ApiResult<T>> {
+  try {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    const bearer = getAccessToken();
+    if (bearer) headers.Authorization = `Bearer ${bearer}`;
+    const tenant = getTenantId();
+    if (tenant) headers['x-tenant-id'] = tenant;
+    const response = await fetch(`${API_BASE}${normalizePath(path)}`, {
+      method: 'POST',
+      headers,
+      body: form,
+      cache: 'no-store',
+    });
+    if (!response.ok) {
+      let message = response.statusText;
+      try {
+        const payload = (await response.json()) as { message?: string | string[] };
+        message = Array.isArray(payload.message)
+          ? payload.message.join(', ')
+          : (payload.message ?? message);
+      } catch {
+        /* mantém statusText */
+      }
+      return { ok: false, error: { status: response.status, message } };
+    }
+    return { ok: true, data: (await response.json()) as T };
+  } catch (err) {
+    return {
+      ok: false,
+      error: { status: 0, message: err instanceof Error ? err.message : 'Network error' },
+    };
+  }
+}

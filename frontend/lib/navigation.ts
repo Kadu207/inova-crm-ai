@@ -65,6 +65,7 @@ export const NAV_ITEMS: NavItem[] = [
   { href: '/produtos', label: 'Produtos', group: 'Catálogo', icon: 'box' },
   { href: '/servicos', label: 'Serviços', group: 'Catálogo', icon: 'wrench' },
   { href: '/propostas', label: 'Propostas', group: 'Comercial', icon: 'file' },
+  { href: '/ordens-servico', label: 'Ordens de serviço', group: 'Operação', icon: 'wrench' },
   { href: '/contratos', label: 'Contratos', group: 'Comercial', icon: 'contract' },
   {
     href: '/financeiro',

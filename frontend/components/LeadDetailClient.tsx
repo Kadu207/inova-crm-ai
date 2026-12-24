@@ -163,6 +163,18 @@ export function LeadDetailClient() {
               Voltar
             </Link>
             <Link
+              href={`/propostas?leadId=${lead.id}&title=${encodeURIComponent(lead.title)}`}
+              className="btn-ghost"
+            >
+              Nova proposta
+            </Link>
+            <Link
+              href={`/ordens-servico?leadId=${lead.id}&title=${encodeURIComponent(lead.title)}`}
+              className="btn-ghost"
+            >
+              Nova OS
+            </Link>
+            <Link
               href={buildAgendaHref({
                 leadId: lead.id,
                 title: `Atendimento — ${lead.title}`,
