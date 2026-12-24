@@ -21,9 +21,10 @@ dado de cliente; sem rede, navegação mostra página offline estática.
 ## Checklist para Carlos criar o slatec (depois do merge/deploy desta spec)
 
 1. **DNS + túnel** (mesmo padrão dos outros hosts `*-crm`, Cloudflare
-   Tunnel apontando para o frontend em `127.0.0.1:9400`):
+   Tunnel apontando para a porta dedicada do slatec, `127.0.0.1:64010`
+   — spec 047; a 9400 continua sendo a do CRM):
    - ⚠️ **Nunca criar registro A/AAAA do slatec para o IP da VPS**
-     (spec 046): o frontend do CRM só escuta em `127.0.0.1:9400`, então
+     (spec 046): o frontend do CRM só escuta em localhost (9400 CRM / 64010 slatec), então
      o A cai no servidor padrão da origem e abre **outro projeto**
      (o app de agenda de `app.inovatitech.com.br`). Foi o que aconteceu
      em 2026-12-24. O slatec tem que ser CNAME para o túnel.
@@ -33,7 +34,7 @@ dado de cliente; sem rede, navegação mostra página offline estática.
      para o túnel e prova pública; sucesso = `SLATEC_TUNNEL_OK`).
    - Pelo painel: Zero Trust → Networks → Tunnels → túnel do CRM →
      Public Hostname → Add: Subdomain `slatec`, Domain
-     `inovatitech.com.br`, Service `http://127.0.0.1:9400`. O painel cria
+     `inovatitech.com.br`, Service `http://127.0.0.1:64010`. O painel cria
      o registro DNS (CNAME para o túnel, proxied) sozinho. Se já existir
      registro A do slatec, apagar **só ele** antes (não tocar no `app`).
    - Ou pelo arquivo de ingress da VPS (`/etc/cloudflared/config.yml`),
@@ -41,7 +42,7 @@ dado de cliente; sem rede, navegação mostra página offline estática.
      `infrastructure/cloudflare-tunnel-ingress.example.yml`):
      ```yaml
      - hostname: slatec.inovatitech.com.br
-       service: http://127.0.0.1:9400
+       service: http://127.0.0.1:64010
      ```
      e criando o DNS com `cloudflared tunnel route dns <nome-do-tunel> slatec.inovatitech.com.br`,
      depois reiniciando o `cloudflared`.

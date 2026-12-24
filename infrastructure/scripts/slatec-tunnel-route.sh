@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Spec 046 — slatec.inovatitech.com.br pelo túnel Cloudflare do CRM.
+# Specs 046/047 — slatec.inovatitech.com.br pelo túnel Cloudflare do CRM,
+# na porta dedicada 64010 (a 9400 continua sendo a do CRM).
 #
 # O slatec NÃO pode ser registro A para o IP da VPS: o frontend do CRM
-# escuta só em 127.0.0.1:9400 (túnel), e o A cai no servidor padrão da
+# escuta só em localhost (9400 CRM / 64010 slatec, túnel), e o A cai no
+# servidor padrão da
 # origem, que serve outro projeto (app de agenda). Este script:
 #   1. prova localmente que o frontend responde o app do técnico para o
 #      Host do slatec (middleware spec 044);
-#   2. adiciona o ingress slatec -> 127.0.0.1:9400 no config local do
+#   2. adiciona/migra o ingress slatec -> 127.0.0.1:64010 no config local do
 #      cloudflared (backup + validação + restart só do cloudflared);
 #   3. troca o DNS para CNAME do túnel (route dns --overwrite-dns);
 #   4. prova pública: slatec = técnico, CRM 200, app (agenda) intacto.
@@ -16,7 +18,7 @@ set -uo pipefail
 HOST_SLATEC="slatec.inovatitech.com.br"
 HOST_CRM="crm.inovatitech.com.br"
 HOST_APP="app.inovatitech.com.br"
-FRONTEND_LOCAL="${FRONTEND_LOCAL:-http://127.0.0.1:9400}"
+FRONTEND_LOCAL="${FRONTEND_LOCAL:-http://127.0.0.1:64010}"
 CONFIG="${CLOUDFLARED_CONFIG:-}"
 SLATEC_PUBLIC="${SLATEC_PUBLIC:-https://$HOST_SLATEC}"
 CRM_PUBLIC="${CRM_PUBLIC:-https://$HOST_CRM}"
@@ -85,8 +87,15 @@ lines = open(path).read().splitlines()
 for i, line in enumerate(lines):
     if line.strip() == f"- hostname: {host}":
         service = lines[i + 1].strip() if i + 1 < len(lines) else ""
-        sys.exit(0 if service == "service: http://127.0.0.1:9400" else 3)
-bloco = [f"  - hostname: {host}", "    service: http://127.0.0.1:9400", ""]
+        if service == "service: http://127.0.0.1:64010":
+            sys.exit(0)
+        if service == "service: http://127.0.0.1:9400":
+            indent = lines[i + 1][: len(lines[i + 1]) - len(lines[i + 1].lstrip())]
+            lines[i + 1] = indent + "service: http://127.0.0.1:64010"
+            open(out_path, "w").write("\n".join(lines) + "\n")
+            sys.exit(0)
+        sys.exit(3)
+bloco = [f"  - hostname: {host}", "    service: http://127.0.0.1:64010", ""]
 for i, line in enumerate(lines):
     if "service: http_status:404" in line:
         inicio = i - 1 if i > 0 and lines[i - 1].strip() == "- service: http_status:404" else i
@@ -118,7 +127,7 @@ if cloudflared tunnel route dns --overwrite-dns "$TUNNEL_ID" "$HOST_SLATEC" >/de
 else
   echo "DNS_FALHOU_PAINEL"
   echo "Ingress pronto. No painel Cloudflare: apague o registro A do slatec"
-  echo "e adicione Public Hostname slatec -> http://127.0.0.1:9400 no túnel do CRM."
+  echo "e adicione Public Hostname slatec -> http://127.0.0.1:64010 no túnel do CRM."
   exit 1
 fi
 

@@ -1,12 +1,17 @@
 # VPS shared override — service port map.
 # Reserved: Frontend 9400, API 9401, AI 9402, Chatwoot 9403, n8n 9404,
 #           MinIO 9405/9406, RabbitMQ UI 9407, Grafana 9408, Postgres 9410.
+#           Slatec (PWA do técnico, spec 047): 64010, segunda porta
+#           localhost do mesmo frontend; rota do túnel aponta para ela.
 #
 # Chatwoot (9403) sobe em chatwoot/docker-compose.vps.yml — rede externa inova-crm.
 services:
   frontend:
     ports:
       - '127.0.0.1:9400:3000'
+      # Spec 047: origem dedicada do slatec no túnel Cloudflare.
+      # Só localhost — nunca 0.0.0.0; acesso externo só pelo túnel.
+      - '127.0.0.1:64010:3000'
 
   api:
     ports:
