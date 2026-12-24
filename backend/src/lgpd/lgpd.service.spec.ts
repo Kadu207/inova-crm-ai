@@ -14,6 +14,8 @@ describe('LgpdService', () => {
     task: { deleteMany },
     product: { deleteMany },
     service: { deleteMany },
+    refreshToken: { deleteMany },
+    auditLog: { deleteMany },
   };
   const prisma = {
     tenant: { findMany: jest.fn() },
@@ -66,5 +68,35 @@ describe('LgpdService', () => {
         }),
       }),
     );
+  });
+});
+
+describe('LgpdService retention spec 041', () => {
+  it('purge inclui refresh tokens mortos e audit logs antigos por tenant', async () => {
+    const deleteMany = jest.fn().mockResolvedValue({ count: 1 });
+    const tx: any = {
+      company: { deleteMany },
+      contact: { deleteMany },
+      lead: { deleteMany },
+      opportunity: { deleteMany },
+      task: { deleteMany },
+      product: { deleteMany },
+      service: { deleteMany },
+      refreshToken: { deleteMany },
+      auditLog: { deleteMany },
+    };
+    const prisma: any = {
+      tenant: { findMany: jest.fn().mockResolvedValue([{ id: 't1' }]) },
+      withTenant: jest.fn((_i: string, fn: any) => fn(tx)),
+    };
+    const config: any = { get: jest.fn((_k: string, d?: string) => d) };
+    const svc = new LgpdService(prisma, config);
+    const result = await svc.purgeExpired();
+    expect(result.purged.refreshTokens).toBe(1);
+    expect(result.purged.auditLogs).toBe(1);
+    const wheres = deleteMany.mock.calls.map((c: any) => JSON.stringify(c[0].where));
+    expect(wheres.some((w: string) => w.includes('expiresAt'))).toBe(true);
+    expect(wheres.some((w: string) => w.includes('createdAt'))).toBe(true);
+    expect(wheres.every((w: string) => w.includes('t1'))).toBe(true);
   });
 });

@@ -8,7 +8,7 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { Prisma, Tenant, User, UserRole } from '../generated/prisma/client';
+import { AuditAction, Prisma, Tenant, User, UserRole } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   AuthProfileDto,
@@ -82,8 +82,10 @@ export class AuthService {
         .compare(dto.password, user?.passwordHash ?? DUMMY_HASH)
         .catch(() => false);
       if (!user || !user.isActive || locked || !valid) {
+        let result = 'failed';
         if (user && user.isActive && !locked && !valid) {
           const attempts = user.failedLoginAttempts + 1;
+          if (attempts >= MAX_FAILED_LOGINS) result = 'locked';
           await tx.user.update({
             where: { id: user.id },
             data: {
@@ -91,7 +93,20 @@ export class AuthService {
               lockedUntil: attempts >= MAX_FAILED_LOGINS ? new Date(Date.now() + LOCKOUT_MS) : null,
             },
           });
+        } else if (locked) {
+          result = 'locked';
         }
+        // Spec 041: auditoria de login (sem senha) para monitoramento.
+        await tx.auditLog.create({
+          data: {
+            tenantId: tenant.id,
+            userId: user?.id,
+            action: AuditAction.LOGIN,
+            entityType: 'auth',
+            entityId: user?.id,
+            metadata: { result, email },
+          },
+        });
         throw new UnauthorizedException('Invalid credentials');
       }
       if (user.failedLoginAttempts !== 0 || user.lockedUntil) {
@@ -100,6 +115,16 @@ export class AuthService {
           data: { failedLoginAttempts: 0, lockedUntil: null },
         });
       }
+      await tx.auditLog.create({
+        data: {
+          tenantId: tenant.id,
+          userId: user.id,
+          action: AuditAction.LOGIN,
+          entityType: 'auth',
+          entityId: user.id,
+          metadata: { result: 'success', email },
+        },
+      });
       return this.issueSession(tx, user, tenant);
     });
   }
