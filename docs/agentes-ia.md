@@ -79,3 +79,13 @@ Agentes **nunca** acessam PostgreSQL, MinIO ou RabbitMQ diretamente. Todas as a�
 | `.cursor/rules/inova-crm-harness.mdc` | Always-on                          |
 
 Engenharia: Fases 0–7 DONE; pós-fase via Spec Kit (`026+`). Ver [`roadmap.md`](./roadmap.md).
+
+## Spec 039 — agentes no CRM com aprovação humana
+
+Página `/agentes-ia`, API `/api/v1/ai/agents`. Atendimento, comercial,
+técnico e gestor geram sugestão `pending_approval` em `ai_suggestions`
+(RLS por tenant); humano aprova/recusa uma única vez, com auditoria.
+Nenhum agente envia mensagem, define preço/desconto ou altera registro.
+Motor determinístico sem chave externa; LLM futuro entra atrás de
+`AiAgentsService.suggest` mantendo allowlist e recusas do backend.
+Skills de desenvolvimento: `.cursor/skills/inova-*`.

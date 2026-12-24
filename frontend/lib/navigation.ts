@@ -83,6 +83,13 @@ export const NAV_ITEMS: NavItem[] = [
   },
   { href: '/atendimento', label: 'Atendimento', group: 'Canais', icon: 'chat' },
   {
+    href: '/agentes-ia',
+    label: 'Agentes de IA',
+    group: 'Canais',
+    icon: 'chat',
+    roles: ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'SALES', 'SUPPORT'],
+  },
+  {
     href: '/relatorios',
     label: 'Relatórios',
     group: 'Insights',
