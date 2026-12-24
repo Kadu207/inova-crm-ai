@@ -9,11 +9,22 @@ import {
 } from '@aws-sdk/client-s3';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import {
+  compressForStorage,
+  decryptObject,
+  encryptObject,
+  isEncryptedObject,
+  parseKeyring,
+  type Keyring,
+} from './storage-crypto';
 
 /**
- * Object storage for tenant-scoped blobs (bulk CSV, future attachments).
+ * Object storage for tenant-scoped blobs (bulk CSV, fotos, anexos).
  * Prefers MinIO/S3 when MINIO_ENDPOINT + credentials are set; otherwise local disk.
  * Keys must start with `{tenantId}/` (ADR 002).
+ * Spec 042: compacta e, com STORAGE_ENCRYPTION_MODE=on, criptografa em
+ * repouso (envelope AES-256-GCM) antes de gravar; leitura é transparente
+ * e objeto legado sem envelope continua legível.
  */
 @Injectable()
 export class StorageService implements OnModuleInit {
@@ -22,6 +33,8 @@ export class StorageService implements OnModuleInit {
   private readonly bucket: string;
   private readonly localRoot: string;
   readonly driver: 'minio' | 'local';
+  private readonly keyring: Keyring | null;
+  readonly encryptionEnabled: boolean;
 
   constructor(private readonly config: ConfigService) {
     const endpointRaw = this.config.get<string>('MINIO_ENDPOINT')?.trim() ?? '';
@@ -39,6 +52,15 @@ export class StorageService implements OnModuleInit {
       'inova-crm';
     this.localRoot =
       this.config.get<string>('BULK_STORAGE_DIR')?.trim() || join(process.cwd(), '.data', 'bulk');
+
+    // Fail-closed: modo on sem chave válida derruba o boot (spec 042).
+    this.keyring = parseKeyring({
+      mode: this.config.get<string>('STORAGE_ENCRYPTION_MODE'),
+      key: this.config.get<string>('STORAGE_ENCRYPTION_KEY'),
+      keyId: this.config.get<string>('STORAGE_ENCRYPTION_KEY_ID'),
+      previous: this.config.get<string>('STORAGE_ENCRYPTION_KEYS_PREVIOUS'),
+    });
+    this.encryptionEnabled = this.keyring !== null;
 
     if (endpointRaw && accessKey && secretKey) {
       const useSsl = this.config.get<string>('MINIO_USE_SSL') === 'true';
@@ -73,39 +95,44 @@ export class StorageService implements OnModuleInit {
     }
   }
 
-  async putObject(key: string, body: string | Buffer, contentType = 'text/csv'): Promise<void> {
+  async putObject(
+    key: string,
+    body: string | Buffer,
+    contentType = 'text/csv',
+  ): Promise<{ originalBytes: number; storedBytes: number; encrypted: boolean }> {
     this.assertTenantKey(key);
+    const raw = typeof body === 'string' ? Buffer.from(body, 'utf8') : body;
+    const compressed = await compressForStorage(key, raw, contentType);
+    const sealed =
+      this.keyring || compressed.encoding !== 'none'
+        ? encryptObject(compressed.body, contentType, this.keyring, {
+            encoding: compressed.encoding,
+            originalBytes: compressed.originalBytes,
+          })
+        : compressed.body;
     if (this.client) {
       await this.client.send(
         new PutObjectCommand({
           Bucket: this.bucket,
           Key: key,
-          Body: typeof body === 'string' ? Buffer.from(body, 'utf8') : body,
-          ContentType: contentType,
+          Body: sealed,
+          ContentType: 'application/octet-stream',
         }),
       );
-      return;
+    } else {
+      const full = join(this.localRoot, key);
+      await mkdir(dirname(full), { recursive: true });
+      await writeFile(full, sealed);
     }
-    const full = join(this.localRoot, key);
-    await mkdir(dirname(full), { recursive: true });
-    await writeFile(full, body, typeof body === 'string' ? 'utf8' : undefined);
+    return {
+      originalBytes: compressed.originalBytes,
+      storedBytes: sealed.length,
+      encrypted: this.encryptionEnabled,
+    };
   }
 
   async getObjectText(key: string): Promise<string> {
-    this.assertTenantKey(key);
-    if (this.client) {
-      const res = await this.client.send(
-        new GetObjectCommand({
-          Bucket: this.bucket,
-          Key: key,
-        }),
-      );
-      if (!res.Body) {
-        throw new Error(`Empty object body for key=${key}`);
-      }
-      return res.Body.transformToString('utf8');
-    }
-    return readFile(join(this.localRoot, key), 'utf8');
+    return (await this.getObjectBuffer(key)).toString('utf8');
   }
 
   async getObjectBuffer(key: string): Promise<Buffer> {
@@ -113,9 +140,11 @@ export class StorageService implements OnModuleInit {
     if (this.client) {
       const res = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
       if (!res.Body) throw new Error(`Empty object body for key=${key}`);
-      return Buffer.from(await res.Body.transformToByteArray());
+      const raw = Buffer.from(await res.Body.transformToByteArray());
+      return isEncryptedObject(raw) ? decryptObject(raw, this.keyring) : raw;
     }
-    return readFile(join(this.localRoot, key));
+    const raw = await readFile(join(this.localRoot, key));
+    return isEncryptedObject(raw) ? decryptObject(raw, this.keyring) : raw;
   }
 
   private assertTenantKey(key: string): void {
