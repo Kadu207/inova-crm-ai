@@ -82,6 +82,7 @@ Decisões de Carlos (20/12/2026): 2 técnicos (ele e mais um colaborador); dura�
 
 Regras que valem em produção:
 
+- Capacidade é exatamente a lista de técnicos participantes salva na configuração: sem nenhum técnico participante marcado, nenhum horário é oferecido e nenhuma solicitação pública é aceita (fail-closed; não há fallback para todos os usuários do tenant). Antes de publicar/deployar essa regra, marcar os técnicos participantes e salvar.
 - Horário livre se pelo menos um técnico participante estiver livre; ocupante sem técnico (solicitação pendente, bloqueio da empresa) consome uma unidade de capacidade. A ocupação reusa a janela da fase 1: `[startsAt − travelMinutes, endsAt]`.
 - Evento sincronizado do Google/Outlook só bloqueia se estiver atribuído a um técnico participante; sem técnico não bloqueia, para agenda pessoal não fechar a grade silenciosamente. Para bloquear: atribuir o técnico ou criar um bloqueio (`BLOCK`) no CRM.
 - Solicitação pendente segura o horário pela retenção configurada (24h padrão, nunca além do próprio horário). Confirmar depois da retenção vencida expira na hora (409); a grade pública ignora retenção vencida mesmo antes do cron.

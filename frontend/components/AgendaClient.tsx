@@ -10,7 +10,7 @@ import { getSession } from '@/lib/auth';
 import { parseAgendaLinkContext, type AgendaLinkContext } from '@/lib/agenda-link';
 
 type EventStatus =
-  'REQUESTED' | 'CONFIRMED' | 'EN_ROUTE' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED' | 'NOT_DONE';
+  'REQUESTED' | 'CONFIRMED' | 'EN_ROUTE' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
 type ServiceType =
   'INSTALLATION' | 'MAINTENANCE' | 'TECHNICAL_VISIT' | 'QUOTE' | 'FOLLOW_UP' | 'BLOCK' | 'OTHER';
 type Priority = 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
@@ -74,7 +74,6 @@ const STATUS_LABEL: Record<EventStatus, string> = {
   IN_PROGRESS: 'Em atendimento',
   COMPLETED: 'Concluído',
   CANCELLED: 'Cancelado',
-  NOT_DONE: 'Não realizado',
 };
 
 const STATUS_COLOR: Record<EventStatus, string> = {
@@ -84,7 +83,6 @@ const STATUS_COLOR: Record<EventStatus, string> = {
   IN_PROGRESS: '#fb923c',
   COMPLETED: '#34d399',
   CANCELLED: '#f87171',
-  NOT_DONE: '#f97316',
 };
 
 /** Same transitions the API enforces (PR #6). */
@@ -95,7 +93,6 @@ const TRANSITIONS: Record<EventStatus, EventStatus[]> = {
   IN_PROGRESS: ['COMPLETED', 'CANCELLED'],
   COMPLETED: [],
   CANCELLED: ['REQUESTED', 'CONFIRMED'],
-  NOT_DONE: ['REQUESTED', 'CONFIRMED'],
 };
 
 const SERVICE_LABEL: Record<ServiceType, string> = {
@@ -622,7 +619,8 @@ export function AgendaClient() {
             Disponibilidade pública (página de horários livres)
           </summary>
           <p className="mb-3 mt-2 text-xs text-faint">
-            Regras que a página pública vai usar. Padrão: solicitação com a sua confirmação.
+            Regras que a página pública vai usar. Padrão: solicitação com a sua confirmação. Sem
+            nenhum técnico participante marcado, nenhum horário é oferecido.
           </p>
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {WEEKDAY_LABEL.map((label, weekday) => {

@@ -3,7 +3,9 @@ import { CalendarService } from './calendar.service';
 
 describe('CalendarService', () => {
   const tx = {
-    tenantConfig: { findUnique: jest.fn().mockResolvedValue(null) },
+    tenantConfig: {
+      findUnique: jest.fn().mockResolvedValue({ value: { technicianIds: ['user-1', 'user-2'] } }),
+    },
     user: { findMany: jest.fn().mockResolvedValue([{ id: 'user-1' }, { id: 'user-2' }]) },
     calendarEvent: {
       findMany: jest.fn().mockResolvedValue([]),
@@ -374,7 +376,7 @@ describe('CalendarService', () => {
   });
 
   describe('public availability (phase 2, unauthenticated)', () => {
-    it('reads config, technicians and events inside withTenant, not via ALS delegates', async () => {
+    it('reads config and events inside withTenant, not via ALS delegates', async () => {
       const result = await service.publicAvailability('inova');
 
       expect(prisma.tenant.findFirst).toHaveBeenCalledWith({
@@ -385,10 +387,8 @@ describe('CalendarService', () => {
       expect(tx.tenantConfig.findUnique).toHaveBeenCalledWith({
         where: { tenantId_key: { tenantId: 'tenant-a', key: 'agendaAvailability' } },
       });
-      expect(tx.user.findMany).toHaveBeenCalledWith({
-        where: { tenantId: 'tenant-a' },
-        select: { id: true },
-      });
+      // Capacity comes from the configured participants only.
+      expect(tx.user.findMany).not.toHaveBeenCalled();
       expect(tx.calendarEvent.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: expect.objectContaining({ tenantId: 'tenant-a' }),
@@ -411,6 +411,16 @@ describe('CalendarService', () => {
       expect(result.durationMinutes).toBe(60);
       expect(result.days).toHaveLength(14);
       expect(result.days.every((day) => Array.isArray(day.slots))).toBe(true);
+    });
+
+    it('offers no slots when no participating technician is configured (fail-closed)', async () => {
+      tx.tenantConfig.findUnique.mockResolvedValueOnce(null);
+      const result = await service.publicAvailability('inova');
+      expect(result.days).toHaveLength(14);
+      expect(result.days.every((day) => day.slots.length === 0)).toBe(true);
+      // Capacity must come only from configured participants: never fall
+      // back to every user in the tenant (any role, active or not).
+      expect(tx.user.findMany).not.toHaveBeenCalled();
     });
 
     it('returns 404 for an unknown tenant slug without opening a transaction', async () => {
@@ -521,6 +531,15 @@ describe('CalendarService', () => {
       expect(tx.calendarEvent.create).not.toHaveBeenCalled();
     });
 
+    it('rejects a public request when no participating technician is configured', async () => {
+      tx.tenantConfig.findUnique.mockResolvedValueOnce(null);
+      await expect(service.publicBookingRequest('inova', dto, now)).rejects.toThrow(
+        ConflictException,
+      );
+      expect(tx.user.findMany).not.toHaveBeenCalled();
+      expect(tx.lead.create).not.toHaveBeenCalled();
+      expect(tx.calendarEvent.create).not.toHaveBeenCalled();
+    });
 
     it('rejects a direct public request under an unassigned company BLOCK, creating nothing', async () => {
       tx.calendarEvent.findMany.mockResolvedValueOnce([
@@ -608,7 +627,9 @@ describe('CalendarService', () => {
     });
 
     it('born CONFIRMED when bookingMode is DIRECT', async () => {
-      tx.tenantConfig.findUnique.mockResolvedValueOnce({ value: { bookingMode: 'DIRECT' } });
+      tx.tenantConfig.findUnique.mockResolvedValueOnce({
+        value: { bookingMode: 'DIRECT', technicianIds: ['user-1', 'user-2'] },
+      });
       const result = await service.publicBookingRequest('inova', dto, now);
       expect(result).toMatchObject({
         status: 'CONFIRMED',
