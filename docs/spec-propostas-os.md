@@ -190,18 +190,63 @@ OS: `GET /service-orders`, `GET /service-orders/:id`,
 `POST /service-orders/:id/send-acceptance`,
 `POST /public/service-orders/:tenantSlug/view|accept` (público, throttle).
 
-## 7. Fora de escopo desta fatia (plano de fatias)
+## 7. Fatia 2 (telas, aceite público, PDF e fotos) — neste PR
 
-1. **Esta fatia**: spec + domínio backend completo (schema/migration RLS,
-   regras, API, aceite por link, conversão) + testes de acesso negado.
-2. Frontend: telas de proposta/OS no CRM, página pública de aceite com a
-   identidade dos modelos v2, visão do técnico na agenda.
-3. PDF gerado a partir dos dados (layout v2), envio do link por
-   WhatsApp/e-mail/Telegram, upload de fotos da OS.
-4. Financeiro: gerar fatura/contas a receber a partir da OS aceita,
-   PIX com QR/copia-e-cola, baixa de pagamento.
-5. Versionamento de proposta enviada, assinatura eletrônica com validade
-   jurídica reforçada, estoque de materiais.
+Layout híbrido decidido por Carlos: **telas internas do gestor em painel**
+(identidade grafite/laranja do CRM) e **página pública do cliente clara
+(tipo A)**, no espírito dos modelos v2 (cabeçalho grafite, faixa laranja,
+seções numeradas). Técnico vê a OS dele sem custo/margem.
+
+- **CRM**: `/propostas` (lista com filtro/busca, criar a partir do lead —
+  inclusive botão "Nova proposta"/"Nova OS" no detalhe do lead) e
+  `/propostas/[id]` (editar rascunho com itens/custo interno, enviar para
+  aprovação, diretor aprova/devolve com observação, gerar/reenviar link,
+  converter em OS com técnico e data, baixar PDF, margem só para
+  diretor/gestor/comercial porque a API só manda para eles).
+- **CRM**: `/ordens-servico` (lista; técnico só vê a fila dele porque a API
+  filtra) e `/ordens-servico/[id]` (classificação, itens, execução do
+  técnico com diagnóstico/checklist/status, registro de atendimento, fotos
+  antes/depois, edição comercial com trava do valor aprovado, gerar link de
+  aceite com a OS concluída, baixar PDF).
+- **Aceite público**: `/aceite/proposta/[tenantSlug]` e
+  `/aceite/os/[tenantSlug]`. O token vai no **fragmento** da URL (`#token`),
+  que o navegador não envia ao servidor — não cai em log nem em referer; a
+  página lê o fragmento e manda o token no corpo, como a API exige. Cliente
+  confere itens/valores/condições, marca opcionais (total recalculado no
+  backend no aceite), aceita com nome/documento opcional ou recusa com
+  motivo (proposta). Link expirado/já usado mostra orientação para pedir
+  novo link. Página com `noindex`.
+- **PDF do cliente** gerado dos dados no layout v2, sem dependência nova
+  (gerador mínimo A4/Helvetica em `backend/src/common/pdf.ts` +
+  `document-pdf.ts`): `GET /proposals/:id/pdf`,
+  `GET /service-orders/:id/pdf` (login; técnico só a OS dele) e
+  `POST /public/{proposals,service-orders}/:tenantSlug/pdf` (token no
+  corpo). Custo/margem nunca entram, nem para o diretor — é o documento do
+  cliente.
+- **Envio do link**: sem disparo automático (não há canal de e-mail/WhatsApp
+  transacional ligado a propostas/OS hoje). Ao enviar/reenviar, a tela mostra
+  o link **uma única vez** (backend guarda só o hash) com copiar + botões
+  WhatsApp/e-mail do contato quando cadastrados (mensagem pronta, envio
+  manual pelo comercial). O envio/reenvio fica na auditoria
+  (`sent_to_client`/`resent_to_client`/`acceptance_sent`). Reenviar proposta
+  já enviada gera link novo e invalida o anterior.
+- **Fotos da OS**: `POST /service-orders/:id/photos` (multipart, campo
+  `photo`) e `GET /service-orders/:id/photos/:filename`, reusando o storage
+  do tenant (MinIO/local). Backend valida permissão (técnico responsável,
+  gestor ou diretor), tipo real pelos bytes (JPEG/PNG/WebP), até 8 MB e até
+  50 fotos; download exige login e visibilidade da OS. A OS guarda só o
+  caminho da API em `photoUrls`.
+- **Seletor de técnico**: `GET /service-orders/technicians` (comercial/
+  gestor/diretor) devolve só id/nome/papel de usuários ativos que podem
+  receber OS, porque `/users` é restrito a ADMIN/MANAGER.
+- Respostas de proposta/OS agora incluem cliente/contato/lead/responsável/
+  técnico (só id/nome/contato) para as telas não precisarem de chamadas
+  extras nem exporem dado além do necessário.
+
+Fora desta fatia (próximas): disparo automático do link
+(WhatsApp/e-mail/Telegram), financeiro a partir da OS aceita (fatura, PIX
+QR/copia-e-cola, baixa), versionamento de proposta enviada, assinatura
+eletrônica reforçada, estoque de materiais, visão da OS dentro da agenda.
 
 ## 8. Critérios de aceite e prova (TDD/EDD)
 

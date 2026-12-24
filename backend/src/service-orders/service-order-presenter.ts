@@ -1,8 +1,18 @@
 import { Prisma } from '../generated/prisma/client';
 import { Actor, canSeeMargin } from '../common/document-access';
 
+export const SERVICE_ORDER_INCLUDE = {
+  items: { orderBy: { sortOrder: 'asc' } },
+  entries: { orderBy: { entryDate: 'asc' } },
+  lead: { select: { id: true, title: true } },
+  company: { select: { id: true, name: true, document: true } },
+  contact: { select: { id: true, name: true, email: true, phone: true } },
+  assignedTo: { select: { id: true, name: true, role: true } },
+  proposal: { select: { id: true, number: true, status: true } },
+} as const;
+
 export type ServiceOrderWithItems = Prisma.ServiceOrderGetPayload<{
-  include: { items: true; entries: true };
+  include: typeof SERVICE_ORDER_INCLUDE;
 }>;
 
 /**

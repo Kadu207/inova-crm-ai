@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   DocumentSequenceKind,
@@ -33,12 +34,16 @@ import {
   UpdateServiceOrderExecutionDto,
 } from './dto/service-order.dto';
 import { assertValidAreas, EMPTY_CHECKLIST } from './service-order-constants';
-import { presentServiceOrder, ServiceOrderWithItems } from './service-order-presenter';
+import {
+  presentServiceOrder,
+  SERVICE_ORDER_INCLUDE,
+  ServiceOrderWithItems,
+} from './service-order-presenter';
+import { buildServiceOrderPdf } from '../common/document-pdf';
+import { StorageService } from '../storage/storage.service';
+import { randomUUID } from 'node:crypto';
 
-const ORDER_INCLUDE = {
-  items: { orderBy: { sortOrder: 'asc' } },
-  entries: { orderBy: { entryDate: 'asc' } },
-} as const;
+const ORDER_INCLUDE = SERVICE_ORDER_INCLUDE;
 
 /** Transições de execução permitidas ao técnico (regra no backend). */
 const EXECUTION_TRANSITIONS: Record<string, ServiceOrderStatus[]> = {
@@ -67,7 +72,10 @@ const EXECUTION_TRANSITIONS: Record<string, ServiceOrderStatus[]> = {
  */
 @Injectable()
 export class ServiceOrdersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly storage?: StorageService,
+  ) {}
 
   async findAll(
     tenantId: string,
@@ -398,6 +406,115 @@ export class ServiceOrdersService {
     };
   }
 
+  /** Técnicos que podem receber OS (para o seletor da tela; regra no backend). */
+  async listTechnicians(
+    tenantId: string,
+    actor: Actor,
+  ): Promise<{ id: string; name: string; role: string }[]> {
+    assertCommercial(actor);
+    const users = await this.prisma.user.findMany({
+      where: {
+        tenantId,
+        isActive: true,
+        role: { in: [UserRole.SUPPORT, UserRole.MANAGER, UserRole.ADMIN] },
+      },
+      select: { id: true, name: true, role: true },
+      orderBy: { name: 'asc' },
+    });
+    return users.map((user) => ({ id: user.id, name: user.name, role: user.role }));
+  }
+
+  /** PDF do cliente (layout v2), sem custo/margem para qualquer papel. */
+  async getPdf(
+    tenantId: string,
+    actor: Actor,
+    id: string,
+  ): Promise<{ buffer: Buffer; filename: string }> {
+    const order = await this.getVisibleOrThrow(tenantId, actor, id);
+    return {
+      buffer: buildServiceOrderPdf(presentServiceOrder(order, null)),
+      filename: `${order.number ?? 'ordem-de-servico'}.pdf`,
+    };
+  }
+
+  /**
+   * Upload de foto da OS (antes/depois). Validação de tipo real (bytes),
+   * tamanho e permissão é do backend; o arquivo vai para o storage do tenant
+   * e a OS guarda só o caminho da API (download exige login e visibilidade).
+   */
+  async uploadPhoto(
+    tenantId: string,
+    actor: Actor,
+    id: string,
+    file: { buffer: Buffer; mimetype: string; size: number } | undefined,
+  ): Promise<Record<string, unknown>> {
+    const current = await this.getVisibleOrThrow(tenantId, actor, id);
+    this.assertCanExecute(actor, current);
+    if (!this.storage) {
+      throw new BadRequestException('Armazenamento de fotos indisponível');
+    }
+    if (!file || !file.buffer || file.size === 0) {
+      throw new BadRequestException('Envie uma foto (JPEG, PNG ou WebP)');
+    }
+    if (file.size > MAX_PHOTO_BYTES) {
+      throw new BadRequestException('Foto maior que 8 MB; reduza e tente de novo');
+    }
+    const kind = detectPhotoKind(file.buffer);
+    if (!kind || kind.mimetype !== file.mimetype) {
+      throw new BadRequestException('Arquivo não é uma foto JPEG, PNG ou WebP válida');
+    }
+    if ((current.photoUrls?.length ?? 0) >= 50) {
+      throw new BadRequestException('Limite de 50 fotos por OS atingido');
+    }
+    const filename = `${randomUUID()}.${kind.extension}`;
+    await this.storage.putObject(
+      `${tenantId}/service-orders/${id}/${filename}`,
+      file.buffer,
+      kind.mimetype,
+    );
+    const photoPath = `/service-orders/${id}/photos/${filename}`;
+    const updated = await this.prisma.withTenant(tenantId, async (tx) => {
+      const order = await tx.serviceOrder.update({
+        where: { id },
+        data: {
+          photoUrls: [...(current.photoUrls ?? []), photoPath],
+          updatedById: actor.sub,
+        },
+        include: ORDER_INCLUDE,
+      });
+      await auditDocumentEvent(tx, tenantId, actor.sub, 'ServiceOrder', id, 'photo_uploaded', {
+        filename,
+      });
+      return order;
+    });
+    return presentServiceOrder(updated, actor);
+  }
+
+  async getPhoto(
+    tenantId: string,
+    actor: Actor,
+    id: string,
+    filename: string,
+  ): Promise<{ buffer: Buffer; contentType: string }> {
+    const current = await this.getVisibleOrThrow(tenantId, actor, id);
+    if (!/^[a-f0-9-]{36}\.(jpg|png|webp)$/.test(filename)) {
+      throw new NotFoundException('Foto não encontrada');
+    }
+    const photoPath = `/service-orders/${id}/photos/${filename}`;
+    if (!(current.photoUrls ?? []).includes(photoPath) || !this.storage) {
+      throw new NotFoundException('Foto não encontrada');
+    }
+    const buffer = await this.storage.getObjectBuffer(
+      `${tenantId}/service-orders/${id}/${filename}`,
+    );
+    const contentType = filename.endsWith('.png')
+      ? 'image/png'
+      : filename.endsWith('.webp')
+        ? 'image/webp'
+        : 'image/jpeg';
+    return { buffer, contentType };
+  }
+
   // ─── Cliente (link público com token) ─────────────────────────────────────
 
   async publicView(tenantSlug: string, token: string): Promise<Record<string, unknown>> {
@@ -406,6 +523,20 @@ export class ServiceOrdersService {
       this.findByToken(tx, tenant.id, token),
     );
     return { ...presentServiceOrder(order, null), tenantName: tenant.name };
+  }
+
+  async publicPdf(
+    tenantSlug: string,
+    token: string,
+  ): Promise<{ buffer: Buffer; filename: string }> {
+    const tenant = await this.resolveTenant(tenantSlug);
+    const order = await this.prisma.withTenant(tenant.id, (tx) =>
+      this.findByToken(tx, tenant.id, token),
+    );
+    return {
+      buffer: buildServiceOrderPdf(presentServiceOrder(order, null)),
+      filename: `${order.number ?? 'ordem-de-servico'}.pdf`,
+    };
   }
 
   async publicAccept(
@@ -560,4 +691,30 @@ export class ServiceOrdersService {
       sortOrder: index,
     }));
   }
+}
+
+export const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
+
+/** Tipo real da foto pelos bytes iniciais (não confia no nome/MIME declarado). */
+export function detectPhotoKind(buffer: Buffer): { mimetype: string; extension: string } | null {
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return { mimetype: 'image/jpeg', extension: 'jpg' };
+  }
+  if (
+    buffer.length >= 8 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47
+  ) {
+    return { mimetype: 'image/png', extension: 'png' };
+  }
+  if (
+    buffer.length >= 12 &&
+    buffer.toString('ascii', 0, 4) === 'RIFF' &&
+    buffer.toString('ascii', 8, 12) === 'WEBP'
+  ) {
+    return { mimetype: 'image/webp', extension: 'webp' };
+  }
+  return null;
 }

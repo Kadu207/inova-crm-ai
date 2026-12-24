@@ -23,7 +23,10 @@ import {
   auditDocumentEvent,
   nextDocumentNumber,
 } from '../common/document-sequence';
-import { presentServiceOrder } from '../service-orders/service-order-presenter';
+import {
+  presentServiceOrder,
+  SERVICE_ORDER_INCLUDE,
+} from '../service-orders/service-order-presenter';
 import {
   ConvertProposalDto,
   CreateProposalDto,
@@ -33,10 +36,11 @@ import {
   PublicProposalRejectDto,
   UpdateProposalDto,
 } from './dto/proposal.dto';
-import { presentProposal, ProposalWithItems } from './proposal-presenter';
+import { presentProposal, PROPOSAL_INCLUDE, ProposalWithItems } from './proposal-presenter';
+import { buildProposalPdf } from '../common/document-pdf';
 import { computeProposalTotals, computeServiceOrderTotals, money } from './proposal-totals';
 
-const ITEMS_INCLUDE = { items: { orderBy: { sortOrder: 'asc' } } } as const;
+const ITEMS_INCLUDE = PROPOSAL_INCLUDE;
 
 /**
  * Propostas comerciais (docs/spec-propostas-os.md).
@@ -287,7 +291,9 @@ export class ProposalsService {
   async send(tenantId: string, actor: Actor, id: string): Promise<Record<string, unknown>> {
     assertCommercial(actor);
     const current = await this.getOrThrow(tenantId, id);
-    if (current.status !== ProposalStatus.APPROVED) {
+    // Reenvio de proposta já enviada gera um link novo e invalida o anterior
+    // (o token cru só aparece uma vez; se o comercial perdeu, precisa reenviar).
+    if (current.status !== ProposalStatus.APPROVED && current.status !== ProposalStatus.SENT) {
       throw new ConflictException(
         'Proposta só pode ser enviada ao cliente depois da aprovação do diretor',
       );
@@ -309,9 +315,17 @@ export class ProposalsService {
         },
         include: ITEMS_INCLUDE,
       });
-      await auditDocumentEvent(tx, tenantId, actor.sub, 'Proposal', id, 'sent_to_client', {
-        acceptanceTokenExpiresAt: expiresAt.toISOString(),
-      });
+      await auditDocumentEvent(
+        tx,
+        tenantId,
+        actor.sub,
+        'Proposal',
+        id,
+        current.status === ProposalStatus.SENT ? 'resent_to_client' : 'sent_to_client',
+        {
+          acceptanceTokenExpiresAt: expiresAt.toISOString(),
+        },
+      );
       return proposal;
     });
     return {
@@ -338,7 +352,7 @@ export class ProposalsService {
     }
     const existing = await this.prisma.serviceOrder.findFirst({
       where: { tenantId, proposalId: id },
-      include: { items: { orderBy: { sortOrder: 'asc' } }, entries: true },
+      include: SERVICE_ORDER_INCLUDE,
     });
     if (existing) return presentServiceOrder(existing, actor);
 
@@ -417,7 +431,7 @@ export class ProposalsService {
             })),
           },
         },
-        include: { items: { orderBy: { sortOrder: 'asc' } }, entries: true },
+        include: SERVICE_ORDER_INCLUDE,
       });
       await auditDocumentEvent(tx, tenantId, actor.sub, 'ServiceOrder', order.id, 'created', {
         number,
@@ -429,6 +443,20 @@ export class ProposalsService {
     return presentServiceOrder(created, actor);
   }
 
+  /** PDF do cliente (layout v2), sem custo/margem para qualquer papel. */
+  async getPdf(
+    tenantId: string,
+    actor: Actor,
+    id: string,
+  ): Promise<{ buffer: Buffer; filename: string }> {
+    const proposal = await this.getOrThrow(tenantId, id);
+    const presented = presentProposal(proposal, null);
+    return {
+      buffer: buildProposalPdf(presented),
+      filename: `${proposal.number ?? 'proposta'}.pdf`,
+    };
+  }
+
   // ─── Cliente (link público com token) ─────────────────────────────────────
 
   async publicView(tenantSlug: string, token: string): Promise<Record<string, unknown>> {
@@ -437,6 +465,20 @@ export class ProposalsService {
       this.findByToken(tx, tenant.id, token),
     );
     return { ...presentProposal(proposal, null), tenantName: tenant.name };
+  }
+
+  async publicPdf(
+    tenantSlug: string,
+    token: string,
+  ): Promise<{ buffer: Buffer; filename: string }> {
+    const tenant = await this.resolveTenant(tenantSlug);
+    const proposal = await this.prisma.withTenant(tenant.id, (tx) =>
+      this.findByToken(tx, tenant.id, token),
+    );
+    return {
+      buffer: buildProposalPdf(presentProposal(proposal, null)),
+      filename: `${proposal.number ?? 'proposta'}.pdf`,
+    };
   }
 
   async publicAccept(

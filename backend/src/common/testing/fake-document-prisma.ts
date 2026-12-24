@@ -21,6 +21,11 @@ function matches(row: Row, where: Record<string, unknown> | undefined): boolean 
       if (!value.some((option) => matches(row, option as Record<string, unknown>))) return false;
       continue;
     }
+    if (value && typeof value === 'object' && 'in' in (value as Record<string, unknown>)) {
+      const list = (value as { in: unknown[] }).in;
+      if (!list.includes(row[key])) return false;
+      continue;
+    }
     if (row[key] !== value) return false;
   }
   return true;
@@ -35,11 +40,11 @@ export class FakeDocumentPrisma {
   products: Row[] = [];
   services: Row[] = [];
   users: Row[] = [
-    { id: 'admin-1', tenantId: 'tenant-a', role: 'ADMIN', name: 'Diretor' },
-    { id: 'manager-1', tenantId: 'tenant-a', role: 'MANAGER', name: 'Gestor' },
-    { id: 'sales-1', tenantId: 'tenant-a', role: 'SALES', name: 'Comercial' },
-    { id: 'tech-1', tenantId: 'tenant-a', role: 'SUPPORT', name: 'Técnico 1' },
-    { id: 'tech-2', tenantId: 'tenant-a', role: 'SUPPORT', name: 'Técnico 2' },
+    { id: 'admin-1', tenantId: 'tenant-a', role: 'ADMIN', name: 'Diretor', isActive: true },
+    { id: 'manager-1', tenantId: 'tenant-a', role: 'MANAGER', name: 'Gestor', isActive: true },
+    { id: 'sales-1', tenantId: 'tenant-a', role: 'SALES', name: 'Comercial', isActive: true },
+    { id: 'tech-1', tenantId: 'tenant-a', role: 'SUPPORT', name: 'Técnico 1', isActive: true },
+    { id: 'tech-2', tenantId: 'tenant-a', role: 'SUPPORT', name: 'Técnico 2', isActive: true },
   ];
   calendarEvents: Row[] = [{ id: 'event-1', tenantId: 'tenant-a', title: 'Atendimento' }];
   proposals: Row[] = [];
@@ -140,12 +145,27 @@ export class FakeDocumentPrisma {
     }
   }
 
+  private relation(rows: Row[], id: unknown): Row | null {
+    if (!id) return null;
+    const found = rows.find((candidate) => candidate.id === id);
+    return found ? { ...found } : null;
+  }
+
   private withProposalItems = (row: Row): Row => ({
     ...row,
     items: this.proposalItems
       .filter((item) => item.proposalId === row.id)
       .sort((a, b) => Number(a.sortOrder) - Number(b.sortOrder))
       .map((item) => ({ ...item })),
+    lead: this.relation(this.leads, row.leadId),
+    company: this.relation(this.companies, row.companyId),
+    contact: this.relation(this.contacts, row.contactId),
+    createdBy: this.relation(this.users, row.createdById),
+    approvedBy: this.relation(this.users, row.approvedById),
+    serviceOrder: (() => {
+      const order = this.serviceOrders.find((candidate) => candidate.proposalId === row.id);
+      return order ? { id: order.id, number: order.number, status: order.status } : null;
+    })(),
   });
 
   private withOrderItems = (row: Row): Row => ({
@@ -157,6 +177,11 @@ export class FakeDocumentPrisma {
     entries: this.serviceOrderEntries
       .filter((entry) => entry.serviceOrderId === row.id)
       .map((entry) => ({ ...entry })),
+    lead: this.relation(this.leads, row.leadId),
+    company: this.relation(this.companies, row.companyId),
+    contact: this.relation(this.contacts, row.contactId),
+    assignedTo: this.relation(this.users, row.assignedToId),
+    proposal: this.relation(this.proposals, row.proposalId),
   });
 
   tenant = this.delegate(this.tenants, 'tenant');

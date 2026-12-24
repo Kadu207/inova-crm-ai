@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { ProposalStatus, UserRole } from '../generated/prisma/client';
@@ -36,6 +37,21 @@ export class ProposalsController {
   @Get(':id')
   findOne(@TenantId() tenantId: string, @CurrentUser() user: JwtPayload, @Param('id') id: string) {
     return this.proposalsService.findOne(tenantId, user, id);
+  }
+
+  /** PDF do cliente gerado dos dados (layout v2, sem custo/margem). */
+  @Get(':id/pdf')
+  async pdf(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+    @Res() response: Response,
+  ): Promise<void> {
+    const { buffer, filename } = await this.proposalsService.getPdf(tenantId, user, id);
+    response
+      .setHeader('Content-Type', 'application/pdf')
+      .setHeader('Content-Disposition', `attachment; filename="${filename}"`)
+      .send(buffer);
   }
 
   @Post()
@@ -121,6 +137,21 @@ export class PublicProposalsController {
   @Post(':tenantSlug/view')
   view(@Param('tenantSlug') tenantSlug: string, @Body() dto: PublicProposalTokenDto) {
     return this.proposalsService.publicView(tenantSlug, dto.token);
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post(':tenantSlug/pdf')
+  async pdf(
+    @Param('tenantSlug') tenantSlug: string,
+    @Body() dto: PublicProposalTokenDto,
+    @Res() response: Response,
+  ): Promise<void> {
+    const { buffer, filename } = await this.proposalsService.publicPdf(tenantSlug, dto.token);
+    response
+      .setHeader('Content-Type', 'application/pdf')
+      .setHeader('Content-Disposition', `attachment; filename="${filename}"`)
+      .send(buffer);
   }
 
   @Public()

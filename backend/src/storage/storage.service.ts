@@ -108,6 +108,16 @@ export class StorageService implements OnModuleInit {
     return readFile(join(this.localRoot, key), 'utf8');
   }
 
+  async getObjectBuffer(key: string): Promise<Buffer> {
+    this.assertTenantKey(key);
+    if (this.client) {
+      const res = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
+      if (!res.Body) throw new Error(`Empty object body for key=${key}`);
+      return Buffer.from(await res.Body.transformToByteArray());
+    }
+    return readFile(join(this.localRoot, key));
+  }
+
   private assertTenantKey(key: string): void {
     if (!key || key.includes('..') || key.startsWith('/')) {
       throw new Error('Invalid storage key');

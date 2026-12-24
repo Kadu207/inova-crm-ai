@@ -1,4 +1,17 @@
-import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Res,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import type { Response } from 'express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { ServiceOrderStatus, UserRole } from '../generated/prisma/client';
@@ -32,9 +45,65 @@ export class ServiceOrdersController {
     return this.serviceOrdersService.findAll(tenantId, user, { status, assignedToId });
   }
 
+  /** Técnicos que podem receber OS (seletor da tela; sem dados sensíveis). */
+  @Get('technicians')
+  @Roles(...COMMERCIAL)
+  technicians(@TenantId() tenantId: string, @CurrentUser() user: JwtPayload) {
+    return this.serviceOrdersService.listTechnicians(tenantId, user);
+  }
+
   @Get(':id')
   findOne(@TenantId() tenantId: string, @CurrentUser() user: JwtPayload, @Param('id') id: string) {
     return this.serviceOrdersService.findOne(tenantId, user, id);
+  }
+
+  /** PDF do cliente gerado dos dados (layout v2, sem custo/margem). */
+  @Get(':id/pdf')
+  async pdf(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+    @Res() response: Response,
+  ): Promise<void> {
+    const { buffer, filename } = await this.serviceOrdersService.getPdf(tenantId, user, id);
+    response
+      .setHeader('Content-Type', 'application/pdf')
+      .setHeader('Content-Disposition', `attachment; filename="${filename}"`)
+      .send(buffer);
+  }
+
+  /** Upload de foto antes/depois (técnico responsável, gestor ou diretor). */
+  @Post(':id/photos')
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPPORT)
+  @UseInterceptors(FileInterceptor('photo', { limits: { fileSize: 8 * 1024 * 1024 } }))
+  uploadPhoto(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+    @UploadedFile() file?: { buffer: Buffer; mimetype: string; size: number },
+  ) {
+    return this.serviceOrdersService.uploadPhoto(tenantId, user, id, file);
+  }
+
+  /** Foto da OS: exige login e visibilidade da OS (técnico só a dele). */
+  @Get(':id/photos/:filename')
+  async photo(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+    @Param('filename') filename: string,
+    @Res() response: Response,
+  ): Promise<void> {
+    const { buffer, contentType } = await this.serviceOrdersService.getPhoto(
+      tenantId,
+      user,
+      id,
+      filename,
+    );
+    response
+      .setHeader('Content-Type', contentType)
+      .setHeader('Cache-Control', 'private, max-age=300')
+      .send(buffer);
   }
 
   @Post()
@@ -103,6 +172,21 @@ export class PublicServiceOrdersController {
   @Post(':tenantSlug/view')
   view(@Param('tenantSlug') tenantSlug: string, @Body() dto: PublicServiceOrderTokenDto) {
     return this.serviceOrdersService.publicView(tenantSlug, dto.token);
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post(':tenantSlug/pdf')
+  async pdf(
+    @Param('tenantSlug') tenantSlug: string,
+    @Body() dto: PublicServiceOrderTokenDto,
+    @Res() response: Response,
+  ): Promise<void> {
+    const { buffer, filename } = await this.serviceOrdersService.publicPdf(tenantSlug, dto.token);
+    response
+      .setHeader('Content-Type', 'application/pdf')
+      .setHeader('Content-Disposition', `attachment; filename="${filename}"`)
+      .send(buffer);
   }
 
   @Public()

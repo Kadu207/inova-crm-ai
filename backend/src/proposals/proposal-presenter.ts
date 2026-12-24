@@ -1,7 +1,17 @@
 import { Prisma } from '../generated/prisma/client';
 import { Actor, canSeeMargin } from '../common/document-access';
 
-export type ProposalWithItems = Prisma.ProposalGetPayload<{ include: { items: true } }>;
+export const PROPOSAL_INCLUDE = {
+  items: { orderBy: { sortOrder: 'asc' } },
+  lead: { select: { id: true, title: true } },
+  company: { select: { id: true, name: true, document: true } },
+  contact: { select: { id: true, name: true, email: true, phone: true } },
+  createdBy: { select: { id: true, name: true } },
+  approvedBy: { select: { id: true, name: true } },
+  serviceOrder: { select: { id: true, number: true, status: true } },
+} as const;
+
+export type ProposalWithItems = Prisma.ProposalGetPayload<{ include: typeof PROPOSAL_INCLUDE }>;
 
 /**
  * Resposta da proposta conforme quem pede: custo/margem e nota interna de
