@@ -48,6 +48,30 @@ export function statusLabel(status: string): string {
   return STATUS_LABEL[status] ?? status;
 }
 
+/**
+ * Matriz de permissão do app do técnico — espelho de UX das @Roles e da
+ * regra fina do backend (field-execution.controller/service). O backend
+ * continua sendo a única fonte de regra; aqui só decide o que mostrar.
+ * Acesso: ADMIN/MANAGER/SUPPORT (+ SUPER_ADMIN, que o guard já libera).
+ * Gestão (checklist/link): ADMIN/MANAGER. Execução em campo: ADMIN/SUPPORT
+ * — MANAGER acompanha, não executa (backend recusa com 403).
+ */
+export const FIELD_ACCESS_ROLES = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'SUPPORT'] as const;
+export const FIELD_MANAGER_ROLES = ['SUPER_ADMIN', 'ADMIN', 'MANAGER'] as const;
+export const FIELD_WRITER_ROLES = ['SUPER_ADMIN', 'ADMIN', 'SUPPORT'] as const;
+
+export function canAccessFieldApp(role: string | null | undefined): boolean {
+  return (FIELD_ACCESS_ROLES as readonly string[]).includes(role ?? '');
+}
+
+export function isFieldManager(role: string | null | undefined): boolean {
+  return (FIELD_MANAGER_ROLES as readonly string[]).includes(role ?? '');
+}
+
+export function canExecuteField(role: string | null | undefined): boolean {
+  return (FIELD_WRITER_ROLES as readonly string[]).includes(role ?? '');
+}
+
 /** Híbrido aprovado: A claro p/ técnico/cliente, B painel p/ gestor. */
 export function defaultLayoutForRole(role: string | null | undefined): FieldLayout {
   return role === 'ADMIN' || role === 'MANAGER' || role === 'SUPER_ADMIN' ? 'B' : 'A';

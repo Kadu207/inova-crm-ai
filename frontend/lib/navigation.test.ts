@@ -71,6 +71,15 @@ describe('navigation RBAC (Spec 030)', () => {
     expect(hrefs).not.toContain('/permissoes');
   });
 
+  it('app do técnico: ADMIN/MANAGER/SUPPORT (e SUPER_ADMIN), sem SALES/VIEWER', () => {
+    for (const role of ['ADMIN', 'MANAGER', 'SUPPORT', 'SUPER_ADMIN']) {
+      expect(canAccessPath('/app-tecnico', role)).toBe(true);
+    }
+    for (const role of ['SALES', 'VIEWER']) {
+      expect(canAccessPath('/app-tecnico', role)).toBe(false);
+    }
+  });
+
   it('missing role denies access', () => {
     expect(filterNavItems(null)).toEqual([]);
     expect(canAccessPath('/', undefined)).toBe(false);

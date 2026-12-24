@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  canAccessFieldApp,
   canComplete,
+  canExecuteField,
+  isFieldManager,
   defaultLayoutForRole,
   enqueueOffline,
   nextActions,
@@ -24,6 +27,26 @@ describe('field app hybrid A/B (spec 038)', () => {
     expect(defaultLayoutForRole('MANAGER')).toBe('B');
     expect(defaultLayoutForRole('ADMIN')).toBe('B');
     expect(defaultLayoutForRole('SALES')).toBe('A');
+  });
+
+  it('permission matrix mirrors backend: ADMIN/MANAGER/SUPPORT access, hierarchy inside', () => {
+    for (const role of ['ADMIN', 'MANAGER', 'SUPPORT', 'SUPER_ADMIN']) {
+      expect(canAccessFieldApp(role)).toBe(true);
+    }
+    for (const role of ['SALES', 'VIEWER', null, undefined]) {
+      expect(canAccessFieldApp(role)).toBe(false);
+    }
+    // Gestor acompanha e gere checklist/link, mas não executa em campo.
+    expect(isFieldManager('MANAGER')).toBe(true);
+    expect(isFieldManager('ADMIN')).toBe(true);
+    expect(isFieldManager('SUPER_ADMIN')).toBe(true);
+    expect(isFieldManager('SUPPORT')).toBe(false);
+    expect(canExecuteField('MANAGER')).toBe(false);
+    expect(canExecuteField('SUPPORT')).toBe(true);
+    expect(canExecuteField('ADMIN')).toBe(true);
+    expect(canExecuteField('SUPER_ADMIN')).toBe(true);
+    expect(canExecuteField('SALES')).toBe(false);
+    expect(canExecuteField('VIEWER')).toBe(false);
   });
 
   it('status labels in pt-BR', () => {

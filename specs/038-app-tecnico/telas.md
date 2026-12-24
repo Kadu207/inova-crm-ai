@@ -22,6 +22,11 @@ para técnico/cliente, layout B painel de comando para gestor.
   `occurredAt`, reenviada ao voltar a conexão; recusa 4xx do backend sai da
   fila e é mostrada. Reenvio idempotente já é garantido pelo backend.
 - Gestor: define checklist do atendimento e gera/revoga link do cliente.
+- Permissão (correção 2026-12-24): acesso ADMIN/MANAGER/SUPPORT
+  (+SUPER_ADMIN) no menu e nas rotas; gestão (checklist/link)
+  ADMIN/MANAGER; execução em campo ADMIN/SUPPORT — MANAGER não vê mais
+  ações de execução que o backend recusava, e SUPER_ADMIN vê o menu e as
+  ferramentas de gestor. Backend segue sendo a única fonte de regra.
 - Cliente: `/acompanhar#<token>` (token no fragmento, fora de log), layout A
   claro, só status/horário/técnico — sem notas, foto ou assinatura.
 

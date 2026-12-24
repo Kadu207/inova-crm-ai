@@ -18,6 +18,8 @@ import { FieldExecutionService } from './field-execution.service';
  * Spec 038 etapa 1 — rotas de campo do app do técnico.
  * @Roles é a primeira barreira; a regra fina (técnico só o próprio
  * atendimento, gestor não executa, papel vindo do banco) é do serviço.
+ * Matriz: acesso ADMIN/MANAGER/SUPPORT (+SUPER_ADMIN); gestão
+ * (checklist/link) ADMIN/MANAGER; execução em campo ADMIN/SUPPORT.
  */
 @ApiTags('calendar-field')
 @ApiBearerAuth()
@@ -26,7 +28,7 @@ export class FieldExecutionController {
   constructor(private readonly field: FieldExecutionService) {}
 
   @Get('field/appointments')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPPORT)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPPORT)
   @ApiOperation({ summary: 'Agenda de campo (técnico: só os próprios atendimentos)' })
   list(
     @TenantId() tenantId: string,
@@ -38,14 +40,14 @@ export class FieldExecutionController {
   }
 
   @Get('events/:id/field')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPPORT, UserRole.VIEWER)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPPORT, UserRole.VIEWER)
   @ApiOperation({ summary: 'Execução em campo do atendimento (checklist, fotos, assinatura)' })
   get(@TenantId() tenantId: string, @CurrentUser() user: JwtPayload, @Param('id') id: string) {
     return this.field.getExecution(tenantId, user, id);
   }
 
   @Post('events/:id/field/transition')
-  @Roles(UserRole.ADMIN, UserRole.SUPPORT)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.SUPPORT)
   @ApiOperation({
     summary: 'Transição de campo: a caminho, em atendimento, concluído, não realizado',
   })
@@ -59,7 +61,7 @@ export class FieldExecutionController {
   }
 
   @Post('events/:id/field/checklist')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Gestor define os itens de checklist do atendimento' })
   defineChecklist(
     @TenantId() tenantId: string,
@@ -71,7 +73,7 @@ export class FieldExecutionController {
   }
 
   @Patch('events/:id/field/checklist/:itemId')
-  @Roles(UserRole.ADMIN, UserRole.SUPPORT)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.SUPPORT)
   @ApiOperation({ summary: 'Técnico marca/desmarca item do checklist' })
   markChecklistItem(
     @TenantId() tenantId: string,
@@ -84,7 +86,7 @@ export class FieldExecutionController {
   }
 
   @Post('events/:id/field/photos')
-  @Roles(UserRole.ADMIN, UserRole.SUPPORT)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.SUPPORT)
   @ApiOperation({ summary: 'Registra foto do atendimento (chave do storage do CRM)' })
   addPhoto(
     @TenantId() tenantId: string,
@@ -96,7 +98,7 @@ export class FieldExecutionController {
   }
 
   @Post('events/:id/field/signature')
-  @Roles(UserRole.ADMIN, UserRole.SUPPORT)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.SUPPORT)
   @ApiOperation({ summary: 'Registra assinatura do cliente ou justificativa de ausência' })
   setSignature(
     @TenantId() tenantId: string,
@@ -108,7 +110,7 @@ export class FieldExecutionController {
   }
 
   @Post('events/:id/field/client-link')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER)
   @ApiOperation({
     summary: 'Gestor gera link seguro de acompanhamento do cliente (uso único de leitura)',
   })
@@ -122,7 +124,7 @@ export class FieldExecutionController {
   }
 
   @Delete('events/:id/field/client-link')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Gestor revoga os links do cliente deste atendimento' })
   revokeClientLinks(
     @TenantId() tenantId: string,
