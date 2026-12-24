@@ -10,7 +10,7 @@ import { getSession } from '@/lib/auth';
 import { parseAgendaLinkContext, type AgendaLinkContext } from '@/lib/agenda-link';
 
 type EventStatus =
-  'REQUESTED' | 'CONFIRMED' | 'EN_ROUTE' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
+  'REQUESTED' | 'CONFIRMED' | 'EN_ROUTE' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED' | 'NOT_DONE';
 type ServiceType =
   'INSTALLATION' | 'MAINTENANCE' | 'TECHNICAL_VISIT' | 'QUOTE' | 'FOLLOW_UP' | 'BLOCK' | 'OTHER';
 type Priority = 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
@@ -74,6 +74,7 @@ const STATUS_LABEL: Record<EventStatus, string> = {
   IN_PROGRESS: 'Em atendimento',
   COMPLETED: 'Concluído',
   CANCELLED: 'Cancelado',
+  NOT_DONE: 'Não realizado',
 };
 
 const STATUS_COLOR: Record<EventStatus, string> = {
@@ -83,6 +84,7 @@ const STATUS_COLOR: Record<EventStatus, string> = {
   IN_PROGRESS: '#fb923c',
   COMPLETED: '#34d399',
   CANCELLED: '#f87171',
+  NOT_DONE: '#f97316',
 };
 
 /** Same transitions the API enforces (PR #6). */
@@ -93,6 +95,7 @@ const TRANSITIONS: Record<EventStatus, EventStatus[]> = {
   IN_PROGRESS: ['COMPLETED', 'CANCELLED'],
   COMPLETED: [],
   CANCELLED: ['REQUESTED', 'CONFIRMED'],
+  NOT_DONE: ['REQUESTED', 'CONFIRMED'],
 };
 
 const SERVICE_LABEL: Record<ServiceType, string> = {

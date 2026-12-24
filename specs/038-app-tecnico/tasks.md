@@ -1,6 +1,6 @@
 # Tarefas — 038-app-tecnico
 
-**Status:** aguardando aprovação da [`spec.md`](spec.md) e das decisões do §13 por Carlos.
+**Status:** layout híbrido aprovado por Carlos em 2026-12-24 (spec §6.5); etapa 1 implementada em PR draft empilhado sobre o PR da spec, sem merge e sem deploy. Decisões do §13 seguem pendentes (ver PR da etapa 1).
 
 ## Agora (este PR)
 
@@ -8,15 +8,17 @@
 - [x] Escrever a especificação completa (`spec.md`), plano (`plan.md`) e tarefas (este arquivo).
 - [x] Protótipo navegável isolado com dados fictícios (`prototype/index.html`): técnico, gestor e cliente.
 - [x] Validar localmente spec e protótipo e registrar a evidência no PR.
-- [ ] Carlos aprova a spec e responde (ou adia) as decisões do §13 — uma aprovação agrupada.
+- [x] Carlos aprovou o layout híbrido em 2026-12-24 (A técnico/cliente, B gestor).
+- [ ] Carlos responde (ou adia) as decisões do §13 — uma aprovação agrupada.
 - [ ] Merge deste PR somente após aprovação explícita. Sem deploy nesta etapa.
 
-## Etapa 1 — Backend de campo
+## Etapa 1 — Backend de campo (PR draft empilhado, sem merge/deploy)
 
-- [ ] Testes de acesso negado da matriz do §11 da spec, falhando primeiro.
-- [ ] Migration das tabelas novas com RLS, política por tenant e grants mínimos na mesma migration.
-- [ ] Endpoints de execução (marcos, checklist, foto, assinatura, sincronização idempotente), regra só no backend.
-- [ ] Suíte, typecheck e build de produção verdes no commit proposto.
+- [x] Testes de acesso negado da matriz do §11 da spec, falhando primeiro (TDD).
+- [x] Migration aditiva das tabelas novas (`field_executions`, `field_checklist_items`, `field_photos`, `field_sync_operations`, `field_client_links`) com RLS forçada, política `tenant_isolation` e grants mínimos ao `crm_app` na mesma migration; status `NOT_DONE` adicionado ao enum existente.
+- [x] Endpoints de execução (agenda de campo, marcos/transições, checklist, foto, assinatura, link seguro do cliente, sincronização idempotente), regra só no backend: papel vindo do banco, técnico só o próprio atendimento, gestor não executa em campo, SALES/VIEWER sem escrita e VIEWER sem foto/assinatura.
+- [x] Suíte backend, typecheck, build, lint/format e RLS em Postgres real validados no commit proposto (evidência no PR).
+- [ ] Merge/deploy somente com aprovação explícita de Carlos.
 
 ## Etapa 2 — PWA do técnico (online)
 
