@@ -42,6 +42,7 @@ import { BlueprintModule } from './blueprint/blueprint.module';
 import { CoqlModule } from './coql/coql.module';
 import { ReportsModule } from './reports/reports.module';
 import { CalendarModule } from './calendar/calendar.module';
+import { SlaModule } from './sla/sla.module';
 import { PlatformModule } from './platform/platform.module';
 import { RedisThrottlerStorage } from './common/security/redis-throttler.storage';
 
@@ -111,6 +112,7 @@ import { RedisThrottlerStorage } from './common/security/redis-throttler.storage
     CoqlModule,
     ReportsModule,
     CalendarModule,
+    SlaModule,
   ],
   providers: [
     {

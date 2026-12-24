@@ -204,6 +204,21 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
   get fieldClientLink() {
     return this.client.fieldClientLink;
   }
+  get slaPolicy() {
+    return this.client.slaPolicy;
+  }
+  get slaTicket() {
+    return this.client.slaTicket;
+  }
+  get slaPause() {
+    return this.client.slaPause;
+  }
+  get slaEvent() {
+    return this.client.slaEvent;
+  }
+  get slaProtocolSequence() {
+    return this.client.slaProtocolSequence;
+  }
 
   $transaction(...args: Parameters<PrismaClient['$transaction']>) {
     return (
