@@ -61,6 +61,13 @@ export const NAV_ITEMS: NavItem[] = [
   { href: '/funil', label: 'Funil', group: 'CRM', icon: 'funnel' },
   { href: '/oportunidades', label: 'Oportunidades', group: 'CRM', icon: 'target' },
   { href: '/agenda', label: 'Agenda', group: 'Operação', icon: 'calendar' },
+  {
+    href: '/app-tecnico',
+    label: 'App do técnico',
+    group: 'Operação',
+    icon: 'wrench',
+    roles: ['ADMIN', 'MANAGER', 'SUPPORT'],
+  },
   { href: '/tarefas', label: 'Tarefas', group: 'Operação', icon: 'check' },
   { href: '/produtos', label: 'Produtos', group: 'Catálogo', icon: 'box' },
   { href: '/servicos', label: 'Serviços', group: 'Catálogo', icon: 'wrench' },

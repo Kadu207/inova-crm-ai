@@ -1,0 +1,142 @@
+/**
+ * Spec 038 — telas do app do técnico (híbrido A/B).
+ * Só apresentação: toda regra, permissão e validação continua no backend
+ * (rotas /calendar/field/*). Estes helpers decidem layout e o que mostrar;
+ * o backend recusa qualquer ação fora da regra.
+ */
+
+export type FieldLayout = 'A' | 'B';
+
+export type FieldAppointment = {
+  id: string;
+  title: string;
+  startsAt: string;
+  endsAt: string;
+  status: string;
+  serviceType?: string | null;
+  address?: string | null;
+  notes?: string | null;
+  travelMinutes?: number;
+  assignedTo?: { id: string; name: string } | null;
+  fieldExecution?: { id: string } | null;
+};
+
+export type FieldChecklistItem = {
+  id: string;
+  label: string;
+  required: boolean;
+  done: boolean;
+};
+
+export type OfflineTransition = {
+  eventId: string;
+  body: Record<string, unknown> & { to: string; idempotencyKey: string };
+  queuedAt: string;
+};
+
+const STATUS_LABEL: Record<string, string> = {
+  REQUESTED: 'Solicitado',
+  CONFIRMED: 'Confirmado',
+  EN_ROUTE: 'A caminho',
+  IN_PROGRESS: 'Em atendimento',
+  COMPLETED: 'Concluído',
+  CANCELLED: 'Cancelado',
+  NOT_DONE: 'Não realizado',
+};
+
+export function statusLabel(status: string): string {
+  return STATUS_LABEL[status] ?? status;
+}
+
+/** Híbrido aprovado: A claro p/ técnico/cliente, B painel p/ gestor. */
+export function defaultLayoutForRole(role: string | null | undefined): FieldLayout {
+  return role === 'ADMIN' || role === 'MANAGER' || role === 'SUPER_ADMIN' ? 'B' : 'A';
+}
+
+/** Próximas transições que a tela oferece; o backend valida de verdade. */
+export function nextActions(status: string): string[] {
+  switch (status) {
+    case 'CONFIRMED':
+      return ['EN_ROUTE', 'NOT_DONE'];
+    case 'EN_ROUTE':
+      return ['IN_PROGRESS', 'NOT_DONE'];
+    case 'IN_PROGRESS':
+      return ['COMPLETED', 'NOT_DONE'];
+    default:
+      return [];
+  }
+}
+
+const CLOSED = new Set(['COMPLETED', 'CANCELLED', 'NOT_DONE']);
+
+/** Rota do dia: abertos primeiro, em ordem cronológica. */
+export function routeOrder(list: FieldAppointment[]): FieldAppointment[] {
+  return [...list].sort((a, b) => {
+    const closedDelta = Number(CLOSED.has(a.status)) - Number(CLOSED.has(b.status));
+    if (closedDelta !== 0) return closedDelta;
+    return new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime();
+  });
+}
+
+/**
+ * Espelho de UX da regra do backend: concluir exige checklist obrigatório
+ * completo e assinatura ou justificativa. O backend continua recusando.
+ */
+export function canComplete(
+  checklist: FieldChecklistItem[],
+  signature: { signatureName?: string; signatureWaivedReason?: string },
+): boolean {
+  const checklistOk = checklist.every((item) => !item.required || item.done);
+  const signatureOk = Boolean(
+    signature.signatureName?.trim() || signature.signatureWaivedReason?.trim(),
+  );
+  return checklistOk && signatureOk;
+}
+
+export function enqueueOffline(
+  queue: OfflineTransition[],
+  item: OfflineTransition,
+): OfflineTransition[] {
+  if (queue.some((entry) => entry.body.idempotencyKey === item.body.idempotencyKey)) {
+    return queue;
+  }
+  return [...queue, item];
+}
+
+export function parseOfflineQueue(raw: string | null): OfflineTransition[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (entry): entry is OfflineTransition =>
+        Boolean(entry) &&
+        typeof entry === 'object' &&
+        typeof (entry as OfflineTransition).eventId === 'string' &&
+        typeof (entry as OfflineTransition).body?.to === 'string' &&
+        typeof (entry as OfflineTransition).body?.idempotencyKey === 'string',
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function formatTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+}
+
+export function formatDay(iso: string): string {
+  return new Date(iso).toLocaleDateString('pt-BR', {
+    weekday: 'short',
+    day: '2-digit',
+    month: '2-digit',
+  });
+}
+
+export function isSameDay(a: Date, b: Date): boolean {
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  );
+}

@@ -1,0 +1,74 @@
+import { describe, expect, it } from 'vitest';
+import {
+  canComplete,
+  defaultLayoutForRole,
+  enqueueOffline,
+  nextActions,
+  parseOfflineQueue,
+  routeOrder,
+  statusLabel,
+  type FieldAppointment,
+} from './field-app';
+
+const appt = (id: string, startsAt: string, status = 'CONFIRMED'): FieldAppointment => ({
+  id,
+  title: id,
+  startsAt,
+  endsAt: startsAt,
+  status,
+});
+
+describe('field app hybrid A/B (spec 038)', () => {
+  it('layout A for technician, B for manager/admin', () => {
+    expect(defaultLayoutForRole('SUPPORT')).toBe('A');
+    expect(defaultLayoutForRole('MANAGER')).toBe('B');
+    expect(defaultLayoutForRole('ADMIN')).toBe('B');
+    expect(defaultLayoutForRole('SALES')).toBe('A');
+  });
+
+  it('status labels in pt-BR', () => {
+    expect(statusLabel('EN_ROUTE')).toBe('A caminho');
+    expect(statusLabel('IN_PROGRESS')).toBe('Em atendimento');
+    expect(statusLabel('NOT_DONE')).toBe('Não realizado');
+    expect(statusLabel('X')).toBe('X');
+  });
+
+  it('next actions follow backend lifecycle', () => {
+    expect(nextActions('CONFIRMED')).toEqual(['EN_ROUTE', 'NOT_DONE']);
+    expect(nextActions('EN_ROUTE')).toEqual(['IN_PROGRESS', 'NOT_DONE']);
+    expect(nextActions('IN_PROGRESS')).toEqual(['COMPLETED', 'NOT_DONE']);
+    expect(nextActions('COMPLETED')).toEqual([]);
+    expect(nextActions('REQUESTED')).toEqual([]);
+  });
+
+  it('route order is chronological, open first', () => {
+    const list = [
+      appt('c', '2026-12-28T13:00:00Z'),
+      appt('a', '2026-12-28T11:00:00Z', 'COMPLETED'),
+      appt('b', '2026-12-28T12:00:00Z'),
+    ];
+    expect(routeOrder(list).map((i) => i.id)).toEqual(['b', 'c', 'a']);
+  });
+
+  it('completion needs required checklist and signature or waiver', () => {
+    const checklist = [{ id: '1', label: 'Testar', required: true, done: false }];
+    expect(canComplete(checklist, {})).toBe(false);
+    expect(canComplete([{ ...checklist[0], done: true }], {})).toBe(false);
+    expect(
+      canComplete([{ ...checklist[0], done: true }], { signatureWaivedReason: 'Cliente ausente' }),
+    ).toBe(true);
+    expect(canComplete([], { signatureName: 'Maria' })).toBe(true);
+  });
+
+  it('offline queue dedupes by idempotency key and parses safely', () => {
+    const item = {
+      eventId: 'e1',
+      body: { to: 'EN_ROUTE', idempotencyKey: 'k1' },
+      queuedAt: '2026-12-28T11:00:00Z',
+    };
+    expect(enqueueOffline([item], item)).toHaveLength(1);
+    expect(parseOfflineQueue('not-json')).toEqual([]);
+    expect(parseOfflineQueue(JSON.stringify([item]))).toEqual([item]);
+    expect(parseOfflineQueue(JSON.stringify([{ bad: true }]))).toEqual([]);
+  });
+});
