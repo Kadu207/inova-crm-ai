@@ -22,10 +22,20 @@ dado de cliente; sem rede, navegação mostra página offline estática.
 
 1. **DNS + túnel** (mesmo padrão dos outros hosts `*-crm`, Cloudflare
    Tunnel apontando para o frontend em `127.0.0.1:9400`):
+   - ⚠️ **Nunca criar registro A/AAAA do slatec para o IP da VPS**
+     (spec 046): o frontend do CRM só escuta em `127.0.0.1:9400`, então
+     o A cai no servidor padrão da origem e abre **outro projeto**
+     (o app de agenda de `app.inovatitech.com.br`). Foi o que aconteceu
+     em 2026-12-24. O slatec tem que ser CNAME para o túnel.
+   - Caminho scriptado na VPS:
+     `bash infrastructure/scripts/slatec-tunnel-route.sh` (backup do
+     config, ingress validado, restart só do cloudflared, DNS trocado
+     para o túnel e prova pública; sucesso = `SLATEC_TUNNEL_OK`).
    - Pelo painel: Zero Trust → Networks → Tunnels → túnel do CRM →
      Public Hostname → Add: Subdomain `slatec`, Domain
      `inovatitech.com.br`, Service `http://127.0.0.1:9400`. O painel cria
-     o registro DNS (CNAME para o túnel, proxied) sozinho.
+     o registro DNS (CNAME para o túnel, proxied) sozinho. Se já existir
+     registro A do slatec, apagar **só ele** antes (não tocar no `app`).
    - Ou pelo arquivo de ingress da VPS (`/etc/cloudflared/config.yml`),
      adicionando **antes** do catch-all 404 (exemplo já atualizado em
      `infrastructure/cloudflare-tunnel-ingress.example.yml`):

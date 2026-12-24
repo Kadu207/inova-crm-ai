@@ -11,6 +11,11 @@ mas a API só lia `CORS_ORIGINS` (`backend/src/main.ts` →
 `parseCorsOrigins`) e o compose nem repassava a variável extra ao
 container. A origem do slatec nunca entrou na lista permitida, então o
 preflight do navegador para `api-crm` era recusado.
+Correção posterior (spec 046): a página que abria no slatec era a de
+outro projeto (registro A para o IP da VPS, fora do túnel), então o
+"Failed to fetch" observado era do login da agenda. O defeito de CORS
+desta spec é real e bloquearia o login do CRM no slatec assim que o
+roteamento fosse corrigido; por isso as duas correções andam juntas.
 
 ## Escopo
 
