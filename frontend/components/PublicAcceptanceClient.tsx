@@ -7,6 +7,7 @@ import {
   clientLabel,
   ENTRY_STATUS_LABEL,
   formatBrl,
+  formatClientAddress,
   formatDate,
   formatDateTime,
   LOCATION_LABEL,
@@ -297,6 +298,13 @@ export function PublicAcceptanceClient({
                           .filter(Boolean)
                           .join(' · '),
                       },
+                      { label: 'Endereço', value: formatClientAddress(proposal) ?? '' },
+                      {
+                        label: 'Cidade / UF',
+                        value: [proposal.clientCity, proposal.clientState]
+                          .filter(Boolean)
+                          .join(' / '),
+                      },
                     ]}
                   />
                 </Section>
@@ -470,6 +478,11 @@ export function PublicAcceptanceClient({
                         value: [order.contact?.phone, order.contact?.email]
                           .filter(Boolean)
                           .join(' · '),
+                      },
+                      { label: 'Endereço', value: formatClientAddress(order) ?? '' },
+                      {
+                        label: 'Cidade / UF',
+                        value: [order.clientCity, order.clientState].filter(Boolean).join(' / '),
                       },
                     ]}
                   />

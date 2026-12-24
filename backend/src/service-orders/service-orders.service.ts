@@ -19,6 +19,7 @@ import {
   hashAcceptanceToken,
 } from '../common/acceptance-token';
 import { Actor, assertCommercial, isCommercial, isDirector } from '../common/document-access';
+import { normalizeClientAddress } from '../common/client-address';
 import {
   assertTenantLink,
   auditDocumentEvent,
@@ -130,6 +131,7 @@ export class ServiceOrdersService {
           contactId: dto.contactId,
           calendarEventId: dto.calendarEventId,
           assignedToId: dto.assignedToId,
+          ...normalizeClientAddress(dto),
           status: dto.scheduledFor ? ServiceOrderStatus.SCHEDULED : ServiceOrderStatus.OPEN,
           type: dto.type,
           priority: dto.priority,
@@ -231,6 +233,7 @@ export class ServiceOrdersService {
           contactId: dto.contactId,
           calendarEventId: dto.calendarEventId,
           assignedToId: dto.assignedToId,
+          ...normalizeClientAddress(dto),
           type: dto.type,
           priority: dto.priority,
           location: dto.location,

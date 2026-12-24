@@ -18,6 +18,7 @@ import {
   hashAcceptanceToken,
 } from '../common/acceptance-token';
 import { Actor, assertCommercial, assertDirector } from '../common/document-access';
+import { normalizeClientAddress } from '../common/client-address';
 import {
   assertTenantLink,
   auditDocumentEvent,
@@ -89,6 +90,7 @@ export class ProposalsService {
           contactId: dto.contactId,
           companyId: dto.companyId,
           opportunityId: dto.opportunityId,
+          ...normalizeClientAddress(dto),
           objective: dto.objective,
           scope: dto.scope,
           outOfScope: dto.outOfScope,
@@ -165,6 +167,7 @@ export class ProposalsService {
           contactId: dto.contactId,
           companyId: dto.companyId,
           opportunityId: dto.opportunityId,
+          ...normalizeClientAddress(dto),
           objective: dto.objective,
           scope: dto.scope,
           outOfScope: dto.outOfScope,
@@ -401,6 +404,13 @@ export class ProposalsService {
           leadId: current.leadId,
           companyId: current.companyId,
           contactId: current.contactId,
+          clientPostalCode: current.clientPostalCode,
+          clientAddressLine: current.clientAddressLine,
+          clientAddressNumber: current.clientAddressNumber,
+          clientAddressComplement: current.clientAddressComplement,
+          clientNeighborhood: current.clientNeighborhood,
+          clientCity: current.clientCity,
+          clientState: current.clientState,
           calendarEventId: dto.calendarEventId,
           assignedToId: dto.assignedToId,
           title: current.title,

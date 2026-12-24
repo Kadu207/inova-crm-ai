@@ -4,6 +4,7 @@ import { UserRole } from '../generated/prisma/client';
 import { RolesGuard } from '../auth/roles.guard';
 import { ProposalsController } from './proposals.controller';
 import { ServiceOrdersController } from '../service-orders/service-orders.controller';
+import { AddressLookupController } from '../address-lookup/address-lookup.controller';
 
 function contextFor(handler: unknown, role: UserRole): ExecutionContext {
   return {
@@ -28,6 +29,7 @@ describe('propostas/OS — acesso negado no guard da API', () => {
     ['criar OS', ServiceOrdersController.prototype.create],
     ['editar OS comercial', ServiceOrdersController.prototype.update],
     ['enviar aceite da OS', ServiceOrdersController.prototype.sendAcceptance],
+    ['buscar CEP', AddressLookupController.prototype.lookupCep],
   ])('técnico (SUPPORT) é barrado em %s', (_name, handler) => {
     expect(() => guard.canActivate(contextFor(handler, UserRole.SUPPORT))).toThrow(
       ForbiddenException,
@@ -49,6 +51,7 @@ describe('propostas/OS — acesso negado no guard da API', () => {
 
   it.each([
     ['criar proposta', ProposalsController.prototype.create],
+    ['buscar CEP', AddressLookupController.prototype.lookupCep],
     ['executar OS', ServiceOrdersController.prototype.updateExecution],
     ['registrar atendimento', ServiceOrdersController.prototype.addEntry],
   ])('leitura (VIEWER) é barrada em %s', (_name, handler) => {

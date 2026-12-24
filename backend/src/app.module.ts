@@ -21,6 +21,7 @@ import { TenantConfigModule } from './config/config.module';
 import { AuditModule } from './audit/audit.module';
 import { ProposalsModule } from './proposals/proposals.module';
 import { ServiceOrdersModule } from './service-orders/service-orders.module';
+import { AddressLookupModule } from './address-lookup/address-lookup.module';
 import { ContractsModule } from './contracts/contracts.module';
 import { FinanceModule } from './finance/finance.module';
 import { BillingModule } from './billing/billing.module';
@@ -90,6 +91,7 @@ import { RedisThrottlerStorage } from './common/security/redis-throttler.storage
     AuditModule,
     ProposalsModule,
     ServiceOrdersModule,
+    AddressLookupModule,
     ContractsModule,
     FinanceModule,
     BillingModule,

@@ -278,3 +278,47 @@ describe('Propostas — aceite do cliente por link e conversão em OS', () => {
     ).rejects.toThrow(ForbiddenException);
   });
 });
+
+describe('Propostas — endereço do cliente (BuscaCEP)', () => {
+  it('grava endereço normalizado e copia o snapshot para a OS na conversão', async () => {
+    const { service } = makeService();
+    const draft = await service.create(TENANT, comercial, {
+      title: 'CFTV com endereço',
+      leadId: 'lead-1',
+      clientPostalCode: '36400000',
+      clientAddressLine: ' Rua Exemplo ',
+      clientAddressNumber: '123',
+      clientNeighborhood: 'Centro',
+      clientCity: 'Conselheiro Lafaiete',
+      clientState: 'mg',
+      items,
+    });
+    expect(draft.clientPostalCode).toBe('36400-000');
+    expect(draft.clientAddressLine).toBe('Rua Exemplo');
+    expect(draft.clientState).toBe('MG');
+
+    await service.submitForApproval(TENANT, comercial, draft.id as string);
+    await service.approve(TENANT, diretor, draft.id as string, {});
+    const sent = await service.send(TENANT, comercial, draft.id as string);
+    await service.publicAccept('inova', {
+      token: sent.acceptanceToken as string,
+      acceptedByName: 'Maria Cliente',
+    });
+    const order = await service.convertToServiceOrder(TENANT, gestor, draft.id as string, {});
+    expect(order.clientPostalCode).toBe('36400-000');
+    expect(order.clientAddressLine).toBe('Rua Exemplo');
+    expect(order.clientAddressNumber).toBe('123');
+    expect(order.clientCity).toBe('Conselheiro Lafaiete');
+    expect(order.clientState).toBe('MG');
+  });
+
+  it('backend recusa CEP/UF inválidos mesmo sem passar pela tela', async () => {
+    const { service } = makeService();
+    await expect(
+      service.create(TENANT, comercial, { title: 'X', clientPostalCode: '123', items }),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      service.create(TENANT, comercial, { title: 'X', clientState: 'XX', items }),
+    ).rejects.toThrow(BadRequestException);
+  });
+});

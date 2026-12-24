@@ -25,6 +25,7 @@ import {
   ServiceOrderType,
   TaskPriority,
 } from '../../generated/prisma/client';
+import { ClientAddressDto } from '../../common/client-address';
 
 export class ServiceOrderItemDto {
   @ApiProperty({ enum: ServiceOrderItemKind })
@@ -107,7 +108,7 @@ export class ServiceOrderChecklistDto {
   garantiaExplicada?: boolean;
 }
 
-export class CreateServiceOrderDto {
+export class CreateServiceOrderDto extends ClientAddressDto {
   @ApiProperty()
   @IsString()
   @IsNotEmpty()

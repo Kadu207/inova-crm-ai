@@ -15,6 +15,7 @@ import {
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ProposalItemKind, ProposalStatus } from '../../generated/prisma/client';
+import { ClientAddressDto } from '../../common/client-address';
 
 export class ProposalItemDto {
   @ApiProperty({ enum: ProposalItemKind })
@@ -56,7 +57,7 @@ export class ProposalItemDto {
   serviceId?: string;
 }
 
-export class CreateProposalDto {
+export class CreateProposalDto extends ClientAddressDto {
   @ApiProperty()
   @IsString()
   @IsNotEmpty()
@@ -145,7 +146,7 @@ export class CreateProposalDto {
   items?: ProposalItemDto[];
 }
 
-export class UpdateProposalDto {
+export class UpdateProposalDto extends ClientAddressDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()

@@ -841,6 +841,14 @@ model Proposal {
   contactId                String?        @map("contact_id")
   opportunityId            String?        @map("opportunity_id")
   companyId                String?        @map("company_id")
+  /// Snapshot do endereço do cliente (BuscaCEP facilita; backend valida).
+  clientPostalCode         String?        @map("client_postal_code")
+  clientAddressLine        String?        @map("client_address_line")
+  clientAddressNumber      String?        @map("client_address_number")
+  clientAddressComplement  String?        @map("client_address_complement")
+  clientNeighborhood       String?        @map("client_neighborhood")
+  clientCity               String?        @map("client_city")
+  clientState              String?        @map("client_state")
   title                    String
   objective                String?
   scope                    String?
@@ -938,6 +946,14 @@ model ServiceOrder {
   contactId                String?              @map("contact_id")
   calendarEventId          String?              @map("calendar_event_id")
   assignedToId             String?              @map("assigned_to_id")
+  /// Snapshot do endereço do cliente (copiado da proposta na conversão).
+  clientPostalCode         String?              @map("client_postal_code")
+  clientAddressLine        String?              @map("client_address_line")
+  clientAddressNumber      String?              @map("client_address_number")
+  clientAddressComplement  String?              @map("client_address_complement")
+  clientNeighborhood       String?              @map("client_neighborhood")
+  clientCity               String?              @map("client_city")
+  clientState              String?              @map("client_state")
   title                    String
   status                   ServiceOrderStatus   @default(OPEN)
   type                     ServiceOrderType     @default(OTHER)

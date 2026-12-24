@@ -278,3 +278,25 @@ eletrônica reforçada, estoque de materiais, visão da OS dentro da agenda.
   (Implementado: campo por OS, sem padrão gravado.)
 - Numeração: `PROP-AAAA-NNNN` / `OS-AAAA-NNNN` por ano. (Implementado
   assim; troca de formato é simples antes do primeiro uso real.)
+
+## 10. BuscaCEP e endereço do cliente
+
+- Proposta e OS guardam snapshot do endereço do cliente: CEP, logradouro,
+  número, complemento, bairro, cidade e UF (colunas anuláveis, migration
+  aditiva `20261224020000_propostas_os_endereco_cep`; RLS herdada das
+  tabelas). Na conversão, a OS copia o endereço da proposta aceita.
+- Consulta: `GET /api/v1/address-lookup/cep/:cep`, só diretor/gestor/
+  comercial (guard + serviço), com limite de 30/min. O backend valida o
+  formato (8 dígitos, com ou sem hífen) antes de chamar o ViaCEP, usa
+  timeout de 5s, cache de sucesso por 24h e devolve logradouro, bairro,
+  cidade, UF, IBGE e DDD normalizados. CEP inexistente vira 404 em pt-BR;
+  falha do provedor vira erro controlado orientando preenchimento manual,
+  sem vazar corpo/detalhe externo. A tela nunca chama o provedor direto.
+- CEP de município inteiro pode vir sem rua/bairro: a tela mantém os campos
+  editáveis e pede o complemento manual. Número e complemento do cliente
+  nunca são sobrescritos pela consulta.
+- Ao salvar proposta/OS, o backend normaliza e valida de novo (CEP gravado
+  formatado `00000-000`, UF entre as 27, espaços aparados, vazio limpa o
+  campo em edição) — endereço digitado manualmente segue a mesma regra.
+- Endereço aparece no detalhe do CRM, na página pública de aceite e no PDF
+  do cliente (seção Dados do cliente), nos dois documentos.
