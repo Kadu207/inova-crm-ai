@@ -64,10 +64,16 @@ const STATUS_TRANSITIONS: Record<CalendarEventStatus, CalendarEventStatus[]> = {
     CalendarEventStatus.COMPLETED,
     CalendarEventStatus.CANCELLED,
   ],
-  IN_PROGRESS: [CalendarEventStatus.COMPLETED, CalendarEventStatus.CANCELLED],
+  IN_PROGRESS: [
+    CalendarEventStatus.COMPLETED,
+    CalendarEventStatus.CANCELLED,
+    CalendarEventStatus.NOT_DONE,
+  ],
   COMPLETED: [],
   // Reopening a cancelled appointment goes back to requested/confirmed.
   CANCELLED: [CalendarEventStatus.REQUESTED, CalendarEventStatus.CONFIRMED],
+  // Spec 038: não realizado em campo pode ser reagendado pelo gestor.
+  NOT_DONE: [CalendarEventStatus.REQUESTED, CalendarEventStatus.CONFIRMED],
 };
 
 const STATUS_LABEL: Record<CalendarEventStatus, string> = {
@@ -77,6 +83,7 @@ const STATUS_LABEL: Record<CalendarEventStatus, string> = {
   IN_PROGRESS: 'Em atendimento',
   COMPLETED: 'Concluído',
   CANCELLED: 'Cancelado',
+  NOT_DONE: 'Não realizado',
 };
 
 const SERVICE_LABEL: Record<CalendarServiceType, string> = {
