@@ -1,11 +1,11 @@
 # Especificação: App do técnico vinculado ao CRM Inova TI
 
 **ID:** `038-app-tecnico`
-**Status:** especificação + protótipo navegável — aguardando aprovação de Carlos (sem merge, sem deploy)
+**Status:** especificação + protótipos com layout híbrido aprovado por Carlos em 2026-12-24 (ver §6.5); etapa 1 (backend de campo) em PR draft empilhado, sem merge e sem deploy
 **Data:** 2026-12-24
 **Domínio alvo:** `app.inovatitech.com.br` (layout novo; hoje sem função definida neste PR)
 **CRM (fonte única):** https://crm.inovatitech.com.br — repositório `Kadu207/inova-crm-ai`
-**Protótipo:** [`prototype/index.html`](prototype/index.html) — arquivo estático isolado, fora do build do frontend/backend; abrir no navegador, sem servidor e sem dados reais.
+**Protótipos:** [`prototype/index.html`](prototype/index.html) (navegável completo), [`prototype/comparativo.html`](prototype/comparativo.html) (comparativo A × B), [`prototype/layout-a-claro.html`](prototype/layout-a-claro.html) (layout A) e [`prototype/layout-b-painel.html`](prototype/layout-b-painel.html) (layout B) — arquivos estáticos isolados, fora do build do frontend/backend; abrir no navegador, sem servidor e sem dados reais.
 
 ## 1. Contexto e evidência (EDD)
 
@@ -87,6 +87,16 @@ Regras de hierarquia: papel menor nunca concede papel maior; só `ADMIN`/`SUPER_
 - Layout novo em `app.inovatitech.com.br`, identidade da Inova TI já definida: grafite escuro com laranja principal, versão clara alternando e laranja dominante nas chamadas. Mobile-first, alvos de toque grandes, legível sob sol (contraste alto) e utilizável com uma mão.
 - PWA instalável (ícone na tela inicial, tela cheia, cache da casca do app), sem loja de aplicativos na primeira entrega.
 
+### 6.5 Decisão de layout — híbrido (Carlos, 2026-12-24)
+
+Carlos aprovou o **layout híbrido**, combinando as duas propostas prototipadas:
+
+- **Layout A — claro em linha do tempo** ([`prototype/layout-a-claro.html`](prototype/layout-a-claro.html)): experiência do **técnico** (`SUPPORT`, e `ADMIN`/`MANAGER` quando atuando em campo) e do **cliente** (link seguro de acompanhamento). Leitura cronológica do dia, foco no próximo atendimento, contraste alto e uso com uma mão em campo.
+- **Layout B — painel de comando** ([`prototype/layout-b-painel.html`](prototype/layout-b-painel.html)): experiência do **gestor** (`ADMIN`/`MANAGER`). Visão simultânea dos técnicos, fila de solicitações, atrasos e ações de atribuição/reatribuição.
+- O comparativo que embasou a decisão fica em [`prototype/comparativo.html`](prototype/comparativo.html) e o protótipo navegável completo em [`prototype/index.html`](prototype/index.html).
+
+O híbrido é uma decisão de apresentação por papel, não de regra: os dois layouts consomem a mesma API, com permissão, validação e transição decididas exclusivamente no backend (§4). Esconder ou mostrar painel na tela nunca concede acesso; um `SUPPORT` chamando a API do painel do gestor continua negado pelo backend, e o cliente do link seguro só vê o próprio atendimento.
+
 ## 7. Fluxos e transições de status
 
 Estados do atendimento (reaproveitando os já existentes na agenda do CRM, estendidos só onde indicado): `REQUESTED` (solicitado) → `CONFIRMED` (confirmado) → `EN_ROUTE` (a caminho, novo) → `IN_PROGRESS` (em atendimento, novo; chegada registrada como marco) → `COMPLETED` (concluído); saídas: `CANCELLED` (cancelado, preservando histórico) e `NO_SHOW`/`NOT_DONE` (não realizado, com motivo). Reabertura de cancelado volta para solicitado/confirmado, como já é hoje.
@@ -149,6 +159,7 @@ Matriz mínima de testes de acesso negado, chamando a API diretamente (não pela
 ### 12.1 Deste PR (spec + protótipo)
 
 - [ ] Spec completa aprovada por Carlos, com as decisões do §13 respondidas ou explicitamente adiadas.
+- [x] Layout híbrido aprovado por Carlos em 2026-12-24 (§6.5): A claro em linha do tempo para técnico/cliente, B painel de comando para gestor, com comparativo e protótipos A/B neste PR.
 - [ ] Protótipo navegável conferido por Carlos no celular: telas de técnico (dia/semana/rota/atendimento/checklist/foto/assinatura/offline), gestor e cliente, com dados fictícios claramente marcados.
 - [ ] Nenhum arquivo de produção, build, rota ou migration alterado; PR sem merge e sem deploy.
 - [ ] Validação local do protótipo e desta spec registrada no PR (o que rodou e o que passou).

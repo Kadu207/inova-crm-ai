@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inova TI — Comparativo de layouts do app do técnico</title>
+<style>
+  :root{--bg:#17191d;--panel:#22252b;--text:#f4f4f2;--muted:#b9bcc4;--orange:#ff7a1a;--line:#3a3f49}
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text)}
+  main{max-width:960px;margin:0 auto;padding:24px 18px 48px}
+  h1{margin:0 0 6px;letter-spacing:-.02em} .sub{color:var(--muted);margin:0 0 22px}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin-bottom:24px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:20px}
+  .card h2{margin:0 0 8px;font-size:20px} .card p{color:var(--muted);line-height:1.55}
+  .tag{display:inline-block;background:var(--orange);color:#1a1206;font-weight:800;border-radius:999px;padding:2px 10px;font-size:12px;margin-bottom:10px}
+  .card a{display:block;text-align:center;background:var(--orange);color:#1a1206;font-weight:800;text-decoration:none;border-radius:12px;padding:14px;margin-top:14px}
+  .card a.ghost{background:transparent;color:var(--orange);border:2px solid var(--orange)}
+  table{width:100%;border-collapse:collapse;background:var(--panel);border-radius:14px;overflow:hidden}
+  th,td{padding:13px 14px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;line-height:1.5}
+  th{color:var(--orange)} td:first-child{font-weight:700;white-space:nowrap}
+  .note{border-left:4px solid var(--orange);background:#2b2118;padding:16px;border-radius:10px;line-height:1.6;margin-top:22px}
+  @media(max-width:640px){td:first-child{white-space:normal} table{font-size:14px}}
+</style>
+</head>
+<body>
+<main>
+  <h1>App do técnico — 3 layouts pra comparar</h1>
+  <p class="sub">Mesmas telas e funções nos três (técnico hoje/semana/rota/atendimento com checklist, fotos, assinatura e offline; gestor; cliente). Só muda o desenho. Dados fictícios.</p>
+
+  <div class="cards">
+    <div class="card"><span class="tag">ORIGINAL</span>
+      <h2>Escuro em cartões</h2>
+      <p>Grafite com abas no topo e cartões empilhados. Simples e direto, uma coluna só.</p>
+      <a class="ghost" href="index.html">Abrir original</a></div>
+    <div class="card"><span class="tag">LAYOUT A</span>
+      <h2>Claro em linha do tempo</h2>
+      <p>Fundo claro, próximo atendimento em destaque laranja, agenda como linha do tempo e navegação embaixo, no polegar. Pensado pra rua, sol e uma mão só.</p>
+      <a href="layout-a-claro.html">Abrir Layout A</a></div>
+    <div class="card"><span class="tag">LAYOUT B</span>
+      <h2>Painel de comando</h2>
+      <p>Grafite denso com menu lateral, indicadores no topo, tabela da agenda e rota desenhada. Pensado pra gestor e tela grande; no celular o menu vira barra no topo.</p>
+      <a href="layout-b-painel.html">Abrir Layout B</a></div>
+  </div>
+
+  <table>
+    <thead><tr><th>Critério</th><th>Original</th><th>A · Claro</th><th>B · Painel</th></tr></thead>
+    <tbody>
+      <tr><td>Uso na rua / sol</td><td>Fraco: fundo escuro reflete</td><td><strong>Melhor</strong>: claro, contraste alto</td><td>Fraco no sol, ótimo em ambiente interno</td></tr>
+      <tr><td>Uma mão só</td><td>Abas no topo, longe do polegar</td><td><strong>Melhor</strong>: navegação embaixo, botões grandes</td><td>Menu lateral/top, exige mais alcance</td></tr>
+      <tr><td>Visão do dia</td><td>Lista simples</td><td>Linha do tempo com próximo em destaque</td><td><strong>Melhor</strong>: indicadores + tabela + progresso</td></tr>
+      <tr><td>Gestor / desktop</td><td>Estreito, sobra tela</td><td>Estreito de propósito (celular)</td><td><strong>Melhor</strong>: usa a tela toda</td></tr>
+      <tr><td>Identidade Inova TI</td><td>Grafite + laranja</td><td>Laranja dominante, grafite nos detalhes</td><td>Grafite dominante, laranja nos destaques</td></tr>
+      <tr><td>Cliente por link</td><td>Cartão simples</td><td>Amigável, linguagem de consumidor</td><td>Técnico, com barra de progresso</td></tr>
+    </tbody>
+  </table>
+
+  <p class="note"><strong>Recomendação:</strong> híbrido — <strong>Layout A para técnico e cliente</strong> (celular, rua, uma mão) e <strong>Layout B para o gestor</strong> (visão da equipe em tela grande). Os três usam os mesmos dados e regras do CRM; a escolha é só de desenho e pode ser feita por perfil. Se preferir um só, o A é o mais seguro pro uso principal, que é o técnico em campo.</p>
+</main>
+</body>
+</html>
