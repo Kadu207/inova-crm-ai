@@ -323,7 +323,7 @@ export function ClientAddressFields({
             className="input-field mt-1"
             inputMode="numeric"
             autoComplete="postal-code"
-            placeholder="36400-000"
+            placeholder="00000-000"
             value={value.clientPostalCode}
             onChange={(e) => update({ clientPostalCode: maskPostalCode(e.target.value) })}
             onBlur={() => void lookup()}

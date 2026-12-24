@@ -88,7 +88,7 @@ const BRAZILIAN_STATES = new Set([
 export function normalizePostalCode(value: string): string {
   const trimmed = value.trim();
   if (!/^\d{5}-?\d{3}$/.test(trimmed)) {
-    throw new BadRequestException('Informe um CEP válido com 8 dígitos (ex.: 36400-000).');
+    throw new BadRequestException('Informe um CEP válido com 8 dígitos (ex.: 00000-000).');
   }
   const digits = trimmed.replace('-', '');
   return `${digits.slice(0, 5)}-${digits.slice(5)}`;
@@ -146,7 +146,7 @@ export function normalizeClientAddress(dto: ClientAddressInput): NormalizedClien
   return normalized;
 }
 
-/** Linha única para PDF/aceite: "Rua X, 123 — Centro, Cidade/MG, CEP 36400-000". */
+/** Linha única para PDF/aceite: "Rua X, 123 — Centro, Cidade/MG, CEP 00000-000". */
 export function formatClientAddress(address: {
   clientPostalCode?: string | null;
   clientAddressLine?: string | null;

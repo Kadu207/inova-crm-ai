@@ -54,7 +54,7 @@ export class AddressLookupService {
   async lookupCep(actor: Actor, rawCep: string): Promise<CepLookupResult> {
     assertCommercial(actor);
     if (typeof rawCep !== 'string' || !rawCep.trim()) {
-      throw new BadRequestException('Informe um CEP válido com 8 dígitos (ex.: 36400-000).');
+      throw new BadRequestException('Informe um CEP válido com 8 dígitos (ex.: 00000-000).');
     }
     const postalCode = normalizePostalCode(rawCep);
     const digits = postalCode.replace('-', '');

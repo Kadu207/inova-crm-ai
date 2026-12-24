@@ -28,6 +28,7 @@ import { BillingModule } from './billing/billing.module';
 import { WebhooksModule } from './webhooks/webhooks.module';
 import { EventsModule } from './events/events.module';
 import { AiToolbeltModule } from './ai-toolbelt/ai-toolbelt.module';
+import { AiAgentsModule } from './ai-agents/ai-agents.module';
 import { SaasModule } from './saas/saas.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { LgpdModule } from './lgpd/lgpd.module';
@@ -98,6 +99,7 @@ import { RedisThrottlerStorage } from './common/security/redis-throttler.storage
     WebhooksModule,
     EventsModule,
     AiToolbeltModule,
+    AiAgentsModule,
     SaasModule,
     DashboardModule,
     LgpdModule,
