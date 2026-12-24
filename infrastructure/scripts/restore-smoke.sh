@@ -34,6 +34,12 @@ if [ "${SMOKE_DB}" = "${POSTGRES_DB}" ] || [ "${SMOKE_DB}" = "crm" ] || [ "${SMO
   exit 1
 fi
 
+# Spec 041: checksum obrigatório quando presente ao lado do arquivo.
+if [ -f "${PG_FILE}.sha256" ]; then
+  ( cd "$(dirname "${PG_FILE}")" && sha256sum -c "$(basename "${PG_FILE}").sha256" )
+  echo "    OK sha256"
+fi
+gzip -t "${PG_FILE}"
 echo "==> restore-smoke from ${PG_FILE} into ${SMOKE_DB}"
 
 docker exec "${POSTGRES_CONTAINER}" psql -U "${POSTGRES_USER}" -d postgres -v ON_ERROR_STOP=1 \
@@ -49,7 +55,7 @@ docker exec "${POSTGRES_CONTAINER}" psql -U "${POSTGRES_USER}" -d postgres -v ON
 gunzip -c "${PG_FILE}" | docker exec -i "${POSTGRES_CONTAINER}" \
   psql -U "${POSTGRES_USER}" -d "${SMOKE_DB}" -v ON_ERROR_STOP=1 >/dev/null
 
-for table in tenants opportunities; do
+for table in tenants users opportunities audit_logs refresh_tokens; do
   count=$(docker exec "${POSTGRES_CONTAINER}" psql -U "${POSTGRES_USER}" -d "${SMOKE_DB}" -tAc \
     "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = '${table}';")
   if [ "${count}" != "1" ]; then
@@ -59,6 +65,15 @@ for table in tenants opportunities; do
   fi
   echo "    OK table ${table}"
 done
+
+rls_count=$(docker exec "${POSTGRES_CONTAINER}" psql -U "${POSTGRES_USER}" -d "${SMOKE_DB}" -tAc \
+  "SELECT COUNT(*) FROM pg_class WHERE relrowsecurity AND relforcerowsecurity;")
+echo "    tabelas com RLS forçada no restore: ${rls_count}"
+if [ "${rls_count}" = "0" ]; then
+  echo "ERROR: nenhuma tabela com RLS forçada após restore" >&2
+  docker exec "${POSTGRES_CONTAINER}" psql -U "${POSTGRES_USER}" -d postgres -c "DROP DATABASE IF EXISTS ${SMOKE_DB};" || true
+  exit 1
+fi
 
 docker exec "${POSTGRES_CONTAINER}" psql -U "${POSTGRES_USER}" -d postgres -v ON_ERROR_STOP=1 \
   -c "DROP DATABASE IF EXISTS ${SMOKE_DB};"

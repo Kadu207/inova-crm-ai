@@ -7,6 +7,8 @@ import { json, urlencoded } from 'express';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
+import { parseCorsOrigins, securityHeaders } from './common/security/security-policy';
+import { SecurityMonitorInterceptor } from './common/security/security-monitor';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -25,12 +27,23 @@ async function bootstrap(): Promise<void> {
   const swaggerEnabled =
     config.get<string>('SWAGGER_ENABLED') === 'true' || nodeEnv !== 'production';
 
+  app.disable('x-powered-by');
   app.use(
     helmet({
       contentSecurityPolicy: nodeEnv === 'production' ? undefined : false,
-      crossOriginResourcePolicy: { policy: 'cross-origin' },
+      crossOriginResourcePolicy: { policy: 'same-site' },
+      frameguard: { action: 'deny' },
+      referrerPolicy: { policy: 'no-referrer' },
+      hsts: nodeEnv === 'production' ? { maxAge: 31_536_000, includeSubDomains: true } : false,
     }),
   );
+  // Spec 041: headers explícitos em toda resposta da API (no-store etc.).
+  const headers = securityHeaders(nodeEnv);
+  app.use((_req: unknown, res: { setHeader: (k: string, v: string) => void }, next: () => void) => {
+    for (const [key, value] of Object.entries(headers)) res.setHeader(key, value);
+    next();
+  });
+  app.useGlobalInterceptors(new SecurityMonitorInterceptor());
 
   app.useGlobalFilters(new HttpExceptionFilter());
   app.setGlobalPrefix(apiPrefix, {
@@ -68,15 +81,13 @@ async function bootstrap(): Promise<void> {
     SwaggerModule.setup('docs', app, document);
   }
 
-  const corsOrigins = config.get<string>(
-    'CORS_ORIGINS',
-    'http://127.0.0.1:9400,http://localhost:9400',
+  // Spec 041: CORS fail-closed em produção (curinga/inválido derruba o boot).
+  const corsOrigins = parseCorsOrigins(
+    config.get<string>('CORS_ORIGINS', 'http://127.0.0.1:9400,http://localhost:9400'),
+    nodeEnv,
   );
   app.enableCors({
-    origin: corsOrigins
-      .split(',')
-      .map((o) => o.trim())
-      .filter(Boolean),
+    origin: corsOrigins,
     credentials: true,
   });
 

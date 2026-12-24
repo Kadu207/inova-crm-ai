@@ -36,6 +36,7 @@ describe('AuthService hardening', () => {
           return user;
         }),
       },
+      auditLog: { create: jest.fn(async ({ data }: any) => ({ id: 'a1', ...data })) },
       refreshToken: {
         create: jest.fn(async ({ data }: any) => ({ id: 'r-new', ...data })),
         findUnique: jest.fn(),
@@ -146,5 +147,48 @@ describe('AuthService hardening', () => {
     );
     expect(result.accessToken).toBe('jwt:4');
     expect(tx.refreshToken.updateMany).toHaveBeenCalled();
+  });
+});
+
+describe('AuthService login audit (spec 041)', () => {
+  it('registra falha/bloqueio e sucesso em audit_logs sem senha', async () => {
+    const tenant = { id: 't1', slug: 'inova', name: 'Inova', status: 'ACTIVE' };
+    const hash = await bcrypt.hash('correct-password', 4);
+    const user: any = {
+      id: 'u1',
+      tenantId: 't1',
+      email: 'a@inova.test',
+      name: 'Admin',
+      role: UserRole.ADMIN,
+      isActive: true,
+      tokenVersion: 1,
+      failedLoginAttempts: 4,
+      lockedUntil: null,
+      passwordHash: hash,
+    };
+    const tx: any = {
+      user: {
+        findUnique: jest.fn(async () => user),
+        update: jest.fn(async ({ data }: any) => {
+          Object.assign(user, data);
+          return user;
+        }),
+      },
+      auditLog: { create: jest.fn(async ({ data }: any) => data) },
+      refreshToken: { create: jest.fn(async ({ data }: any) => ({ id: 'r', ...data })) },
+    };
+    const prisma: any = {
+      tenant: { findUnique: jest.fn(async () => tenant) },
+      withTenant: jest.fn(async (_i: string, fn: any) => fn(tx)),
+    };
+    const service = new AuthService(prisma, { sign: jest.fn(() => 'jwt') } as any);
+    await expect(
+      service.login({ tenantSlug: 'inova', email: 'a@inova.test', password: 'wrong' }),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    const calls = tx.auditLog.create.mock.calls.map((c: any) => c[0].data);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].action).toBe('LOGIN');
+    expect(calls[0].metadata.result).toBe('locked');
+    expect(JSON.stringify(calls)).not.toContain('wrong');
   });
 });

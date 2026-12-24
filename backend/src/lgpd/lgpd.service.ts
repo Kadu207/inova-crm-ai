@@ -13,6 +13,8 @@ export type LgpdPurgeResult = {
     tasks: number;
     products: number;
     services: number;
+    refreshTokens: number;
+    auditLogs: number;
   };
 };
 
@@ -28,6 +30,12 @@ export class LgpdService {
   retentionDays(): number {
     const raw = Number(this.config.get('LGPD_PURGE_RETENTION_DAYS', '30'));
     return Number.isFinite(raw) && raw > 0 ? raw : 30;
+  }
+
+  /** Spec 041: prazos configuráveis por env, alteráveis sem refazer o sistema. */
+  private envDays(name: string, fallback: number): number {
+    const raw = Number(this.config.get(name, String(fallback)));
+    return Number.isFinite(raw) && raw > 0 ? raw : fallback;
   }
 
   /**
@@ -47,21 +55,48 @@ export class LgpdService {
       tasks: 0,
       products: 0,
       services: 0,
+      refreshTokens: 0,
+      auditLogs: 0,
     };
+    const refreshCutoff = new Date(
+      Date.now() - this.envDays('RETENTION_REFRESH_TOKEN_DAYS', 30) * 24 * 60 * 60 * 1000,
+    );
+    const auditCutoff = new Date(
+      Date.now() - this.envDays('RETENTION_AUDIT_LOG_DAYS', 730) * 24 * 60 * 60 * 1000,
+    );
 
     for (const tenant of tenants) {
       const tenantWhere = { tenantId: tenant.id, deletedAt: { lte: cutoff } };
       const counts = await this.prisma.withTenant(tenant.id, async (tx) => {
-        const [companies, contacts, leads, opportunities, tasks, products, services] =
-          await Promise.all([
-            tx.company.deleteMany({ where: tenantWhere }),
-            tx.contact.deleteMany({ where: tenantWhere }),
-            tx.lead.deleteMany({ where: tenantWhere }),
-            tx.opportunity.deleteMany({ where: tenantWhere }),
-            tx.task.deleteMany({ where: tenantWhere }),
-            tx.product.deleteMany({ where: tenantWhere }),
-            tx.service.deleteMany({ where: tenantWhere }),
-          ]);
+        const [
+          companies,
+          contacts,
+          leads,
+          opportunities,
+          tasks,
+          products,
+          services,
+          refreshTokens,
+          auditLogs,
+        ] = await Promise.all([
+          tx.company.deleteMany({ where: tenantWhere }),
+          tx.contact.deleteMany({ where: tenantWhere }),
+          tx.lead.deleteMany({ where: tenantWhere }),
+          tx.opportunity.deleteMany({ where: tenantWhere }),
+          tx.task.deleteMany({ where: tenantWhere }),
+          tx.product.deleteMany({ where: tenantWhere }),
+          tx.service.deleteMany({ where: tenantWhere }),
+          // Sessões mortas: expiradas ou revogadas há mais que o prazo.
+          tx.refreshToken.deleteMany({
+            where: {
+              tenantId: tenant.id,
+              OR: [{ expiresAt: { lte: refreshCutoff } }, { revokedAt: { lte: refreshCutoff } }],
+            },
+          }),
+          tx.auditLog.deleteMany({
+            where: { tenantId: tenant.id, createdAt: { lte: auditCutoff } },
+          }),
+        ]);
         return {
           companies: companies.count,
           contacts: contacts.count,
@@ -70,6 +105,8 @@ export class LgpdService {
           tasks: tasks.count,
           products: products.count,
           services: services.count,
+          refreshTokens: refreshTokens.count,
+          auditLogs: auditLogs.count,
         };
       });
 
@@ -80,6 +117,8 @@ export class LgpdService {
       totals.tasks += counts.tasks;
       totals.products += counts.products;
       totals.services += counts.services;
+      totals.refreshTokens += counts.refreshTokens;
+      totals.auditLogs += counts.auditLogs;
     }
 
     const result: LgpdPurgeResult = {
