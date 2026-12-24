@@ -1,4 +1,18 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Res,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import type { Response } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { UserRole } from '../generated/prisma/client';
@@ -11,8 +25,15 @@ import {
   FieldTransitionDto,
   MarkChecklistItemDto,
   SetSignatureDto,
+  UploadFieldPhotoDto,
+  UploadSignatureDto,
 } from './dto/field-execution.dto';
-import { FieldExecutionService } from './field-execution.service';
+import {
+  FieldExecutionService,
+  FieldUploadFile,
+  MAX_SIGNATURE_BYTES,
+} from './field-execution.service';
+import { MAX_PHOTO_BYTES } from '../common/photo-validation';
 
 /**
  * Spec 038 etapa 1 — rotas de campo do app do técnico.
@@ -107,6 +128,67 @@ export class FieldExecutionController {
     @Body() dto: SetSignatureDto,
   ) {
     return this.field.setSignature(tenantId, user, id, dto);
+  }
+
+  @Post('events/:id/field/photos/upload')
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.SUPPORT)
+  @UseInterceptors(FileInterceptor('photo', { limits: { fileSize: MAX_PHOTO_BYTES } }))
+  @ApiOperation({ summary: 'Upload de foto do atendimento (antes/durante/depois)' })
+  uploadPhoto(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+    @UploadedFile() file: FieldUploadFile | undefined,
+    @Body() dto: UploadFieldPhotoDto,
+  ) {
+    return this.field.uploadPhoto(tenantId, user, id, file, dto);
+  }
+
+  @Get('events/:id/field/photos/:photoId')
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPPORT)
+  @ApiOperation({ summary: 'Foto do atendimento (download autorizado, sem URL pública)' })
+  async photo(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+    @Param('photoId') photoId: string,
+    @Res() response: Response,
+  ): Promise<void> {
+    const { buffer, contentType } = await this.field.getPhoto(tenantId, user, id, photoId);
+    response
+      .setHeader('Content-Type', contentType)
+      .setHeader('Cache-Control', 'private, max-age=300')
+      .send(buffer);
+  }
+
+  @Post('events/:id/field/signature/upload')
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.SUPPORT)
+  @UseInterceptors(FileInterceptor('signature', { limits: { fileSize: MAX_SIGNATURE_BYTES } }))
+  @ApiOperation({ summary: 'Assinatura desenhada do cliente (PNG) + nome de quem assinou' })
+  uploadSignature(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+    @UploadedFile() file: FieldUploadFile | undefined,
+    @Body() dto: UploadSignatureDto,
+  ) {
+    return this.field.uploadSignature(tenantId, user, id, file, dto);
+  }
+
+  @Get('events/:id/field/signature')
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPPORT)
+  @ApiOperation({ summary: 'Imagem da assinatura (download autorizado)' })
+  async signature(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+    @Res() response: Response,
+  ): Promise<void> {
+    const { buffer, contentType } = await this.field.getSignature(tenantId, user, id);
+    response
+      .setHeader('Content-Type', contentType)
+      .setHeader('Cache-Control', 'private, max-age=300')
+      .send(buffer);
   }
 
   @Post('events/:id/field/client-link')

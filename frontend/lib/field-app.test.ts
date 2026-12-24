@@ -8,7 +8,10 @@ import {
   enqueueOffline,
   nextActions,
   parseOfflineQueue,
+  photoKindLabel,
   routeOrder,
+  signatureReady,
+  uploadBlockedReason,
   statusLabel,
   type FieldAppointment,
 } from './field-app';
@@ -80,7 +83,9 @@ describe('field app hybrid A/B (spec 038)', () => {
     expect(
       canComplete([{ ...checklist[0], done: true }], { signatureWaivedReason: 'Cliente ausente' }),
     ).toBe(true);
-    expect(canComplete([], { signatureName: 'Maria' })).toBe(true);
+    // Nome sozinho não conclui: precisa da assinatura desenhada salva.
+    expect(canComplete([], { signatureName: 'Maria' })).toBe(false);
+    expect(canComplete([], { signatureName: 'Maria', hasSignature: true })).toBe(true);
   });
 
   it('offline queue dedupes by idempotency key and parses safely', () => {
@@ -93,5 +98,25 @@ describe('field app hybrid A/B (spec 038)', () => {
     expect(parseOfflineQueue('not-json')).toEqual([]);
     expect(parseOfflineQueue(JSON.stringify([item]))).toEqual([item]);
     expect(parseOfflineQueue(JSON.stringify([{ bad: true }]))).toEqual([]);
+  });
+
+  it('assinatura pronta exige nome + desenho salvo, ou justificativa', () => {
+    expect(signatureReady({ signatureName: 'Maria', hasSignature: true })).toBe(true);
+    expect(signatureReady({ signatureName: 'Maria', hasSignature: false })).toBe(false);
+    expect(signatureReady({ hasSignature: true })).toBe(false);
+    expect(signatureReady({ signatureWaivedReason: 'Cliente ausente' })).toBe(true);
+    expect(signatureReady({})).toBe(false);
+  });
+
+  it('upload offline é bloqueado com aviso honesto (arquivo não entra na fila)', () => {
+    expect(uploadBlockedReason(true)).toBeNull();
+    expect(uploadBlockedReason(false)).toContain('Sem conexão');
+  });
+
+  it('rótulos de foto antes/durante/depois', () => {
+    expect(photoKindLabel('BEFORE')).toBe('Antes');
+    expect(photoKindLabel('DURING')).toBe('Durante');
+    expect(photoKindLabel('AFTER')).toBe('Depois');
+    expect(photoKindLabel('OUTRO')).toBe('OUTRO');
   });
 });
