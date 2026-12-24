@@ -38,7 +38,11 @@ describe('acesso negado nas rotas de campo (spec 038)', () => {
     ['transição de campo', proto.transition],
     ['marcar checklist', proto.markChecklistItem],
     ['foto', proto.addPhoto],
+    ['upload de foto', proto.uploadPhoto],
+    ['download de foto', proto.photo],
     ['assinatura', proto.setSignature],
+    ['upload de assinatura', proto.uploadSignature],
+    ['download de assinatura', proto.signature],
     ['definir checklist', proto.defineChecklist],
     ['gerar link do cliente', proto.createClientLink],
   ])('3. VIEWER negado em escrita: %s', (_name, handler) => {
@@ -52,7 +56,11 @@ describe('acesso negado nas rotas de campo (spec 038)', () => {
     ['execução', proto.get],
     ['transição de campo', proto.transition],
     ['foto', proto.addPhoto],
+    ['upload de foto', proto.uploadPhoto],
+    ['download de foto', proto.photo],
     ['assinatura', proto.setSignature],
+    ['upload de assinatura', proto.uploadSignature],
+    ['download de assinatura', proto.signature],
   ])('4. SALES negado em %s', (_name, handler) => {
     expect(() => guard.canActivate(contextFor(handler, UserRole.SALES))).toThrow(
       ForbiddenException,
@@ -68,6 +76,15 @@ describe('acesso negado nas rotas de campo (spec 038)', () => {
     expect(() => guard.canActivate(contextFor(proto.addPhoto, UserRole.MANAGER))).toThrow(
       ForbiddenException,
     );
+    // Gestor acompanha foto/assinatura, mas não faz upload nem assina.
+    expect(() => guard.canActivate(contextFor(proto.uploadPhoto, UserRole.MANAGER))).toThrow(
+      ForbiddenException,
+    );
+    expect(() => guard.canActivate(contextFor(proto.uploadSignature, UserRole.MANAGER))).toThrow(
+      ForbiddenException,
+    );
+    expect(guard.canActivate(contextFor(proto.photo, UserRole.MANAGER))).toBe(true);
+    expect(guard.canActivate(contextFor(proto.signature, UserRole.MANAGER))).toBe(true);
   });
 
   it('matriz ADMIN/MANAGER/SUPPORT: os três acessam agenda e execução', () => {
@@ -95,7 +112,11 @@ describe('acesso negado nas rotas de campo (spec 038)', () => {
       proto.defineChecklist,
       proto.markChecklistItem,
       proto.addPhoto,
+      proto.uploadPhoto,
+      proto.photo,
       proto.setSignature,
+      proto.uploadSignature,
+      proto.signature,
       proto.createClientLink,
       proto.revokeClientLinks,
     ]) {

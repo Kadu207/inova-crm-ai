@@ -14,10 +14,14 @@ para técnico/cliente, layout B painel de comando para gestor.
   da equipe. Alternância manual A/B; padrão por papel (SUPPORT=A,
   ADMIN/MANAGER=B). Apresentação apenas — permissão é do backend.
 - Execução: transições a caminho → em atendimento → concluído/não realizado,
-  checklist marcável, notas, materiais, assinatura por nome ou justificativa
+  checklist marcável, notas, materiais, foto antes/durante/depois
+  (câmera/galeria), assinatura desenhada no canvas + nome ou justificativa
   de ausência, motivo obrigatório em não realizado. Concluir só libera com
-  checklist obrigatório completo + assinatura/justificativa (espelho de UX;
-  backend recusa de qualquer forma).
+  checklist obrigatório completo + assinatura desenhada salva/justificativa
+  (espelho de UX; backend recusa de qualquer forma). Detalhe da fatia em
+  `foto-assinatura.md`: upload validado por bytes no backend, download
+  autorizado sem caminho de storage, offline bloqueia foto/assinatura com
+  aviso honesto (arquivo não entra na fila; desenho fica na tela).
 - Offline: transição sem rede entra em fila local com `idempotencyKey` e
   `occurredAt`, reenviada ao voltar a conexão; recusa 4xx do backend sai da
   fila e é mostrada. Reenvio idempotente já é garantido pelo backend.
@@ -32,9 +36,7 @@ para técnico/cliente, layout B painel de comando para gestor.
 
 ## Fora desta fatia (honesto)
 
-- Upload de foto/assinatura desenhada: backend registra chave de storage,
-  mas ainda não há rota de upload de campo; a tela lista fotos registradas
-  e captura assinatura por nome/justificativa.
+- Fila offline de arquivos (IndexedDB) e compressão de foto no aparelho.
 - PWA instalável em `app.inovatitech.com.br`, rota no mapa e lembretes no
   Telegram: próximas fatias, decisões já registradas na spec.
 

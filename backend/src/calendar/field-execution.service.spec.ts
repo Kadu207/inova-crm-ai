@@ -188,7 +188,7 @@ describe('FieldExecutionService — acesso negado (spec 038 §11)', () => {
       signatureStorageKey: `${TENANT}/field/ev-1/assinatura.png`,
     });
     const seen = await service.getExecution(TENANT, actor('viewer-1', 'VIEWER'), 'ev-1');
-    expect(seen.execution?.signatureStorageKey).toBeUndefined();
+    expect(seen.execution).not.toHaveProperty('signatureStorageKey');
     expect(seen.photos).toEqual([]);
     const managerSeen = await service.getExecution(TENANT, actor('manager-1', 'MANAGER'), 'ev-1');
     expect(managerSeen.execution?.signatureName).toBe('Cliente Exemplo');

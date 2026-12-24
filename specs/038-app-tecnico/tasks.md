@@ -27,7 +27,10 @@
 
 ## Etapa 3 — Checklist, fotos e assinatura
 
-- [ ] Modelos de checklist por serviço, fotos antes/durante/depois, assinatura na tela.
+- [ ] Modelos de checklist por serviço.
+- [x] Fotos antes/durante/depois com upload validado por bytes, download
+      autorizado e assinatura desenhada no canvas (`foto-assinatura.md`),
+      sem migration nova (tabelas/RLS da etapa 1) e sem merge/deploy nesta fatia.
 - [ ] Conclusão gravando no CRM e aparecendo no histórico do cliente.
 
 ## Etapa 4 — Offline e sincronização

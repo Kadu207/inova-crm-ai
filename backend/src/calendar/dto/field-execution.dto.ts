@@ -144,3 +144,29 @@ export class CreateClientLinkDto {
   @Max(720)
   expiresInHours?: number;
 }
+
+/** Campos do multipart de upload de foto (o arquivo vai no campo `photo`). */
+export class UploadFieldPhotoDto {
+  @ApiProperty({ enum: FieldPhotoKind })
+  @IsEnum(FieldPhotoKind)
+  kind!: FieldPhotoKind;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  caption?: string;
+
+  @ApiPropertyOptional({ description: 'Horário da foto no aparelho' })
+  @IsOptional()
+  @IsISO8601()
+  takenAt?: string;
+}
+
+/** Campos do multipart da assinatura desenhada (arquivo PNG no campo `signature`). */
+export class UploadSignatureDto {
+  @ApiProperty({ description: 'Nome de quem assinou (cliente)' })
+  @IsString()
+  @MaxLength(200)
+  signatureName!: string;
+}
