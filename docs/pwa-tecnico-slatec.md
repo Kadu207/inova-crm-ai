@@ -40,12 +40,18 @@ dado de cliente; sem rede, navegação mostra página offline estática.
      `https://slatec.inovatitech.com.br/app-tecnico/manifest.webmanifest`
      responde com `"start_url": "/"`.
 2. **CORS da API**: o navegador no slatec chama `api-crm` de outra origem,
-   então adicionar `https://slatec.inovatitech.com.br` à variável
-   `CORS_ORIGINS` no `.env` da VPS (mantendo as origens atuais), ex.:
-   `CORS_ORIGINS=https://crm.inovatitech.com.br,https://slatec.inovatitech.com.br`
-   e recriar só a API no deploy (sempre com os dois arquivos de compose,
-   `--profile apps`, `--no-deps` e imagem CI explícita — regra do
-   overlay). Sem isso o login no slatec falha no navegador.
+   então a origem `https://slatec.inovatitech.com.br` precisa estar
+   permitida no `.env` da VPS, de um destes jeitos (spec 045):
+   anexada à variável `CORS_ORIGINS` mantendo as origens atuais, ex.:
+   `CORS_ORIGINS=https://crm.inovatitech.com.br,https://slatec.inovatitech.com.br`,
+   ou na variável aditiva
+   `CORS_ORIGINS_EXTRA=https://slatec.inovatitech.com.br` (a API soma as
+   duas listas; antes da spec 045 a variável extra era ignorada e o login
+   falhava com "Failed to fetch"). Depois recriar só a API (sempre com os
+   dois arquivos de compose, `--profile apps`, `--no-deps` e imagem CI
+   explícita — regra do overlay). Sem isso o login no slatec falha no
+   navegador. `app.inovatitech.com.br` é outro projeto: não entra nesta
+   lista e nada dele é alterado.
 3. **Link do lembrete** (opcional): `FIELD_APP_URL=https://slatec.inovatitech.com.br/`
    no `.env` da VPS para a mensagem do Telegram apontar para o slatec.
    Sem a variável, o lembrete usa `https://crm.inovatitech.com.br/app-tecnico`.

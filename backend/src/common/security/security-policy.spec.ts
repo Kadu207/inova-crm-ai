@@ -21,6 +21,41 @@ describe('security-policy (spec 041)', () => {
     ).toEqual(['https://crm.exemplo.com', 'https://app.exemplo.com']);
     expect(parseCorsOrigins('', 'production')).toEqual([]);
   });
+
+  it('CORS_ORIGINS_EXTRA soma origens (slatec) com dedupe, fail-closed igual', () => {
+    expect(
+      parseCorsOrigins(
+        'https://crm.inovatitech.com.br',
+        'production',
+        'https://slatec.inovatitech.com.br',
+      ),
+    ).toEqual(['https://crm.inovatitech.com.br', 'https://slatec.inovatitech.com.br']);
+    // duplicada entre base e extra entra uma vez só, ordem da base primeiro
+    expect(
+      parseCorsOrigins(
+        'https://crm.inovatitech.com.br,https://slatec.inovatitech.com.br',
+        'production',
+        'https://slatec.inovatitech.com.br',
+      ),
+    ).toEqual(['https://crm.inovatitech.com.br', 'https://slatec.inovatitech.com.br']);
+    // extra vazia/ausente não muda nada
+    expect(parseCorsOrigins('https://crm.inovatitech.com.br', 'production', '')).toEqual([
+      'https://crm.inovatitech.com.br',
+    ]);
+    expect(parseCorsOrigins('https://crm.inovatitech.com.br', 'production')).toEqual([
+      'https://crm.inovatitech.com.br',
+    ]);
+    // fail-closed também na lista extra, erro nomeia a variável
+    expect(() => parseCorsOrigins('https://crm.inovatitech.com.br', 'production', '*')).toThrow(
+      /CORS_ORIGINS_EXTRA/,
+    );
+    expect(() =>
+      parseCorsOrigins('https://crm.inovatitech.com.br', 'production', 'nao-e-url'),
+    ).toThrow(/CORS_ORIGINS_EXTRA/);
+    expect(() =>
+      parseCorsOrigins('https://crm.inovatitech.com.br', 'production', 'http://exemplo.com'),
+    ).toThrow(/CORS_ORIGINS_EXTRA/);
+  });
 });
 
 describe('SecurityEventDetector (spec 041)', () => {

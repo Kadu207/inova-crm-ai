@@ -82,9 +82,11 @@ async function bootstrap(): Promise<void> {
   }
 
   // Spec 041: CORS fail-closed em produção (curinga/inválido derruba o boot).
+  // Spec 045: CORS_ORIGINS_EXTRA soma origens (ex.: slatec) sem reescrever a base.
   const corsOrigins = parseCorsOrigins(
     config.get<string>('CORS_ORIGINS', 'http://127.0.0.1:9400,http://localhost:9400'),
     nodeEnv,
+    config.get<string>('CORS_ORIGINS_EXTRA', ''),
   );
   app.enableCors({
     origin: corsOrigins,
