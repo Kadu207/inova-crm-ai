@@ -77,6 +77,14 @@ enum CalendarEventStatus {
   IN_PROGRESS
   COMPLETED
   CANCELLED
+  /// Spec 038: atendimento não realizado em campo (motivo obrigatório no backend).
+  NOT_DONE
+}
+
+enum FieldPhotoKind {
+  BEFORE
+  DURING
+  AFTER
 }
 
 enum CalendarServiceType {
@@ -216,6 +224,11 @@ model Tenant {
   bulkJobs                BulkJob[]
   customFieldDefinitions  CustomFieldDefinition[]
   blueprintTransitions    BlueprintTransition[]
+  fieldExecutions         FieldExecution[]
+  fieldChecklistItems     FieldChecklistItem[]
+  fieldPhotos             FieldPhoto[]
+  fieldSyncOperations     FieldSyncOperation[]
+  fieldClientLinks        FieldClientLink[]
 
   @@map("tenants")
 }
@@ -645,6 +658,8 @@ model CalendarEvent {
   assignedTo   User?         @relation("CalendarEventAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
   createdBy    User?         @relation("CalendarEventCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   updatedBy    User?         @relation("CalendarEventUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  fieldExecution FieldExecution?
+  fieldClientLinks FieldClientLink[]
 
   @@unique([tenantId, provider, externalId])
   @@index([tenantId])
@@ -911,3 +926,128 @@ model CustomFieldDefinition {
   @@map("custom_field_definitions")
 }
 
+
+// ─── Spec 038: execução em campo (app do técnico) ───────────────────────────
+// Tabelas novas nascem com RLS + política tenant_isolation na mesma migration
+// (20261224010000_field_execution_rls). Regra só no backend
+// (field-execution.service.ts); o app apenas apresenta e chama a API.
+
+/// Marcos e desfecho de um atendimento em campo (1 por evento de agenda).
+model FieldExecution {
+  id                    String    @id @default(cuid())
+  tenantId              String    @map("tenant_id")
+  calendarEventId       String    @unique @map("calendar_event_id")
+  technicianId          String?   @map("technician_id")
+  enRouteAt             DateTime? @map("en_route_at")
+  arrivedAt             DateTime? @map("arrived_at")
+  startedAt             DateTime? @map("started_at")
+  completedAt           DateTime? @map("completed_at")
+  notDoneAt             DateTime? @map("not_done_at")
+  notDoneReason         String?   @map("not_done_reason")
+  notes                 String?
+  materials             String?
+  signatureName         String?   @map("signature_name")
+  /// Chave no storage do CRM ({tenantId}/field/{eventId}/...), nunca URL pública.
+  signatureStorageKey   String?   @map("signature_storage_key")
+  signatureWaivedReason String?   @map("signature_waived_reason")
+  createdById           String?   @map("created_by_id")
+  updatedById           String?   @map("updated_by_id")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  tenant        Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  calendarEvent CalendarEvent        @relation(fields: [calendarEventId], references: [id], onDelete: Cascade)
+  checklist     FieldChecklistItem[]
+  photos        FieldPhoto[]
+
+  @@index([tenantId])
+  @@index([tenantId, technicianId])
+  @@map("field_executions")
+}
+
+model FieldChecklistItem {
+  id          String    @id @default(cuid())
+  tenantId    String    @map("tenant_id")
+  executionId String    @map("execution_id")
+  label       String
+  required    Boolean   @default(false)
+  done        Boolean   @default(false)
+  doneAt      DateTime? @map("done_at")
+  doneById    String?   @map("done_by_id")
+  sortOrder   Int       @default(0) @map("sort_order")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  tenant    Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  execution FieldExecution @relation(fields: [executionId], references: [id], onDelete: Cascade)
+
+  @@unique([executionId, label])
+  @@index([tenantId])
+  @@index([tenantId, executionId])
+  @@map("field_checklist_items")
+}
+
+model FieldPhoto {
+  id           String         @id @default(cuid())
+  tenantId     String         @map("tenant_id")
+  executionId  String         @map("execution_id")
+  kind         FieldPhotoKind
+  /// Chave no storage do CRM ({tenantId}/field/{eventId}/...), acesso mediado pela API.
+  storageKey   String         @map("storage_key")
+  caption      String?
+  takenAt      DateTime?      @map("taken_at")
+  uploadedById String?        @map("uploaded_by_id")
+  createdAt    DateTime       @default(now()) @map("created_at")
+  updatedAt    DateTime       @updatedAt @map("updated_at")
+
+  tenant    Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  execution FieldExecution @relation(fields: [executionId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, storageKey])
+  @@index([tenantId])
+  @@index([tenantId, executionId])
+  @@map("field_photos")
+}
+
+/// Ação de campo já processada (idempotência do offline): reenvio com a mesma
+/// chave devolve o resultado gravado, sem duplicar registro nem notificação.
+model FieldSyncOperation {
+  id              String   @id @default(cuid())
+  tenantId        String   @map("tenant_id")
+  idempotencyKey  String   @map("idempotency_key")
+  userId          String   @map("user_id")
+  calendarEventId String   @map("calendar_event_id")
+  operation       String
+  payloadHash     String   @map("payload_hash")
+  result          Json
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId])
+  @@map("field_sync_operations")
+}
+
+/// Link seguro do cliente: só o hash do token é gravado; expira e pode ser
+/// revogado pelo gestor. O token carrega o slug do tenant para resolver o
+/// contexto RLS sem expor dado de outro tenant.
+model FieldClientLink {
+  id              String    @id @default(cuid())
+  tenantId        String    @map("tenant_id")
+  calendarEventId String    @map("calendar_event_id")
+  tokenHash       String    @unique @map("token_hash")
+  expiresAt       DateTime  @map("expires_at")
+  revokedAt       DateTime? @map("revoked_at")
+  createdById     String?   @map("created_by_id")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  tenant        Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  calendarEvent CalendarEvent @relation(fields: [calendarEventId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([tenantId, calendarEventId])
+  @@map("field_client_links")
+}

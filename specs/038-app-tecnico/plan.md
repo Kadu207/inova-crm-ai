@@ -1,6 +1,6 @@
 # Plano técnico — 038-app-tecnico
 
-**Status:** aguardando aprovação da [`spec.md`](spec.md) por Carlos. Sem merge, sem deploy.
+**Status:** layout híbrido aprovado por Carlos em 2026-12-24 (spec §6.5); etapa 1 implementada em PR draft empilhado. Sem merge, sem deploy.
 **Base verificada:** `main` em `9a8feba69eea556167f7bee9e046e0126fb9a225` (2026-12-24): agenda em `backend/src/calendar/`, rota `frontend/app/(crm)/agenda`, público em `frontend/app/agendar`, papéis em `backend/src/identity/roles.ts`, notificador em `backend/src/calendar/telegram-booking-notifier.ts`.
 
 ## Arquitetura

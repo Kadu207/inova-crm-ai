@@ -174,6 +174,21 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
   get blueprintTransition() {
     return this.client.blueprintTransition;
   }
+  get fieldExecution() {
+    return this.client.fieldExecution;
+  }
+  get fieldChecklistItem() {
+    return this.client.fieldChecklistItem;
+  }
+  get fieldPhoto() {
+    return this.client.fieldPhoto;
+  }
+  get fieldSyncOperation() {
+    return this.client.fieldSyncOperation;
+  }
+  get fieldClientLink() {
+    return this.client.fieldClientLink;
+  }
 
   $transaction(...args: Parameters<PrismaClient['$transaction']>) {
     return (
