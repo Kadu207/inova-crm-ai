@@ -3,6 +3,8 @@
 @tailwind utilities;
 
 :root {
+  --font-display: 'Sora Variable', system-ui, sans-serif;
+  --font-body: 'IBM Plex Sans', system-ui, sans-serif;
   /* Superfícies */
   --inova-base: #1b1b1d;
   --inova-panel: #232326;
