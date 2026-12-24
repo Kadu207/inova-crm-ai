@@ -9,8 +9,8 @@
  * chave de idempotência e são reenviadas quando a conexão volta.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { apiFetch } from '@/lib/api';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { apiDownloadBlob, apiFetch, apiUploadForm } from '@/lib/api';
 import { getSession } from '@/lib/auth';
 import {
   canComplete,
@@ -23,12 +23,16 @@ import {
   isSameDay,
   nextActions,
   parseOfflineQueue,
+  photoKindLabel,
   routeOrder,
   statusLabel,
+  uploadBlockedReason,
   type FieldAppointment,
   type FieldChecklistItem,
   type FieldDayRoute,
   type FieldReminderConfig,
+  type FieldPhoto,
+  type FieldPhotoKind,
   type FieldLayout,
   type OfflineTransition,
 } from '@/lib/field-app';
@@ -39,11 +43,12 @@ type ExecutionDetail = {
     notes?: string | null;
     materials?: string | null;
     signatureName?: string | null;
+    hasSignature?: boolean;
     signatureWaivedReason?: string | null;
     notDoneReason?: string | null;
   } | null;
   checklist: FieldChecklistItem[];
-  photos: { id: string; kind: string; caption?: string | null; createdAt: string }[];
+  photos: FieldPhoto[];
 };
 
 const QUEUE_KEY = 'inova-field-offline-queue';
@@ -97,6 +102,15 @@ export function FieldAppClient() {
   const [reminderEnabled, setReminderEnabled] = useState(false);
   const [reminderLead, setReminderLead] = useState(60);
   const [reminderChatId, setReminderChatId] = useState('');
+  const [photoKind, setPhotoKind] = useState<FieldPhotoKind>('BEFORE');
+  const [photoCaption, setPhotoCaption] = useState('');
+  const [pendingPhoto, setPendingPhoto] = useState<File | null>(null);
+  const [photoUrls, setPhotoUrls] = useState<Record<string, string>>({});
+  const [signatureUrl, setSignatureUrl] = useState<string | null>(null);
+  const [hasDrawn, setHasDrawn] = useState(false);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const drawingRef = useRef(false);
+  const lastPointRef = useRef<{ x: number; y: number } | null>(null);
 
   const today = useMemo(() => new Date(), []);
   const ordered = useMemo(() => routeOrder(appointments), [appointments]);
@@ -187,6 +201,41 @@ export function FieldAppClient() {
     })();
   }, [routeTechId]);
 
+  // Miniaturas/assinatura via download autorizado (blob com login):
+  // nenhuma URL pública nem caminho de storage chega à tela.
+  useEffect(() => {
+    if (!detail) return;
+    let cancelled = false;
+    const created: string[] = [];
+    void (async () => {
+      const urls: Record<string, string> = {};
+      for (const photo of detail.photos) {
+        const result = await apiDownloadBlob(photo.downloadPath);
+        if (result.ok && !cancelled) {
+          urls[photo.id] = URL.createObjectURL(result.data);
+          created.push(urls[photo.id]);
+        }
+      }
+      if (!cancelled) setPhotoUrls(urls);
+      if (detail.execution?.hasSignature) {
+        const result = await apiDownloadBlob(`/calendar/events/${detail.event.id}/field/signature`);
+        if (result.ok && !cancelled) {
+          const url = URL.createObjectURL(result.data);
+          created.push(url);
+          setSignatureUrl(url);
+        }
+      } else if (!cancelled) {
+        setSignatureUrl(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      created.forEach((url) => URL.revokeObjectURL(url));
+    };
+    // detail muda a cada recarga; fotos/assinatura acompanham o detalhe.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detail?.event.id, detail?.photos.length, detail?.execution?.hasSignature]);
+
   async function transition(to: string) {
     if (!detail) return;
     const body: OfflineTransition['body'] = {
@@ -255,6 +304,123 @@ export function FieldAppClient() {
     });
     if (!result.ok) setError(result.error.message);
     else setChecklistDraft('');
+    await loadDetail(detail.event.id);
+  }
+
+  async function uploadPendingPhoto() {
+    if (!detail || !pendingPhoto) return;
+    const blocked = uploadBlockedReason(navigator.onLine);
+    if (blocked) {
+      setError(blocked);
+      return;
+    }
+    const form = new FormData();
+    form.append('photo', pendingPhoto);
+    form.append('kind', photoKind);
+    if (photoCaption.trim()) form.append('caption', photoCaption.trim());
+    form.append('takenAt', new Date(pendingPhoto.lastModified).toISOString());
+    setBusy(true);
+    const result = await apiUploadForm(
+      `/calendar/events/${detail.event.id}/field/photos/upload`,
+      form,
+    );
+    setBusy(false);
+    if (!result.ok) {
+      // Arquivo continua selecionado para reenviar; nada foi dado como salvo.
+      setError(
+        result.error.status === 0
+          ? (uploadBlockedReason(false) ?? result.error.message)
+          : result.error.message,
+      );
+      return;
+    }
+    setPendingPhoto(null);
+    setPhotoCaption('');
+    setError(null);
+    setNotice(`Foto (${photoKindLabel(photoKind).toLowerCase()}) salva no atendimento.`);
+    await loadDetail(detail.event.id);
+  }
+
+  function canvasPoint(event: React.PointerEvent<HTMLCanvasElement>) {
+    const canvas = canvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((event.clientX - rect.left) / rect.width) * canvas.width,
+      y: ((event.clientY - rect.top) / rect.height) * canvas.height,
+    };
+  }
+
+  function startDrawing(event: React.PointerEvent<HTMLCanvasElement>) {
+    event.preventDefault();
+    canvasRef.current?.setPointerCapture(event.pointerId);
+    drawingRef.current = true;
+    lastPointRef.current = canvasPoint(event);
+  }
+
+  function draw(event: React.PointerEvent<HTMLCanvasElement>) {
+    if (!drawingRef.current) return;
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx || !lastPointRef.current) return;
+    const point = canvasPoint(event);
+    ctx.strokeStyle = '#1b1b1d';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(lastPointRef.current.x, lastPointRef.current.y);
+    ctx.lineTo(point.x, point.y);
+    ctx.stroke();
+    lastPointRef.current = point;
+    setHasDrawn(true);
+  }
+
+  function clearSignature() {
+    const canvas = canvasRef.current;
+    canvas?.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+    setHasDrawn(false);
+  }
+
+  async function saveSignature() {
+    if (!detail || !canvasRef.current) return;
+    if (!signatureName.trim()) {
+      setError('Informe o nome de quem assinou antes de salvar a assinatura.');
+      return;
+    }
+    const blocked = uploadBlockedReason(navigator.onLine);
+    if (blocked) {
+      setError(blocked);
+      return;
+    }
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvasRef.current?.toBlob(resolve, 'image/png'),
+    );
+    if (!blob) {
+      setError('Não foi possível gerar a imagem da assinatura; assine de novo.');
+      return;
+    }
+    const form = new FormData();
+    form.append('signature', blob, 'assinatura.png');
+    form.append('signatureName', signatureName.trim());
+    setBusy(true);
+    const result = await apiUploadForm(
+      `/calendar/events/${detail.event.id}/field/signature/upload`,
+      form,
+    );
+    setBusy(false);
+    if (!result.ok) {
+      // Desenho continua no canvas para reenviar.
+      setError(
+        result.error.status === 0
+          ? (uploadBlockedReason(false) ?? result.error.message)
+          : result.error.message,
+      );
+      return;
+    }
+    clearSignature();
+    setError(null);
+    setNotice('Assinatura salva no atendimento.');
     await loadDetail(detail.event.id);
   }
 
@@ -408,7 +574,11 @@ export function FieldAppClient() {
 
   const actions = detail ? nextActions(detail.event.status) : [];
   const completeReady = detail
-    ? canComplete(detail.checklist, { signatureName, signatureWaivedReason: waivedReason })
+    ? canComplete(detail.checklist, {
+        signatureName,
+        hasSignature: detail.execution?.hasSignature,
+        signatureWaivedReason: waivedReason,
+      })
     : false;
 
   const detailPanel = detail ? (
@@ -476,14 +646,97 @@ export function FieldAppClient() {
       ) : null}
 
       {detail.photos.length > 0 ? (
-        <p className="text-sm opacity-80">
-          Fotos registradas: {detail.photos.length} (
-          {detail.photos.map((photo) => photo.kind).join(', ')})
-        </p>
+        <div className="space-y-2">
+          <h3 className="font-semibold">Fotos do atendimento</h3>
+          <div className="grid grid-cols-3 gap-2">
+            {detail.photos.map((photo) => (
+              <figure key={photo.id} className="space-y-1">
+                {photoUrls[photo.id] ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={photoUrls[photo.id]}
+                    alt={`Foto ${photoKindLabel(photo.kind).toLowerCase()} do atendimento`}
+                    className="aspect-square w-full rounded-lg object-cover"
+                  />
+                ) : (
+                  <div className="flex aspect-square w-full items-center justify-center rounded-lg bg-black/5 text-xs opacity-60">
+                    carregando…
+                  </div>
+                )}
+                <figcaption className="text-xs opacity-70">
+                  {photoKindLabel(photo.kind)}
+                  {photo.caption ? ` · ${photo.caption}` : ''}
+                </figcaption>
+              </figure>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      {detail.execution?.hasSignature && signatureUrl ? (
+        <div className="space-y-1">
+          <h3 className="font-semibold">Assinatura do cliente</h3>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={signatureUrl}
+            alt={`Assinatura de ${detail.execution.signatureName ?? 'cliente'}`}
+            className="max-h-28 rounded-lg border border-line bg-white object-contain p-2"
+          />
+          <p className="text-xs opacity-70">{detail.execution.signatureName}</p>
+        </div>
       ) : null}
 
       {canExecute && actions.length > 0 ? (
         <div className="space-y-3">
+          <div className="space-y-2">
+            <h3 className="font-semibold">Foto do atendimento</h3>
+            <div className="flex gap-2" role="group" aria-label="Momento da foto">
+              {(['BEFORE', 'DURING', 'AFTER'] as FieldPhotoKind[]).map((kind) => (
+                <button
+                  key={kind}
+                  type="button"
+                  onClick={() => setPhotoKind(kind)}
+                  className={photoKind === kind ? 'btn-primary' : 'btn-ghost'}
+                >
+                  {photoKindLabel(kind)}
+                </button>
+              ))}
+            </div>
+            <label className="btn-primary flex min-h-12 cursor-pointer items-center justify-center">
+              Tirar foto / escolher da galeria
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden"
+                onChange={(event) => {
+                  setPendingPhoto(event.target.files?.[0] ?? null);
+                  setError(null);
+                }}
+              />
+            </label>
+            {pendingPhoto ? (
+              <div className="space-y-2">
+                <p className="text-sm opacity-80">
+                  Selecionada: {pendingPhoto.name} ({photoKindLabel(photoKind).toLowerCase()})
+                </p>
+                <input
+                  value={photoCaption}
+                  onChange={(event) => setPhotoCaption(event.target.value)}
+                  placeholder="Legenda (opcional)"
+                  className="w-full rounded-lg border border-line bg-transparent p-3 text-sm"
+                />
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void uploadPendingPhoto()}
+                  className="btn-primary min-h-12 w-full"
+                >
+                  Enviar foto
+                </button>
+              </div>
+            ) : null}
+          </div>
           <textarea
             value={notes}
             onChange={(event) => setNotes(event.target.value)}
@@ -498,18 +751,57 @@ export function FieldAppClient() {
             className="w-full rounded-lg border border-line bg-transparent p-3 text-sm"
           />
           {actions.includes('COMPLETED') ? (
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-2">
+              <h3 className="font-semibold">Assinatura do cliente</h3>
               <input
                 value={signatureName}
                 onChange={(event) => setSignatureName(event.target.value)}
                 placeholder="Nome de quem assinou (cliente)"
-                className="rounded-lg border border-line bg-transparent p-3 text-sm"
+                className="w-full rounded-lg border border-line bg-transparent p-3 text-sm"
               />
+              <canvas
+                ref={canvasRef}
+                width={600}
+                height={220}
+                aria-label="Área para o cliente assinar com o dedo"
+                className="h-44 w-full touch-none rounded-lg border border-line bg-white"
+                onPointerDown={startDrawing}
+                onPointerMove={draw}
+                onPointerUp={() => {
+                  drawingRef.current = false;
+                }}
+                onPointerCancel={() => {
+                  drawingRef.current = false;
+                }}
+              />
+              <p className="text-xs opacity-70">
+                {detail.execution?.hasSignature
+                  ? 'Assinatura já salva. Assinar de novo substitui a anterior.'
+                  : 'Peça para o cliente assinar com o dedo na área branca e toque em salvar.'}
+              </p>
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  disabled={busy || !hasDrawn}
+                  onClick={() => void saveSignature()}
+                  className="btn-primary min-h-12 flex-1"
+                >
+                  Salvar assinatura
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || !hasDrawn}
+                  onClick={clearSignature}
+                  className="btn-ghost min-h-12"
+                >
+                  Limpar
+                </button>
+              </div>
               <input
                 value={waivedReason}
                 onChange={(event) => setWaivedReason(event.target.value)}
                 placeholder="Ou justificativa de ausência do cliente"
-                className="rounded-lg border border-line bg-transparent p-3 text-sm"
+                className="w-full rounded-lg border border-line bg-transparent p-3 text-sm"
               />
             </div>
           ) : null}
@@ -540,7 +832,8 @@ export function FieldAppClient() {
           </div>
           {actions.includes('COMPLETED') && !completeReady ? (
             <p className="text-sm opacity-80">
-              Para concluir: checklist obrigatório completo e assinatura ou justificativa.
+              Para concluir: checklist obrigatório completo e assinatura desenhada salva (com nome)
+              ou justificativa.
             </p>
           ) : null}
         </div>
