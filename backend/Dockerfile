@@ -5,6 +5,7 @@ WORKDIR /app
 
 COPY package.json prisma.config.ts ./
 COPY prisma ./prisma
+COPY scripts ./scripts
 # Dummy URL only for prisma generate during image build
 ENV DATABASE_URL="postgresql://inova:inova@localhost:5432/crm?schema=public"
 # postinstall runs prisma generate — schema must exist first
@@ -13,7 +14,7 @@ RUN npm install
 COPY tsconfig.json tsconfig.build.json nest-cli.json ./
 COPY src ./src
 
-RUN ./node_modules/.bin/prisma generate
+RUN node scripts/prisma-generate.mjs
 RUN npm run build && npm prune --omit=dev
 
 FROM node:24-alpine AS runner
