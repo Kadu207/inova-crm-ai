@@ -29,6 +29,8 @@ import {
   uploadBlockedReason,
   type FieldAppointment,
   type FieldChecklistItem,
+  type FieldDayRoute,
+  type FieldReminderConfig,
   type FieldPhoto,
   type FieldPhotoKind,
   type FieldLayout,
@@ -93,6 +95,13 @@ export function FieldAppClient() {
   const [waivedReason, setWaivedReason] = useState('');
   const [checklistDraft, setChecklistDraft] = useState('');
   const [clientLink, setClientLink] = useState<string | null>(null);
+  // Spec 044: rota do dia + lembretes (regra no backend; aqui só apresenta).
+  const [dayRoute, setDayRoute] = useState<FieldDayRoute | null>(null);
+  const [reminderConfigs, setReminderConfigs] = useState<FieldReminderConfig[]>([]);
+  const [reminderTechId, setReminderTechId] = useState<string>('');
+  const [reminderEnabled, setReminderEnabled] = useState(false);
+  const [reminderLead, setReminderLead] = useState(60);
+  const [reminderChatId, setReminderChatId] = useState('');
   const [photoKind, setPhotoKind] = useState<FieldPhotoKind>('BEFORE');
   const [photoCaption, setPhotoCaption] = useState('');
   const [pendingPhoto, setPendingPhoto] = useState<File | null>(null);
@@ -145,6 +154,10 @@ export function FieldAppClient() {
     }
     setAppointments(result.data);
     setSelectedId((current) => current ?? routeOrder(result.data)[0]?.id ?? null);
+    const route = await apiFetch<FieldDayRoute>('/calendar/field/route');
+    if (route.ok) setDayRoute(route.data);
+    const configs = await apiFetch<FieldReminderConfig[]>('/calendar/field/reminders/configs');
+    if (configs.ok) setReminderConfigs(configs.data);
   }, [today]);
 
   const loadDetail = useCallback(async (id: string) => {
@@ -175,6 +188,18 @@ export function FieldAppClient() {
   useEffect(() => {
     if (selectedId) void loadDetail(selectedId);
   }, [selectedId, loadDetail]);
+
+  // Gestor vê a rota do técnico do atendimento selecionado (backend decide).
+  const routeTechId = isManager ? detail?.event.assignedTo?.id : undefined;
+  useEffect(() => {
+    if (!routeTechId) return;
+    void (async () => {
+      const route = await apiFetch<FieldDayRoute>(
+        `/calendar/field/route?technicianId=${encodeURIComponent(routeTechId)}`,
+      );
+      if (route.ok) setDayRoute(route.data);
+    })();
+  }, [routeTechId]);
 
   // Miniaturas/assinatura via download autorizado (blob com login):
   // nenhuma URL pública nem caminho de storage chega à tela.
@@ -424,6 +449,129 @@ export function FieldAppClient() {
     }
   }
 
+  const technicians = Array.from(
+    new Map(
+      appointments
+        .filter((item) => item.assignedTo)
+        .map((item) => [item.assignedTo!.id, item.assignedTo!]),
+    ).values(),
+  );
+  const ownReminder = reminderConfigs[0] ?? null;
+  const selectedStop = dayRoute?.stops.find((stop) => stop.id === detail?.event.id) ?? null;
+
+  function pickReminderTech(techId: string) {
+    setReminderTechId(techId);
+    const existing = reminderConfigs.find((config) => config.userId === techId);
+    setReminderEnabled(existing?.enabled ?? false);
+    setReminderLead(existing?.leadMinutes ?? 60);
+    setReminderChatId(existing?.telegramChatId ?? '');
+  }
+
+  async function saveReminderConfig() {
+    if (!reminderTechId) return;
+    setBusy(true);
+    const result = await apiFetch(`/calendar/field/reminders/configs/${reminderTechId}`, {
+      method: 'PUT',
+      body: {
+        enabled: reminderEnabled,
+        leadMinutes: reminderLead,
+        telegramChatId: reminderChatId.trim() || null,
+      },
+    });
+    setBusy(false);
+    if (!result.ok) {
+      setError(result.error.message);
+      return;
+    }
+    setNotice('Lembrete do técnico atualizado.');
+    await load();
+  }
+
+  const reminderPanel = isManager ? (
+    <section className="space-y-3">
+      <h3 className="font-semibold">Lembrete Telegram do técnico (gestor)</h3>
+      <p className="text-sm opacity-80">
+        Aviso pelo bot da Inova antes do atendimento. O técnico precisa ter conversado com o bot;
+        informe o id numérico do chat dele.
+      </p>
+      <select
+        value={reminderTechId}
+        onChange={(event) => pickReminderTech(event.target.value)}
+        className="w-full rounded-lg border border-line bg-transparent p-3 text-sm"
+        aria-label="Técnico do lembrete"
+      >
+        <option value="">Selecione o técnico…</option>
+        {technicians.map((tech) => (
+          <option key={tech.id} value={tech.id}>
+            {tech.name}
+          </option>
+        ))}
+      </select>
+      {reminderTechId ? (
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="flex min-h-11 items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={reminderEnabled}
+              onChange={(event) => setReminderEnabled(event.target.checked)}
+              className="h-5 w-5"
+            />
+            Lembrete ligado
+          </label>
+          <label className="text-sm">
+            Antecedência (min)
+            <input
+              type="number"
+              min={5}
+              max={1440}
+              value={reminderLead}
+              onChange={(event) => setReminderLead(Number(event.target.value))}
+              className="mt-1 w-full rounded-lg border border-line bg-transparent p-3"
+            />
+          </label>
+          <label className="text-sm">
+            Chat id no Telegram
+            <input
+              value={reminderChatId}
+              onChange={(event) => setReminderChatId(event.target.value)}
+              placeholder="Ex.: 123456789"
+              className="mt-1 w-full rounded-lg border border-line bg-transparent p-3"
+            />
+          </label>
+        </div>
+      ) : null}
+      <button
+        type="button"
+        className="btn-primary"
+        disabled={busy || !reminderTechId}
+        onClick={() => void saveReminderConfig()}
+      >
+        Salvar lembrete
+      </button>
+    </section>
+  ) : (
+    <section className="space-y-1">
+      <h3 className="font-semibold">Seu lembrete no Telegram</h3>
+      <p className="text-sm opacity-80">
+        {ownReminder?.enabled
+          ? `Ligado: aviso ${ownReminder.leadMinutes} min antes de cada atendimento confirmado.`
+          : 'Desligado. Peça ao gestor para ligar o seu lembrete.'}
+      </p>
+    </section>
+  );
+
+  const routePanel = dayRoute?.routeUrl ? (
+    <a
+      href={dayRoute.routeUrl}
+      target="_blank"
+      rel="noreferrer"
+      className="btn-primary inline-block"
+    >
+      Abrir rota do dia no mapa ({dayRoute.stops.length} parada
+      {dayRoute.stops.length === 1 ? '' : 's'})
+    </a>
+  ) : null;
+
   const actions = detail ? nextActions(detail.event.status) : [];
   const completeReady = detail
     ? canComplete(detail.checklist, {
@@ -443,6 +591,18 @@ export function FieldAppClient() {
           {detail.event.assignedTo ? ` · ${detail.event.assignedTo.name}` : ''}
         </p>
         {detail.event.address ? <p className="mt-1 text-sm">{detail.event.address}</p> : null}
+        {selectedStop?.mapsUrl ? (
+          <p className="mt-1 text-sm">
+            <a
+              href={selectedStop.mapsUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="font-medium underline"
+            >
+              Como chegar (mapa)
+            </a>
+          </p>
+        ) : null}
         {detail.event.notes ? (
           <p className="mt-1 text-sm opacity-80">{detail.event.notes}</p>
         ) : null}
@@ -772,6 +932,8 @@ export function FieldAppClient() {
         {ordered.length === 0 ? (
           <p className="text-sm opacity-70">Nenhum atendimento nos próximos 7 dias.</p>
         ) : null}
+        {routePanel}
+        <div className="rounded-2xl bg-white p-5">{reminderPanel}</div>
         <div className="rounded-2xl bg-white p-5">{detailPanel}</div>
       </div>
     );
@@ -795,6 +957,8 @@ export function FieldAppClient() {
           </div>
         ))}
       </section>
+      {routePanel}
+      <section className="card-panel">{reminderPanel}</section>
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="card-panel overflow-x-auto">
           <table className="w-full text-left text-sm">

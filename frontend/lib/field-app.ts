@@ -206,3 +206,31 @@ export function isSameDay(a: Date, b: Date): boolean {
     a.getDate() === b.getDate()
   );
 }
+
+/** Spec 044 — rota do dia montada no backend; frontend só apresenta links. */
+export type FieldRouteStop = {
+  id: string;
+  title: string;
+  startsAt: string;
+  endsAt: string;
+  status: string;
+  address?: string | null;
+  mapsUrl: string | null;
+};
+
+export type FieldDayRoute = {
+  date: string;
+  technicianId: string;
+  stops: FieldRouteStop[];
+  routeUrl: string | null;
+};
+
+/** Spec 044 — config do lembrete Telegram (só gestor altera; backend valida). */
+export type FieldReminderConfig = {
+  id: string;
+  userId: string;
+  enabled: boolean;
+  leadMinutes: number;
+  telegramChatId?: string | null;
+  user?: { id: string; name: string; role: string } | null;
+};

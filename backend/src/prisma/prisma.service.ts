@@ -219,6 +219,12 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
   get slaProtocolSequence() {
     return this.client.slaProtocolSequence;
   }
+  get fieldReminderConfig() {
+    return this.client.fieldReminderConfig;
+  }
+  get fieldReminderDelivery() {
+    return this.client.fieldReminderDelivery;
+  }
 
   $transaction(...args: Parameters<PrismaClient['$transaction']>) {
     return (
