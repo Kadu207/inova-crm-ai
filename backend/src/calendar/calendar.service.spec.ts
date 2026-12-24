@@ -521,6 +521,25 @@ describe('CalendarService', () => {
       expect(tx.calendarEvent.create).not.toHaveBeenCalled();
     });
 
+
+    it('rejects a direct public request under an unassigned company BLOCK, creating nothing', async () => {
+      tx.calendarEvent.findMany.mockResolvedValueOnce([
+        {
+          startsAt: new Date('2026-12-22T03:00:00.000Z'),
+          endsAt: new Date('2026-12-23T03:00:00.000Z'),
+          travelMinutes: 0,
+          assignedToId: null,
+          provider: 'crm',
+          serviceType: 'BLOCK',
+        },
+      ]);
+      await expect(service.publicBookingRequest('inova', dto, now)).rejects.toThrow(
+        ConflictException,
+      );
+      expect(tx.lead.create).not.toHaveBeenCalled();
+      expect(tx.calendarEvent.create).not.toHaveBeenCalled();
+    });
+
     it('rejects outside-window, no-notice, missing city/UF, bad WhatsApp and honeypot', async () => {
       // Sunday 2026-12-27 10:00 local: closed.
       await expect(
