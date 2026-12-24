@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
-import { BulkJob, BulkJobStatus, BulkJobType } from '@prisma/client';
+import { BulkJob, BulkJobStatus, BulkJobType } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { notDeleted } from '../common/soft-delete';

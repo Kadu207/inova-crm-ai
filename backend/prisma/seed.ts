@@ -1,7 +1,8 @@
-import { PrismaClient, UserRole, TenantPlan, TenantStatus } from '@prisma/client';
+import { PrismaClient, UserRole, TenantPlan, TenantStatus } from '../src/generated/prisma/client';
+import { createPrismaClient } from '../src/prisma/prisma-client.factory';
 import * as bcrypt from 'bcrypt';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 const TENANT_SLUG = process.env.SEED_TENANT_SLUG ?? 'inova';
 const TENANT_NAME = process.env.SEED_TENANT_NAME ?? 'Inova TI';

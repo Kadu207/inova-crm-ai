@@ -2,7 +2,7 @@ import { UnauthorizedException, ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import { ExecutionContext } from '@nestjs/common/interfaces';
-import { UserRole } from '@prisma/client';
+import { UserRole } from '../generated/prisma/client';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { IS_PUBLIC_KEY, PLATFORM_API_KEY } from '../common/constants';
 

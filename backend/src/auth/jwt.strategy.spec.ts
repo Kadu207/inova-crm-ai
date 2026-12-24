@@ -1,5 +1,5 @@
 import { UnauthorizedException } from '@nestjs/common';
-import { UserRole } from '@prisma/client';
+import { UserRole } from '../generated/prisma/client';
 import { JwtStrategy } from './jwt.strategy';
 
 describe('JwtStrategy revalidation', () => {

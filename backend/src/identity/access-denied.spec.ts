@@ -1,6 +1,6 @@
 import { ExecutionContext, ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { UserRole } from '@prisma/client';
+import { UserRole } from '../generated/prisma/client';
 import { RolesGuard } from '../auth/roles.guard';
 import { CalendarController } from '../calendar/calendar.controller';
 import { FinanceController } from '../finance/finance.controller';

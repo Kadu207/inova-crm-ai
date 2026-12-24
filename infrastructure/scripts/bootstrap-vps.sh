@@ -115,7 +115,7 @@ docker compose \
   -f infrastructure/docker-compose.yml \
   -f infrastructure/docker-compose.vps.yml \
   --profile apps \
-  exec -T api npx prisma migrate deploy
+  exec -T api ./node_modules/.bin/prisma migrate deploy
 
 echo "==> Seed demo tenant (idempotent)"
 docker compose \

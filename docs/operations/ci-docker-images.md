@@ -240,7 +240,7 @@ docker compose --env-file infrastructure/.env \
   -f infrastructure/docker-compose.yml \
   -f infrastructure/docker-compose.vps.yml \
   --profile apps \
-  exec -T api npx prisma migrate deploy
+  exec -T api ./node_modules/.bin/prisma migrate deploy
 ```
 
 Confirme: `prisma migrate status` sem pending. Depois smoke (Passo 5).

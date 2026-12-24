@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { WebhookSubscription } from '@prisma/client';
+import { WebhookSubscription } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   CreateWebhookSubscriptionDto,

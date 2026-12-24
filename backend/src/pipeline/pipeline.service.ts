@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { Pipeline, PipelineStage } from '@prisma/client';
+import { Pipeline, PipelineStage } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreatePipelineDto, CreateStageDto } from './dto/pipeline.dto';
 

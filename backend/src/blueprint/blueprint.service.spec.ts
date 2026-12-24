@@ -1,5 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
-import { Decimal } from '@prisma/client/runtime/library';
+import { Prisma } from '../generated/prisma/client';
+
+const { Decimal } = Prisma;
 import { BlueprintService, BLUEPRINT_TRANSITION_DENIED } from './blueprint.service';
 import { PrismaService } from '../prisma/prisma.service';
 

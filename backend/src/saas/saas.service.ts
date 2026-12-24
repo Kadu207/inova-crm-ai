@@ -4,9 +4,9 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Tenant, TenantStatus } from '@prisma/client';
+import { Tenant, TenantStatus } from '../generated/prisma/client';
 import * as bcrypt from 'bcrypt';
-import { UserRole } from '@prisma/client';
+import { UserRole } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { OnboardTenantDto, UpdateQuotasDto, UpdateTenantStatusDto } from './dto/saas.dto';
 

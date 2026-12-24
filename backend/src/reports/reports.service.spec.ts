@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { ConversationStatus, LeadStatus, OpportunityStatus } from '@prisma/client';
+import { ConversationStatus, LeadStatus, OpportunityStatus } from '../generated/prisma/client';
 import { Test, TestingModule } from '@nestjs/testing';
 import { PrismaService } from '../prisma/prisma.service';
 import { ReportsService } from './reports.service';

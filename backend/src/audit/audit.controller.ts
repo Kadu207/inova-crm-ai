@@ -1,6 +1,6 @@
 import { Controller, Get } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
-import { UserRole } from '@prisma/client';
+import { UserRole } from '../generated/prisma/client';
 import { AuditService } from './audit.service';
 import { TenantId } from '../common/decorators/tenant.decorator';
 import { Roles } from '../common/constants';

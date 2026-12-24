@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { Conversation, ConversationStatus, Prisma } from '@prisma/client';
+import { Conversation, ConversationStatus, Prisma } from '../generated/prisma/client';
 import { notDeleted } from '../common/soft-delete';
 import { resolveChatwootIdentity } from '../common/chatwoot-channel';
 import { PrismaService } from '../prisma/prisma.service';

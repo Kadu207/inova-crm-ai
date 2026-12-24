@@ -1,5 +1,6 @@
 import { Injectable, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
-import { Prisma, PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '../generated/prisma/client';
+import { createPrismaClient } from './prisma-client.factory';
 import { getRequestTenantId } from '../tenancy/tenant-context';
 
 function modelDelegateKey(model: string): string {
@@ -8,50 +9,66 @@ function modelDelegateKey(model: string): string {
 
 type DelegateMap = Record<string, Record<string, (args: unknown) => Promise<unknown>>>;
 
-const baseClient = new PrismaClient();
+let baseClientInstance: PrismaClient | undefined;
+
+function baseClient(): PrismaClient {
+  baseClientInstance ??= createPrismaClient();
+  return baseClientInstance;
+}
 
 /** Models without tenant_id — allowed when ALS has no tenant (platform SaaS). */
 const MODELS_ALLOWED_WITHOUT_TENANT = new Set(['Tenant']);
 
-const extendedClient = baseClient.$extends({
-  query: {
-    $allModels: {
-      async $allOperations({ model, operation, args }) {
-        const tenantId = getRequestTenantId();
-        const key = modelDelegateKey(model);
+function createExtendedClient() {
+  return baseClient().$extends({
+    query: {
+      $allModels: {
+        async $allOperations({ model, operation, args }) {
+          const tenantId = getRequestTenantId();
+          const key = modelDelegateKey(model);
 
-        if (!tenantId) {
-          if (MODELS_ALLOWED_WITHOUT_TENANT.has(model)) {
-            return (baseClient as unknown as DelegateMap)[key][operation](args);
+          if (!tenantId) {
+            if (MODELS_ALLOWED_WITHOUT_TENANT.has(model)) {
+              return (baseClient() as unknown as DelegateMap)[key][operation](args);
+            }
+            throw new Error(
+              `Prisma ${model}.${operation} requires tenant context (ALS app.tenant_id)`,
+            );
           }
-          throw new Error(
-            `Prisma ${model}.${operation} requires tenant context (ALS app.tenant_id)`,
-          );
-        }
 
-        return baseClient.$transaction(async (tx) => {
-          await tx.$executeRaw`
+          return baseClient().$transaction(async (tx) => {
+            await tx.$executeRaw`
             SELECT set_config('app.tenant_id', ${tenantId}, true)
           `;
-          return (tx as unknown as DelegateMap)[key][operation](args);
-        });
+            return (tx as unknown as DelegateMap)[key][operation](args);
+          });
+        },
       },
     },
-  },
-});
+  });
+}
 
-export type TenantAwarePrisma = typeof extendedClient;
+let extendedClientInstance: ReturnType<typeof createExtendedClient> | undefined;
+
+function extendedClient() {
+  extendedClientInstance ??= createExtendedClient();
+  return extendedClientInstance;
+}
+
+export type TenantAwarePrisma = ReturnType<typeof createExtendedClient>;
 
 @Injectable()
 export class PrismaService implements OnModuleInit, OnModuleDestroy {
-  private readonly client = extendedClient;
+  private get client() {
+    return extendedClient();
+  }
 
   async onModuleInit(): Promise<void> {
-    await baseClient.$connect();
+    await baseClient().$connect();
   }
 
   async onModuleDestroy(): Promise<void> {
-    await baseClient.$disconnect();
+    if (baseClientInstance) await baseClientInstance.$disconnect();
   }
 
   /**
@@ -59,7 +76,7 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
    * Prefer this for auth/public flows — does not rely on ALS.
    */
   withTenant<T>(tenantId: string, fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
-    return baseClient.$transaction(async (tx) => {
+    return baseClient().$transaction(async (tx) => {
       await tx.$executeRaw`
         SELECT set_config('app.tenant_id', ${tenantId}, true)
       `;
@@ -158,35 +175,35 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
     return this.client.blueprintTransition;
   }
 
-  $transaction(...args: Parameters<typeof baseClient.$transaction>) {
+  $transaction(...args: Parameters<PrismaClient['$transaction']>) {
     return (
-      baseClient.$transaction as (
-        ...a: Parameters<typeof baseClient.$transaction>
-      ) => ReturnType<typeof baseClient.$transaction>
+      baseClient().$transaction as (
+        ...a: Parameters<PrismaClient['$transaction']>
+      ) => ReturnType<PrismaClient['$transaction']>
     )(...args);
   }
 
-  $executeRaw(...args: Parameters<typeof baseClient.$executeRaw>) {
+  $executeRaw(...args: Parameters<PrismaClient['$executeRaw']>) {
     return (
-      baseClient.$executeRaw as (
-        ...a: Parameters<typeof baseClient.$executeRaw>
-      ) => ReturnType<typeof baseClient.$executeRaw>
+      baseClient().$executeRaw as (
+        ...a: Parameters<PrismaClient['$executeRaw']>
+      ) => ReturnType<PrismaClient['$executeRaw']>
     )(...args);
   }
 
-  $queryRaw(...args: Parameters<typeof baseClient.$queryRaw>) {
+  $queryRaw(...args: Parameters<PrismaClient['$queryRaw']>) {
     return (
-      baseClient.$queryRaw as (
-        ...a: Parameters<typeof baseClient.$queryRaw>
-      ) => ReturnType<typeof baseClient.$queryRaw>
+      baseClient().$queryRaw as (
+        ...a: Parameters<PrismaClient['$queryRaw']>
+      ) => ReturnType<PrismaClient['$queryRaw']>
     )(...args);
   }
 
   $executeRawUnsafe(...args: Parameters<PrismaClient['$executeRawUnsafe']>) {
-    return baseClient.$executeRawUnsafe(...args);
+    return baseClient().$executeRawUnsafe(...args);
   }
 
   $queryRawUnsafe(...args: Parameters<PrismaClient['$queryRawUnsafe']>) {
-    return baseClient.$queryRawUnsafe(...args);
+    return baseClient().$queryRawUnsafe(...args);
   }
 }

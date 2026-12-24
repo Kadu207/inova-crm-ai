@@ -8,7 +8,7 @@ import {
   Min,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { ContractStatus } from '@prisma/client';
+import { ContractStatus } from '../../generated/prisma/client';
 
 export class CreateContractDto {
   @ApiProperty()

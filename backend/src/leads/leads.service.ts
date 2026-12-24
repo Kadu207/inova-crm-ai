@@ -1,5 +1,12 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { Contact, Lead, LeadSource, LeadStatus, Opportunity, Prisma } from '@prisma/client';
+import {
+  Contact,
+  Lead,
+  LeadSource,
+  LeadStatus,
+  Opportunity,
+  Prisma,
+} from '../generated/prisma/client';
 import { actorCreateFields, actorUpdateFields, detailOwnerInclude } from '../common/audit-fields';
 import { listResult, ListQueryInput, ListResult, parseListQuery } from '../common/list-query';
 import { notDeleted } from '../common/soft-delete';

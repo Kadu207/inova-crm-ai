@@ -14,7 +14,7 @@ import {
   Prisma,
   TaskPriority,
   TenantStatus,
-} from '@prisma/client';
+} from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { runWithTenant } from '../tenancy/tenant-context';
 import {

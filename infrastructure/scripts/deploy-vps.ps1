@@ -52,7 +52,7 @@ cd ${RemoteDir} && docker compose \
 Write-Host "==> [6/6] Migrations + seed"
 ssh "${VpsUser}@${VpsHost}" @"
 cd ${RemoteDir} && \
-docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.vps.yml --profile apps exec -T api npx prisma migrate deploy && \
+docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.vps.yml --profile apps exec -T api ./node_modules/.bin/prisma migrate deploy && \
 docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.vps.yml --profile apps exec -T api npx tsx prisma/seed.ts || true
 "@
 

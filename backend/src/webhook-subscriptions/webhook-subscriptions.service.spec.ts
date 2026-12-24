@@ -1,5 +1,5 @@
 import { toSafeWebhookSubscription } from './webhook-subscriptions.service';
-import { WebhookSubscription } from '@prisma/client';
+import { WebhookSubscription } from '../generated/prisma/client';
 
 describe('toSafeWebhookSubscription', () => {
   it('masks secret and never returns clear text (F-01)', () => {

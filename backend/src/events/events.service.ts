@@ -1,7 +1,7 @@
 import { Injectable, Logger, OnModuleInit, OnModuleDestroy, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as amqp from 'amqplib';
-import { Prisma } from '@prisma/client';
+import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { generateCorrelationId, generateIdempotencyKey } from '../common/utils';
 import { WebhookSubscriptionsService } from '../webhook-subscriptions/webhook-subscriptions.service';

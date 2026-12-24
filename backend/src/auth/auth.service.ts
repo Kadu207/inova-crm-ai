@@ -8,7 +8,7 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { Prisma, Tenant, User, UserRole } from '@prisma/client';
+import { Prisma, Tenant, User, UserRole } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   AuthProfileDto,

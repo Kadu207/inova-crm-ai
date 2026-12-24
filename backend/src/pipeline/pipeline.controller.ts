@@ -1,6 +1,6 @@
 import { Controller, Get, Post, Body, Param } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
-import { UserRole } from '@prisma/client';
+import { UserRole } from '../generated/prisma/client';
 import { PipelineService } from './pipeline.service';
 import { CreatePipelineDto, CreateStageDto } from './dto/pipeline.dto';
 import { TenantId } from '../common/decorators/tenant.decorator';

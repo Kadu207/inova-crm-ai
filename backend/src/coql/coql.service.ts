@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { parseCoql, CoqlAst } from '../common/filter-engine/coql-parser';
 import { compileFilterToPrisma } from '../common/filter-engine/filter-engine';

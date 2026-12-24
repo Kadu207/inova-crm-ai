@@ -1,6 +1,6 @@
 import { Controller, Post, Get, Body, Param, Query } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
-import { UserRole } from '@prisma/client';
+import { UserRole } from '../generated/prisma/client';
 import { AiAssistKind, AiToolbeltService } from './ai-toolbelt.service';
 import { TenantId } from '../common/decorators/tenant.decorator';
 import { Roles } from '../common/constants';

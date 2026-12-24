@@ -30,10 +30,10 @@ OWNER_URL="postgresql://${PGUSER}:${PGPASS}@postgres:5432/${APP_DB}?schema=publi
 COMPOSE=(docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.vps.yml --profile apps)
 
 echo "==> prisma migrate deploy (dono: ${PGUSER}, db: ${APP_DB})"
-"${COMPOSE[@]}" exec -T -e DATABASE_URL="$OWNER_URL" api npx prisma migrate deploy
+"${COMPOSE[@]}" exec -T -e DATABASE_URL="$OWNER_URL" api ./node_modules/.bin/prisma migrate deploy
 
 echo "==> migrate status"
-"${COMPOSE[@]}" exec -T -e DATABASE_URL="$OWNER_URL" api npx prisma migrate status || true
+"${COMPOSE[@]}" exec -T -e DATABASE_URL="$OWNER_URL" api ./node_modules/.bin/prisma migrate status || true
 
 echo "==> re-conceder DML ao crm_app (tabelas/sequencias novas)"
 bash infrastructure/scripts/setup-crm-app-role.sh

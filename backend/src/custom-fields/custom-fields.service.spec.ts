@@ -1,7 +1,7 @@
 import { Test } from '@nestjs/testing';
 import { CustomFieldsService } from './custom-fields.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { CustomFieldType } from '@prisma/client';
+import { CustomFieldType } from '../generated/prisma/client';
 import { BadRequestException } from '@nestjs/common';
 
 describe('CustomFieldsService', () => {
