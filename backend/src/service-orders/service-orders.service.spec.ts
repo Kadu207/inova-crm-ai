@@ -266,3 +266,33 @@ describe('OS — valor aprovado travado e aceite do cliente', () => {
     );
   });
 });
+
+describe('OS — endereço do cliente (BuscaCEP)', () => {
+  it('cria e edita endereço normalizado; edição parcial preserva o restante', async () => {
+    const { orders } = makeServices();
+    const order = await orders.create(TENANT, gestor, {
+      title: 'Visita com endereço',
+      clientPostalCode: '36400000',
+      clientAddressLine: 'Rua Exemplo',
+      clientCity: 'Conselheiro Lafaiete',
+      clientState: 'mg',
+      items: [],
+    });
+    expect(order.clientPostalCode).toBe('36400-000');
+    expect(order.clientState).toBe('MG');
+
+    const updated = await orders.update(TENANT, gestor, order.id as string, {
+      clientAddressNumber: '456',
+    });
+    expect(updated.clientAddressNumber).toBe('456');
+    expect(updated.clientAddressLine).toBe('Rua Exemplo');
+    expect(updated.clientPostalCode).toBe('36400-000');
+  });
+
+  it('backend recusa CEP inválido na OS', async () => {
+    const { orders } = makeServices();
+    await expect(
+      orders.create(TENANT, gestor, { title: 'X', clientPostalCode: 'abc', items: [] }),
+    ).rejects.toThrow(BadRequestException);
+  });
+});

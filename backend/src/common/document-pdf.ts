@@ -6,6 +6,7 @@ import {
   truncateText,
   wrapText,
 } from './pdf';
+import { formatClientAddress } from './client-address';
 
 /**
  * PDF do cliente (proposta/OS) gerado dos dados gravados, no layout dos
@@ -369,6 +370,11 @@ export function buildProposalPdf(proposal: Record_): Buffer {
         .filter(Boolean)
         .join(' · '),
     },
+    { label: 'Endereço', value: formatClientAddress(proposal as never) ?? '' },
+    {
+      label: 'Cidade / UF',
+      value: [str(proposal.clientCity), str(proposal.clientState)].filter(Boolean).join(' / '),
+    },
   ]);
 
   layout.section('02', 'Objetivo e escopo');
@@ -575,6 +581,11 @@ export function buildServiceOrderPdf(order: Record_): Buffer {
       value: [relationName(order, 'contact', ['phone']), relationName(order, 'contact', ['email'])]
         .filter(Boolean)
         .join(' · '),
+    },
+    { label: 'Endereço', value: formatClientAddress(order as never) ?? '' },
+    {
+      label: 'Cidade / UF',
+      value: [str(order.clientCity), str(order.clientState)].filter(Boolean).join(' / '),
     },
   ]);
 

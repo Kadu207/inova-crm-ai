@@ -5,6 +5,7 @@ import { useParams } from 'next/navigation';
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import {
   AcceptanceLinkBox,
+  ClientAddressFields,
   Field,
   ItemsEditor,
   itemDraftsToPayload,
@@ -20,7 +21,11 @@ import {
   acceptanceMessage,
   buildAcceptanceLink,
   CHECKLIST_FIELDS,
+  clientAddressDraft,
+  clientAddressPayload,
   clientLabel,
+  emptyClientAddress,
+  formatClientAddress,
   ENTRY_STATUS_LABEL,
   formatBrl,
   formatDate,
@@ -85,6 +90,7 @@ export function ServiceOrderDetailClient() {
   const [pixBeneficiary, setPixBeneficiary] = useState('');
   const [dueDate, setDueDate] = useState('');
   const [warrantyDays, setWarrantyDays] = useState('');
+  const [clientAddress, setClientAddress] = useState(emptyClientAddress());
   const [draftItems, setDraftItems] = useState<ItemDraft[]>([]);
 
   const session = getSession();
@@ -215,6 +221,7 @@ export function ServiceOrderDetailClient() {
     setPixBeneficiary(order.pixBeneficiary ?? '');
     setDueDate(order.dueDate ? order.dueDate.slice(0, 10) : '');
     setWarrantyDays(order.warrantyDays === null ? '' : String(order.warrantyDays));
+    setClientAddress(clientAddressDraft(order));
     setDraftItems(
       order.items.map((item) => ({
         kind: item.kind,
@@ -248,6 +255,7 @@ export function ServiceOrderDetailClient() {
         location,
         areas,
         problem: problem.trim() || undefined,
+        ...clientAddressPayload(clientAddress),
         scheduledFor: scheduledFor ? new Date(scheduledFor).toISOString() : undefined,
         travelValue: Number(travelValue.replace(',', '.')) || 0,
         discountValue: Number(discountValue.replace(',', '.')) || 0,
@@ -430,6 +438,9 @@ export function ServiceOrderDetailClient() {
               .filter(Boolean)
               .join(' · ') || 'Sem contato vinculado'}
           </p>
+          {formatClientAddress(order) ? (
+            <p className="mt-1 text-xs text-smoke">{formatClientAddress(order)}</p>
+          ) : null}
           {order.warrantyDays !== null ? (
             <p className="mt-1 text-xs text-smoke">
               Garantia dos serviços: {order.warrantyDays} dias
@@ -820,6 +831,7 @@ export function ServiceOrderDetailClient() {
                 />
               </Field>
             </div>
+            <ClientAddressFields value={clientAddress} onChange={setClientAddress} />
             <div className="flex flex-wrap gap-2">
               {SERVICE_ORDER_AREAS.map((area) => (
                 <label

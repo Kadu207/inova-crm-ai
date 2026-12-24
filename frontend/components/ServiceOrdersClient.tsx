@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ClientAddressFields,
   emptyItem,
   Field,
   ItemsEditor,
@@ -19,7 +20,9 @@ import { StatusBadge } from '@/components/StatusBadge';
 import { apiFetch, unwrapList, type ListEnvelope } from '@/lib/api';
 import { getSession } from '@/lib/auth';
 import {
+  clientAddressPayload,
   clientLabel,
+  emptyClientAddress,
   formatBrl,
   formatDate,
   LOCATION_LABEL,
@@ -67,6 +70,7 @@ export function ServiceOrdersClient() {
   const [pixKey, setPixKey] = useState('');
   const [pixBeneficiary, setPixBeneficiary] = useState('');
   const [warrantyDays, setWarrantyDays] = useState('');
+  const [clientAddress, setClientAddress] = useState(emptyClientAddress());
   const [draftItems, setDraftItems] = useState<ItemDraft[]>([emptyItem('SERVICE')]);
 
   const role = getSession()?.role ?? '';
@@ -128,6 +132,7 @@ export function ServiceOrdersClient() {
         location,
         areas,
         problem: problem.trim() || undefined,
+        ...clientAddressPayload(clientAddress),
         scheduledFor: scheduledFor ? new Date(scheduledFor).toISOString() : undefined,
         travelValue: Number(travelValue.replace(',', '.')) || 0,
         discountValue: Number(discountValue.replace(',', '.')) || 0,
@@ -266,6 +271,7 @@ export function ServiceOrdersClient() {
               />
             </Field>
           </div>
+          <ClientAddressFields value={clientAddress} onChange={setClientAddress} />
           <div>
             <p className="mb-2 text-sm text-smoke">Áreas de atendimento</p>
             <div className="flex flex-wrap gap-2">

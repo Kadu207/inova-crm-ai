@@ -1,7 +1,15 @@
 'use client';
 
 import { useState } from 'react';
-import { formatDateTime, mailtoLink, whatsappLink } from '@/lib/documents';
+import { apiFetch } from '@/lib/api';
+import {
+  formatDateTime,
+  mailtoLink,
+  maskPostalCode,
+  whatsappLink,
+  type CepLookupResult,
+  type ClientAddressDraft,
+} from '@/lib/documents';
 
 export type ItemDraft = {
   kind: string;
@@ -250,5 +258,145 @@ export function Field({ label, children }: { label: string; children: React.Reac
       {label}
       <span className="mt-1 block">{children}</span>
     </label>
+  );
+}
+
+/**
+ * Endereço do cliente com BuscaCEP. A consulta vai ao backend do CRM
+ * (/address-lookup/cep/:cep), nunca direto ao provedor. Preenche logradouro,
+ * bairro, cidade e UF mantendo tudo editável; número/complemento são do
+ * cliente e não são sobrescritos. CEP de cidade inteira pode vir sem rua.
+ */
+export function ClientAddressFields({
+  value,
+  onChange,
+}: {
+  value: ClientAddressDraft;
+  onChange: (value: ClientAddressDraft) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [lastLookup, setLastLookup] = useState('');
+
+  function update(patch: Partial<ClientAddressDraft>) {
+    onChange({ ...value, ...patch });
+  }
+
+  async function lookup(force = false) {
+    const digits = value.clientPostalCode.replace(/\D/g, '');
+    if (digits.length !== 8) {
+      if (force) setMessage('Informe um CEP com 8 dígitos para buscar.');
+      return;
+    }
+    if (!force && digits === lastLookup) return;
+    setBusy(true);
+    setMessage(null);
+    const result = await apiFetch<CepLookupResult>(`/address-lookup/cep/${digits}`);
+    setBusy(false);
+    if (!result.ok) {
+      setMessage(result.error.message);
+      return;
+    }
+    setLastLookup(digits);
+    onChange({
+      ...value,
+      clientPostalCode: result.data.postalCode,
+      clientAddressLine: result.data.street ?? value.clientAddressLine,
+      clientNeighborhood: result.data.neighborhood ?? value.clientNeighborhood,
+      clientCity: result.data.city,
+      clientState: result.data.state,
+    });
+    setMessage(
+      result.data.street
+        ? 'Endereço preenchido pelo CEP. Confira número e complemento.'
+        : 'CEP localizado. Complete logradouro, número e bairro.',
+    );
+  }
+
+  return (
+    <fieldset className="space-y-3 rounded-md border border-line bg-void p-3">
+      <legend className="px-1 text-sm font-medium text-bone">Endereço do cliente</legend>
+      <div className="grid gap-3 sm:grid-cols-[10rem_auto_1fr_7rem]">
+        <label className="text-xs text-smoke">
+          CEP
+          <input
+            className="input-field mt-1"
+            inputMode="numeric"
+            autoComplete="postal-code"
+            placeholder="36400-000"
+            value={value.clientPostalCode}
+            onChange={(e) => update({ clientPostalCode: maskPostalCode(e.target.value) })}
+            onBlur={() => void lookup()}
+          />
+        </label>
+        <button
+          type="button"
+          className="btn-ghost self-end text-xs"
+          disabled={busy}
+          onClick={() => void lookup(true)}
+        >
+          {busy ? 'Buscando…' : 'Buscar CEP'}
+        </button>
+        <label className="text-xs text-smoke">
+          Logradouro
+          <input
+            className="input-field mt-1"
+            autoComplete="street-address"
+            value={value.clientAddressLine}
+            onChange={(e) => update({ clientAddressLine: e.target.value })}
+            placeholder="Rua, avenida…"
+          />
+        </label>
+        <label className="text-xs text-smoke">
+          Número
+          <input
+            className="input-field mt-1"
+            value={value.clientAddressNumber}
+            onChange={(e) => update({ clientAddressNumber: e.target.value })}
+            placeholder="123"
+          />
+        </label>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-[1fr_1fr_1fr_5rem]">
+        <label className="text-xs text-smoke">
+          Complemento
+          <input
+            className="input-field mt-1"
+            value={value.clientAddressComplement}
+            onChange={(e) => update({ clientAddressComplement: e.target.value })}
+            placeholder="Sala, bloco, referência…"
+          />
+        </label>
+        <label className="text-xs text-smoke">
+          Bairro
+          <input
+            className="input-field mt-1"
+            value={value.clientNeighborhood}
+            onChange={(e) => update({ clientNeighborhood: e.target.value })}
+          />
+        </label>
+        <label className="text-xs text-smoke">
+          Cidade
+          <input
+            className="input-field mt-1"
+            autoComplete="address-level2"
+            value={value.clientCity}
+            onChange={(e) => update({ clientCity: e.target.value })}
+          />
+        </label>
+        <label className="text-xs text-smoke">
+          UF
+          <input
+            className="input-field mt-1 uppercase"
+            autoComplete="address-level1"
+            maxLength={2}
+            value={value.clientState}
+            onChange={(e) => update({ clientState: e.target.value.toUpperCase() })}
+            placeholder="MG"
+          />
+        </label>
+      </div>
+      {message ? <p className="text-xs text-smoke">{message}</p> : null}
+    </fieldset>
   );
 }

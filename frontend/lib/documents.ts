@@ -16,7 +16,91 @@ export type ProposalItem = {
   optionalAccepted: boolean;
 };
 
-export type Proposal = {
+export type ClientAddress = {
+  clientPostalCode: string | null;
+  clientAddressLine: string | null;
+  clientAddressNumber: string | null;
+  clientAddressComplement: string | null;
+  clientNeighborhood: string | null;
+  clientCity: string | null;
+  clientState: string | null;
+};
+
+export type ClientAddressDraft = Record<keyof ClientAddress, string>;
+
+export type CepLookupResult = {
+  postalCode: string;
+  street: string | null;
+  complement: string | null;
+  neighborhood: string | null;
+  city: string;
+  state: string;
+  ibgeCode: string | null;
+  ddd: string | null;
+};
+
+export function emptyClientAddress(): ClientAddressDraft {
+  return {
+    clientPostalCode: '',
+    clientAddressLine: '',
+    clientAddressNumber: '',
+    clientAddressComplement: '',
+    clientNeighborhood: '',
+    clientCity: '',
+    clientState: '',
+  };
+}
+
+export function clientAddressDraft(doc: Partial<ClientAddress>): ClientAddressDraft {
+  return {
+    clientPostalCode: doc.clientPostalCode ?? '',
+    clientAddressLine: doc.clientAddressLine ?? '',
+    clientAddressNumber: doc.clientAddressNumber ?? '',
+    clientAddressComplement: doc.clientAddressComplement ?? '',
+    clientNeighborhood: doc.clientNeighborhood ?? '',
+    clientCity: doc.clientCity ?? '',
+    clientState: doc.clientState ?? '',
+  };
+}
+
+/** Máscara de apresentação; a validação que vale é a do backend. */
+export function maskPostalCode(value: string): string {
+  const digits = value.replace(/\D/g, '').slice(0, 8);
+  return digits.length > 5 ? `${digits.slice(0, 5)}-${digits.slice(5)}` : digits;
+}
+
+export function clientAddressPayload(address: ClientAddressDraft): ClientAddressDraft {
+  return {
+    clientPostalCode: address.clientPostalCode.trim(),
+    clientAddressLine: address.clientAddressLine.trim(),
+    clientAddressNumber: address.clientAddressNumber.trim(),
+    clientAddressComplement: address.clientAddressComplement.trim(),
+    clientNeighborhood: address.clientNeighborhood.trim(),
+    clientCity: address.clientCity.trim(),
+    clientState: address.clientState.trim().toUpperCase(),
+  };
+}
+
+export function formatClientAddress(address: Partial<ClientAddress>): string | null {
+  const street = [address.clientAddressLine, address.clientAddressNumber]
+    .map((part) => part?.trim())
+    .filter(Boolean)
+    .join(', ');
+  const cityState = [address.clientCity, address.clientState]
+    .map((part) => part?.trim())
+    .filter(Boolean)
+    .join('/');
+  const parts = [
+    street || null,
+    address.clientAddressComplement?.trim() || null,
+    address.clientNeighborhood?.trim() || null,
+    cityState || null,
+    address.clientPostalCode ? `CEP ${address.clientPostalCode}` : null,
+  ].filter(Boolean);
+  return parts.length ? parts.join(' — ') : null;
+}
+
+export type Proposal = ClientAddress & {
   id: string;
   number: string | null;
   title: string;
@@ -91,7 +175,7 @@ export type ServiceOrderChecklist = {
   garantiaExplicada?: boolean;
 };
 
-export type ServiceOrder = {
+export type ServiceOrder = ClientAddress & {
   id: string;
   number: string | null;
   proposalId: string | null;

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ClientAddressFields,
   emptyItem,
   Field,
   ItemsEditor,
@@ -19,7 +20,9 @@ import { StatusBadge } from '@/components/StatusBadge';
 import { apiFetch, unwrapList, type ListEnvelope } from '@/lib/api';
 import { getSession } from '@/lib/auth';
 import {
+  clientAddressPayload,
   clientLabel,
+  emptyClientAddress,
   formatBrl,
   formatDate,
   PROPOSAL_ITEM_KIND_LABEL,
@@ -50,6 +53,7 @@ export function ProposalsClient() {
   const [objective, setObjective] = useState('');
   const [scope, setScope] = useState('');
   const [discount, setDiscount] = useState('0');
+  const [clientAddress, setClientAddress] = useState(emptyClientAddress());
   const [draftItems, setDraftItems] = useState<ItemDraft[]>([emptyItem('SERVICE')]);
 
   const role = getSession()?.role ?? '';
@@ -106,6 +110,7 @@ export function ProposalsClient() {
         paymentTerms: paymentTerms.trim() || undefined,
         objective: objective.trim() || undefined,
         scope: scope.trim() || undefined,
+        ...clientAddressPayload(clientAddress),
         discountValue: Number(discount.replace(',', '.')) || 0,
         items: itemDraftsToPayload(draftItems),
       },
@@ -201,6 +206,7 @@ export function ProposalsClient() {
               />
             </Field>
           </div>
+          <ClientAddressFields value={clientAddress} onChange={setClientAddress} />
           <div>
             <p className="mb-2 text-sm text-smoke">Itens (equipamentos, serviços e opcionais)</p>
             <ItemsEditor items={draftItems} onChange={setDraftItems} kinds={KINDS} showCost />

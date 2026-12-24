@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   acceptanceMessage,
   buildAcceptanceLink,
+  clientAddressPayload,
+  emptyClientAddress,
+  formatClientAddress,
+  maskPostalCode,
   formatBrl,
   mailtoLink,
   parseAcceptanceToken,
@@ -43,5 +47,26 @@ describe('apresentação de valores', () => {
     } as unknown as Proposal;
     expect(proposalPreviewTotal(proposal, new Set())).toBe(3000);
     expect(proposalPreviewTotal(proposal, new Set(['op1']))).toBe(3350);
+  });
+});
+
+describe('endereço do cliente / BuscaCEP', () => {
+  it('aplica máscara, monta payload e formata endereço para exibição', () => {
+    expect(maskPostalCode('36400000')).toBe('36400-000');
+    expect(maskPostalCode('36400-0009')).toBe('36400-000');
+    const address = {
+      ...emptyClientAddress(),
+      clientPostalCode: '36400-000',
+      clientAddressLine: ' Rua Exemplo ',
+      clientAddressNumber: '123',
+      clientNeighborhood: 'Centro',
+      clientCity: 'Conselheiro Lafaiete',
+      clientState: 'mg',
+    };
+    expect(clientAddressPayload(address).clientState).toBe('MG');
+    expect(formatClientAddress(address)).toBe(
+      'Rua Exemplo, 123 — Centro — Conselheiro Lafaiete/mg — CEP 36400-000',
+    );
+    expect(formatClientAddress(emptyClientAddress())).toBeNull();
   });
 });

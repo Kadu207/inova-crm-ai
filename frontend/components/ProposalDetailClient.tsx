@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import {
   AcceptanceLinkBox,
+  ClientAddressFields,
   Field,
   ItemsEditor,
   itemDraftsToPayload,
@@ -19,7 +20,11 @@ import { getSession } from '@/lib/auth';
 import {
   acceptanceMessage,
   buildAcceptanceLink,
+  clientAddressDraft,
+  clientAddressPayload,
   clientLabel,
+  emptyClientAddress,
+  formatClientAddress,
   formatBrl,
   formatDate,
   formatDateTime,
@@ -59,6 +64,7 @@ export function ProposalDetailClient() {
   const [outOfScope, setOutOfScope] = useState('');
   const [scheduleSummary, setScheduleSummary] = useState('');
   const [warrantyTerms, setWarrantyTerms] = useState('');
+  const [clientAddress, setClientAddress] = useState(emptyClientAddress());
   const [discount, setDiscount] = useState('0');
   const [draftItems, setDraftItems] = useState<ItemDraft[]>([]);
 
@@ -101,6 +107,7 @@ export function ProposalDetailClient() {
     setOutOfScope(proposal.outOfScope ?? '');
     setScheduleSummary(proposal.scheduleSummary ?? '');
     setWarrantyTerms(proposal.warrantyTerms ?? '');
+    setClientAddress(clientAddressDraft(proposal));
     setDiscount(String(money(proposal.discountValue)));
     setDraftItems(
       proposal.items.map((item) => ({
@@ -143,6 +150,7 @@ export function ProposalDetailClient() {
         outOfScope: outOfScope.trim() || undefined,
         scheduleSummary: scheduleSummary.trim() || undefined,
         warrantyTerms: warrantyTerms.trim() || undefined,
+        ...clientAddressPayload(clientAddress),
         discountValue: Number(discount.replace(',', '.')) || 0,
         items: itemDraftsToPayload(draftItems),
       },
@@ -324,6 +332,9 @@ export function ProposalDetailClient() {
               .filter(Boolean)
               .join(' · ') || 'Sem contato vinculado'}
           </p>
+          {formatClientAddress(proposal) ? (
+            <p className="mt-1 text-xs text-smoke">{formatClientAddress(proposal)}</p>
+          ) : null}
           {proposal.lead ? (
             <Link
               href={`/leads/${proposal.lead.id}`}
@@ -576,6 +587,7 @@ export function ProposalDetailClient() {
               />
             </Field>
           </div>
+          <ClientAddressFields value={clientAddress} onChange={setClientAddress} />
           <ItemsEditor items={draftItems} onChange={setDraftItems} kinds={KINDS} showCost />
           <button type="submit" className="btn-primary" disabled={busy}>
             {busy ? 'Salvando…' : 'Salvar rascunho'}
