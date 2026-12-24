@@ -1,5 +1,5 @@
 /**
- * Spec 043 — PWA do app do técnico.
+ * Spec 044 — PWA do app do técnico.
  *
  * Host oficial: slatec.inovatitech.com.br (raiz abre o app do técnico via
  * middleware). Em qualquer outro host (ex.: crm.inovatitech.com.br) o app

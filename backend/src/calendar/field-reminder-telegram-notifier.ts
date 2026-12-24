@@ -5,7 +5,7 @@ export type ReminderSendResult =
   { ok: true } | { ok: false; skipped: 'no-token' } | { ok: false; error: string };
 
 /**
- * Spec 043 — lembrete do técnico pelo bot já existente
+ * Spec 044 — lembrete do técnico pelo bot já existente
  * (@InovaCRMAtendimentoBot), reusando TELEGRAM_BOT_TOKEN (specs 036/040).
  * Nenhum secret novo. O destino é o chat id configurado pelo gestor para
  * aquele técnico — nunca o chat de aviso de agendamento. Sem token é

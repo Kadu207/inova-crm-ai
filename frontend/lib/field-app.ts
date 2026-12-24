@@ -207,7 +207,7 @@ export function isSameDay(a: Date, b: Date): boolean {
   );
 }
 
-/** Spec 043 — rota do dia montada no backend; frontend só apresenta links. */
+/** Spec 044 — rota do dia montada no backend; frontend só apresenta links. */
 export type FieldRouteStop = {
   id: string;
   title: string;
@@ -225,7 +225,7 @@ export type FieldDayRoute = {
   routeUrl: string | null;
 };
 
-/** Spec 043 — config do lembrete Telegram (só gestor altera; backend valida). */
+/** Spec 044 — config do lembrete Telegram (só gestor altera; backend valida). */
 export type FieldReminderConfig = {
   id: string;
   userId: string;

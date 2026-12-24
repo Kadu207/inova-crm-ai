@@ -95,7 +95,7 @@ export function FieldAppClient() {
   const [waivedReason, setWaivedReason] = useState('');
   const [checklistDraft, setChecklistDraft] = useState('');
   const [clientLink, setClientLink] = useState<string | null>(null);
-  // Spec 043: rota do dia + lembretes (regra no backend; aqui só apresenta).
+  // Spec 044: rota do dia + lembretes (regra no backend; aqui só apresenta).
   const [dayRoute, setDayRoute] = useState<FieldDayRoute | null>(null);
   const [reminderConfigs, setReminderConfigs] = useState<FieldReminderConfig[]>([]);
   const [reminderTechId, setReminderTechId] = useState<string>('');

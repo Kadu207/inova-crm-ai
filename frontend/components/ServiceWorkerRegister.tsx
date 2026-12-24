@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * Spec 043 — registra o service worker do app do técnico (só nesta tela).
+ * Spec 044 — registra o service worker do app do técnico (só nesta tela).
  * O SW cacheia apenas casca estática pública; API/login/dado do cliente
  * nunca entram no cache (ver public/tecnico-sw.js).
  */

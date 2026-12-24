@@ -2,7 +2,7 @@ import { headers } from 'next/headers';
 import { buildTechnicianManifest } from '@/lib/pwa-tecnico';
 
 /**
- * Spec 043 — manifest do PWA do técnico, coerente por host:
+ * Spec 044 — manifest do PWA do técnico, coerente por host:
  * slatec abre a raiz; outro host abre /app-tecnico (scope "/" nos dois).
  */
 export async function GET() {

@@ -10,7 +10,7 @@ import {
 } from './field-route-reminders.service';
 
 /**
- * Spec 043 — rota do dia + lembretes Telegram do app do técnico.
+ * Spec 044 — rota do dia + lembretes Telegram do app do técnico.
  * Regra só no backend: papel vem do banco, técnico só o próprio,
  * só gestor configura, envio idempotente e auditado.
  */
@@ -72,7 +72,7 @@ function makeService(overrides: Record<string, unknown> = {}) {
 
 const asUser = (u: { id: string; role: UserRole }) => ({ sub: u.id, role: u.role }) as any;
 
-describe('helpers de rota (spec 043)', () => {
+describe('helpers de rota (spec 044)', () => {
   it('mapsUrl codifica o endereço e não leva origem/localização', () => {
     const url = buildMapsUrl('Rua A, 100 - Conselheiro Lafaiete/MG');
     expect(url).toContain('https://www.google.com/maps/dir/?api=1');
@@ -102,7 +102,7 @@ describe('helpers de rota (spec 043)', () => {
   });
 });
 
-describe('rota do dia (spec 043)', () => {
+describe('rota do dia (spec 044)', () => {
   it('técnico vê só a própria rota, paradas ordenadas com link de mapas', async () => {
     const { service, tx } = makeService();
     tx.calendarEvent.findMany.mockResolvedValue([
@@ -154,7 +154,7 @@ describe('rota do dia (spec 043)', () => {
   });
 });
 
-describe('configuração de lembretes (spec 043)', () => {
+describe('configuração de lembretes (spec 044)', () => {
   it('só gestor configura: técnico (a si ou a outro), SALES e VIEWER = 403', async () => {
     const { service } = makeService();
     for (const actor of [TECH, SALES, VIEWER]) {
@@ -219,7 +219,7 @@ describe('configuração de lembretes (spec 043)', () => {
   });
 });
 
-describe('envio de lembretes (spec 043)', () => {
+describe('envio de lembretes (spec 044)', () => {
   const now = new Date('2026-12-28T11:05:00.000Z'); // 55 min antes das 12:00Z
   const config = {
     id: 'cfg-1',
@@ -336,7 +336,7 @@ describe('envio de lembretes (spec 043)', () => {
   });
 });
 
-describe('migration de lembretes com RLS (spec 043)', () => {
+describe('migration de lembretes com RLS (spec 044)', () => {
   const sql = readFileSync(
     join(__dirname, '../../prisma/migrations/20261224180000_field_reminders_rls/migration.sql'),
     'utf8',

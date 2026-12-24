@@ -5,7 +5,7 @@ import { RolesGuard } from '../auth/roles.guard';
 import { FieldRouteRemindersController } from './field-route-reminders.controller';
 
 /**
- * Spec 043 — primeira barreira (guard de papéis) nas rotas de rota e
+ * Spec 044 — primeira barreira (guard de papéis) nas rotas de rota e
  * lembretes. A regra fina está em field-route-reminders.service.spec;
  * aqui prova-se o acesso negado direto na API, sem passar pela tela.
  */
@@ -17,7 +17,7 @@ function contextFor(handler: unknown, role: UserRole): ExecutionContext {
   } as unknown as ExecutionContext;
 }
 
-describe('acesso negado em rota/lembretes (spec 043)', () => {
+describe('acesso negado em rota/lembretes (spec 044)', () => {
   const guard = new RolesGuard(new Reflector());
   const proto = FieldRouteRemindersController.prototype;
 

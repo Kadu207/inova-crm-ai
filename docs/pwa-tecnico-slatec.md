@@ -1,4 +1,4 @@
-# PWA do técnico — slatec.inovatitech.com.br (spec 043)
+# PWA do técnico — slatec.inovatitech.com.br (spec 044)
 
 O app do técnico vira PWA instalável ("Inova Técnico") em dois endereços:
 

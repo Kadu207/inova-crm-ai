@@ -1549,7 +1549,7 @@ model SlaProtocolSequence {
   @@map("sla_protocol_sequences")
 }
 
-/// Spec 043 — lembrete Telegram do técnico: configuração por técnico do
+/// Spec 044 — lembrete Telegram do técnico: configuração por técnico do
 /// tenant. Só gestor configura (regra no backend); antecedência em minutos.
 enum FieldReminderDeliveryStatus {
   PENDING
@@ -1579,7 +1579,7 @@ model FieldReminderConfig {
   @@map("field_reminder_configs")
 }
 
-/// Spec 043 — uma linha por lembrete devido: idempotência e auditoria do
+/// Spec 044 — uma linha por lembrete devido: idempotência e auditoria do
 /// envio. A unicidade inclui o horário snapshot do atendimento, então
 /// reagendar gera um lembrete novo e repetir o cron não duplica.
 model FieldReminderDelivery {

@@ -27,7 +27,7 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
-        // Spec 043: SW do técnico sempre revalidado, escopo raiz permitido.
+        // Spec 044: SW do técnico sempre revalidado, escopo raiz permitido.
         source: '/tecnico-sw.js',
         headers: [
           { key: 'Cache-Control', value: 'no-cache, no-store, must-revalidate' },

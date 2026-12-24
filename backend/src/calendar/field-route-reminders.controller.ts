@@ -7,7 +7,7 @@ import { UpsertFieldReminderConfigDto } from './dto/field-reminders.dto';
 import { FieldRouteRemindersService } from './field-route-reminders.service';
 
 /**
- * Spec 043 — rota do dia e lembretes Telegram do app do técnico.
+ * Spec 044 — rota do dia e lembretes Telegram do app do técnico.
  * @Roles é a primeira barreira; a regra fina (técnico só o próprio,
  * só gestor configura, papel vindo do banco) é do serviço.
  */

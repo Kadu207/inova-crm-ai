@@ -20,7 +20,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { FieldReminderTelegramNotifier } from './field-reminder-telegram-notifier';
 
 /**
- * Spec 043 — mapa de rota do dia + lembretes Telegram do app do técnico.
+ * Spec 044 — mapa de rota do dia + lembretes Telegram do app do técnico.
  *
  * Regra só no backend: papel efetivo vem do banco (não da claim do JWT),
  * técnico (SUPPORT) só vê a própria rota/config/entregas, só gestor

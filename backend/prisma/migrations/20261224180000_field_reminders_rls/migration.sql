@@ -1,4 +1,4 @@
--- Spec 043: lembretes Telegram do técnico (configuração por técnico +
+-- Spec 044: lembretes Telegram do técnico (configuração por técnico +
 -- entregas idempotentes/auditadas).
 -- Migration aditiva: nenhuma tabela/coluna existente é alterada ou removida.
 -- Cada tabela nova nasce com RLS ativa/forçada, política tenant_isolation e

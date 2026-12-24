@@ -1,5 +1,5 @@
 /**
- * Spec 043 — service worker do app do técnico (PWA slatec / /app-tecnico).
+ * Spec 044 — service worker do app do técnico (PWA slatec / /app-tecnico).
  *
  * Segurança: NUNCA cacheia API, login nem dado do cliente. Só casca
  * estática pública (assets com hash em /_next/static/, ícones, manifest).

@@ -4,10 +4,10 @@ import { describe, expect, it } from 'vitest';
 import { buildTechnicianManifest, isTechnicianHost } from './pwa-tecnico';
 
 /**
- * Spec 043 — PWA do técnico: manifest coerente em slatec e em
+ * Spec 044 — PWA do técnico: manifest coerente em slatec e em
  * /app-tecnico, service worker sem cache de API/dado sensível.
  */
-describe('manifest do técnico (spec 043)', () => {
+describe('manifest do técnico (spec 044)', () => {
   it('em slatec a raiz é o app: id/start_url/scope = /', () => {
     const manifest = buildTechnicianManifest('slatec.inovatitech.com.br');
     expect(manifest.id).toBe('/');
@@ -42,7 +42,7 @@ describe('manifest do técnico (spec 043)', () => {
   });
 });
 
-describe('service worker do técnico (spec 043)', () => {
+describe('service worker do técnico (spec 044)', () => {
   const sw = readFileSync(path.join(__dirname, '..', 'public', 'tecnico-sw.js'), 'utf8');
 
   it('nunca cacheia API, login nem requisição autenticada/cross-origin', () => {
