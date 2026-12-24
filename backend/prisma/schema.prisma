@@ -87,6 +87,61 @@ enum FieldPhotoKind {
   AFTER
 }
 
+/// Spec 040 — SLA com protocolo
+enum SlaCustomerKind {
+  AVULSO
+  CONTRATO
+}
+
+enum SlaPriority {
+  CRITICAL
+  HIGH
+  NORMAL
+  LOW
+}
+
+enum SlaChannel {
+  SITE
+  WHATSAPP
+  TELEGRAM
+  INSTAGRAM
+  MANUAL
+}
+
+enum SlaTicketStatus {
+  OPEN
+  PAUSED
+  RESOLVED
+  CANCELLED
+}
+
+enum SlaPauseReason {
+  WAITING_CLIENT
+  WAITING_PART
+  WAITING_APPROVAL
+}
+
+enum SlaMilestone {
+  FIRST_RESPONSE
+  DIAGNOSIS
+  RESOLUTION
+}
+
+enum SlaEventType {
+  CREATED
+  PRIORITY_CHANGED
+  ASSIGNED
+  FIRST_RESPONSE
+  DIAGNOSIS
+  RESOLVED
+  PAUSED
+  RESUMED
+  CANCELLED
+  ALERT_50
+  ALERT_80
+  BREACHED
+}
+
 enum CalendarServiceType {
   INSTALLATION
   MAINTENANCE
@@ -289,6 +344,11 @@ model Tenant {
   fieldPhotos             FieldPhoto[]
   fieldSyncOperations     FieldSyncOperation[]
   fieldClientLinks        FieldClientLink[]
+  slaPolicies             SlaPolicy[]
+  slaTickets              SlaTicket[]
+  slaPauses               SlaPause[]
+  slaEvents               SlaEvent[]
+  slaProtocolSequences    SlaProtocolSequence[]
 
   @@map("tenants")
 }
@@ -1355,4 +1415,131 @@ model FieldClientLink {
   @@index([tenantId])
   @@index([tenantId, calendarEventId])
   @@map("field_client_links")
+}
+
+/// Spec 040 — política de SLA configurável (avulso vs. contrato × prioridade).
+/// Editável depois sem refazer o sistema; atendimento aberto usa o snapshot.
+model SlaPolicy {
+  id                   String          @id @default(cuid())
+  tenantId             String          @map("tenant_id")
+  customerKind         SlaCustomerKind @map("customer_kind")
+  priority             SlaPriority
+  firstResponseMinutes Int             @map("first_response_minutes")
+  diagnosisMinutes     Int?            @map("diagnosis_minutes")
+  resolutionMinutes    Int             @map("resolution_minutes")
+  /// Plantão: relógio corre 24h. Nasce desligado para todos.
+  afterHours           Boolean         @default(false) @map("after_hours")
+  createdAt            DateTime        @default(now()) @map("created_at")
+  updatedAt            DateTime        @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, customerKind, priority])
+  @@index([tenantId])
+  @@map("sla_policies")
+}
+
+/// Spec 040 — atendimento com protocolo único INV-AAAAMMDD-NNNN gerado no
+/// backend. Prazos são snapshot da política vigente na abertura.
+model SlaTicket {
+  id                   String          @id @default(cuid())
+  tenantId             String          @map("tenant_id")
+  protocol             String
+  title                String
+  description          String?
+  channel              SlaChannel      @default(MANUAL)
+  customerKind         SlaCustomerKind @map("customer_kind")
+  priority             SlaPriority     @default(NORMAL)
+  status               SlaTicketStatus @default(OPEN)
+  companyId            String?         @map("company_id")
+  contactId            String?         @map("contact_id")
+  conversationId       String?         @map("conversation_id")
+  calendarEventId      String?         @map("calendar_event_id")
+  contractId           String?         @map("contract_id")
+  assignedToId         String?         @map("assigned_to_id")
+  createdById          String?         @map("created_by_id")
+  openedAt             DateTime        @default(now()) @map("opened_at")
+  firstResponseAt      DateTime?       @map("first_response_at")
+  diagnosisAt          DateTime?       @map("diagnosis_at")
+  resolvedAt           DateTime?       @map("resolved_at")
+  cancelledAt          DateTime?       @map("cancelled_at")
+  cancelReason         String?         @map("cancel_reason")
+  firstResponseMinutes Int             @map("first_response_minutes")
+  diagnosisMinutes     Int?            @map("diagnosis_minutes")
+  resolutionMinutes    Int             @map("resolution_minutes")
+  afterHours           Boolean         @default(false) @map("after_hours")
+  policySnapshot       Json            @map("policy_snapshot")
+  createdAt            DateTime        @default(now()) @map("created_at")
+  updatedAt            DateTime        @updatedAt @map("updated_at")
+
+  tenant Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  pauses SlaPause[]
+  events SlaEvent[]
+
+  @@unique([tenantId, protocol])
+  @@index([tenantId])
+  @@index([tenantId, status])
+  @@index([tenantId, assignedToId, status])
+  @@index([tenantId, companyId, openedAt])
+  @@index([tenantId, openedAt])
+  @@map("sla_tickets")
+}
+
+/// Spec 040 — pausa auditada do relógio (motivo + quem pausou/retomou).
+model SlaPause {
+  id          String         @id @default(cuid())
+  tenantId    String         @map("tenant_id")
+  ticketId    String         @map("ticket_id")
+  reason      SlaPauseReason
+  note        String?
+  startedAt   DateTime       @default(now()) @map("started_at")
+  endedAt     DateTime?      @map("ended_at")
+  startedById String?        @map("started_by_id")
+  endedById   String?        @map("ended_by_id")
+  createdAt   DateTime       @default(now()) @map("created_at")
+  updatedAt   DateTime       @updatedAt @map("updated_at")
+
+  tenant Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  ticket SlaTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([tenantId, ticketId])
+  @@map("sla_pauses")
+}
+
+/// Spec 040 — auditoria do atendimento e registro de alertas disparados
+/// (deduplicação de 50%/80%/vencimento por marco).
+model SlaEvent {
+  id        String        @id @default(cuid())
+  tenantId  String        @map("tenant_id")
+  ticketId  String        @map("ticket_id")
+  type      SlaEventType
+  milestone SlaMilestone?
+  actorId   String?       @map("actor_id")
+  detail    Json?
+  createdAt DateTime      @default(now()) @map("created_at")
+
+  tenant Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  ticket SlaTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([tenantId, ticketId, createdAt])
+  @@map("sla_events")
+}
+
+/// Spec 040 — sequência diária do protocolo por tenant; só incrementa,
+/// número de atendimento cancelado nunca é reutilizado.
+model SlaProtocolSequence {
+  id        String   @id @default(cuid())
+  tenantId  String   @map("tenant_id")
+  dayKey    String   @map("day_key")
+  lastValue Int      @default(0) @map("last_value")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, dayKey])
+  @@index([tenantId])
+  @@map("sla_protocol_sequences")
 }

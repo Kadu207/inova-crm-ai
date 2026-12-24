@@ -68,6 +68,13 @@ export const NAV_ITEMS: NavItem[] = [
     icon: 'wrench',
     roles: ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'SUPPORT'],
   },
+  {
+    href: '/sla',
+    label: 'SLA e protocolos',
+    group: 'Operação',
+    icon: 'check',
+    roles: ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'SUPPORT', 'VIEWER'],
+  },
   { href: '/tarefas', label: 'Tarefas', group: 'Operação', icon: 'check' },
   { href: '/produtos', label: 'Produtos', group: 'Catálogo', icon: 'box' },
   { href: '/servicos', label: 'Serviços', group: 'Catálogo', icon: 'wrench' },
