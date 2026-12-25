@@ -172,6 +172,10 @@ const EMPTY_FORM: FormState = {
 };
 
 export function AgendaClient() {
+  // Spec 048: técnico (SUPPORT) e VIEWER só visualizam a agenda.
+  const canWriteAgenda = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'SALES'].includes(
+    getSession()?.role ?? '',
+  );
   const [anchor, setAnchor] = useState(() => startOfWeek(new Date()));
   const [data, setData] = useState<AgendaPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -603,14 +607,16 @@ export function AgendaClient() {
             </option>
           ))}
         </select>
-        <button
-          type="button"
-          className="btn-ghost text-xs"
-          disabled={exporting}
-          onClick={() => void exportCsv()}
-        >
-          {exporting ? 'Exportando…' : 'Exportar CSV'}
-        </button>
+        {canWriteAgenda ? (
+          <button
+            type="button"
+            className="btn-ghost text-xs"
+            disabled={exporting}
+            onClick={() => void exportCsv()}
+          >
+            {exporting ? 'Exportando…' : 'Exportar CSV'}
+          </button>
+        ) : null}
       </div>
 
       {availability && ['SUPER_ADMIN', 'ADMIN', 'MANAGER'].includes(getSession()?.role ?? '') ? (
@@ -729,152 +735,154 @@ export function AgendaClient() {
         </details>
       ) : null}
 
-      <section className="card-panel mb-4">
-        <h2 className="mb-3 text-sm font-medium text-bone">
-          {editingId ? 'Editar atendimento' : 'Novo atendimento'}
-        </h2>
-        {!editingId && linkContext ? (
-          <p className="mb-3 text-xs text-faint">
-            Cliente vinculado:{' '}
-            <span className="text-bone">
-              {linkContext.client || linkContext.title || 'conversa/lead selecionado'}
-            </span>
-            {linkContext.conversationId ? ' · origem: conversa' : ''}
-            {linkContext.leadId ? ' · origem: lead' : ''}{' '}
+      {canWriteAgenda ? (
+        <section className="card-panel mb-4">
+          <h2 className="mb-3 text-sm font-medium text-bone">
+            {editingId ? 'Editar atendimento' : 'Novo atendimento'}
+          </h2>
+          {!editingId && linkContext ? (
+            <p className="mb-3 text-xs text-faint">
+              Cliente vinculado:{' '}
+              <span className="text-bone">
+                {linkContext.client || linkContext.title || 'conversa/lead selecionado'}
+              </span>
+              {linkContext.conversationId ? ' · origem: conversa' : ''}
+              {linkContext.leadId ? ' · origem: lead' : ''}{' '}
+              <button
+                type="button"
+                className="text-flame underline"
+                onClick={() => setLinkContext(null)}
+              >
+                Limpar vínculo
+              </button>
+            </p>
+          ) : null}
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            <input
+              className="input-field sm:col-span-2"
+              placeholder="Título do atendimento"
+              value={form.title}
+              onChange={(event) => setForm({ ...form, title: event.target.value })}
+            />
+            <input
+              className="input-field"
+              type="datetime-local"
+              aria-label="Data e hora de início"
+              value={form.when}
+              onChange={(event) => setForm({ ...form, when: event.target.value })}
+            />
+            <label className="text-xs text-faint">
+              Duração (min)
+              <input
+                className="input-field"
+                type="number"
+                min={5}
+                step={5}
+                value={form.durationMinutes}
+                onChange={(event) =>
+                  setForm({ ...form, durationMinutes: Number(event.target.value) || 60 })
+                }
+              />
+            </label>
+            <select
+              className="input-field"
+              aria-label="Técnico responsável"
+              value={form.assignedToId}
+              onChange={(event) => setForm({ ...form, assignedToId: event.target.value })}
+            >
+              <option value="">Sem técnico</option>
+              {technicians.map((tech) => (
+                <option key={tech.id} value={tech.id}>
+                  {tech.name}
+                </option>
+              ))}
+            </select>
+            <select
+              className="input-field"
+              aria-label="Tipo de serviço"
+              value={form.serviceType}
+              onChange={(event) =>
+                setForm({ ...form, serviceType: event.target.value as ServiceType | '' })
+              }
+            >
+              <option value="">Tipo de serviço</option>
+              {(Object.keys(SERVICE_LABEL) as ServiceType[]).map((type) => (
+                <option key={type} value={type}>
+                  {SERVICE_LABEL[type]}
+                </option>
+              ))}
+            </select>
+            <select
+              className="input-field"
+              aria-label="Prioridade"
+              value={form.priority}
+              onChange={(event) => setForm({ ...form, priority: event.target.value as Priority })}
+            >
+              {(Object.keys(PRIORITY_LABEL) as Priority[]).map((priority) => (
+                <option key={priority} value={priority}>
+                  Prioridade {PRIORITY_LABEL[priority].toLowerCase()}
+                </option>
+              ))}
+            </select>
+            <select
+              className="input-field"
+              aria-label="Status"
+              value={form.status}
+              onChange={(event) => setForm({ ...form, status: event.target.value as EventStatus })}
+            >
+              {(editingId
+                ? [form.status, ...TRANSITIONS[form.status]]
+                : (['REQUESTED', 'CONFIRMED'] as EventStatus[])
+              ).map((status) => (
+                <option key={status} value={status}>
+                  {STATUS_LABEL[status]}
+                </option>
+              ))}
+            </select>
+            <input
+              className="input-field sm:col-span-2"
+              placeholder="Endereço do atendimento"
+              value={form.address}
+              onChange={(event) => setForm({ ...form, address: event.target.value })}
+            />
+            <label className="text-xs text-faint">
+              Deslocamento (min)
+              <input
+                className="input-field"
+                type="number"
+                min={0}
+                max={1440}
+                step={5}
+                value={form.travelMinutes}
+                onChange={(event) =>
+                  setForm({ ...form, travelMinutes: Number(event.target.value) || 0 })
+                }
+              />
+            </label>
+            <input
+              className="input-field"
+              placeholder="Observações internas"
+              value={form.notes}
+              onChange={(event) => setForm({ ...form, notes: event.target.value })}
+            />
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2">
             <button
               type="button"
-              className="text-flame underline"
-              onClick={() => setLinkContext(null)}
+              className="btn-primary text-xs"
+              disabled={saving || !form.title.trim() || !form.when}
+              onClick={() => void saveEvent()}
             >
-              Limpar vínculo
+              {editingId ? 'Salvar alterações' : 'Agendar atendimento'}
             </button>
-          </p>
-        ) : null}
-        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-          <input
-            className="input-field sm:col-span-2"
-            placeholder="Título do atendimento"
-            value={form.title}
-            onChange={(event) => setForm({ ...form, title: event.target.value })}
-          />
-          <input
-            className="input-field"
-            type="datetime-local"
-            aria-label="Data e hora de início"
-            value={form.when}
-            onChange={(event) => setForm({ ...form, when: event.target.value })}
-          />
-          <label className="text-xs text-faint">
-            Duração (min)
-            <input
-              className="input-field"
-              type="number"
-              min={5}
-              step={5}
-              value={form.durationMinutes}
-              onChange={(event) =>
-                setForm({ ...form, durationMinutes: Number(event.target.value) || 60 })
-              }
-            />
-          </label>
-          <select
-            className="input-field"
-            aria-label="Técnico responsável"
-            value={form.assignedToId}
-            onChange={(event) => setForm({ ...form, assignedToId: event.target.value })}
-          >
-            <option value="">Sem técnico</option>
-            {technicians.map((tech) => (
-              <option key={tech.id} value={tech.id}>
-                {tech.name}
-              </option>
-            ))}
-          </select>
-          <select
-            className="input-field"
-            aria-label="Tipo de serviço"
-            value={form.serviceType}
-            onChange={(event) =>
-              setForm({ ...form, serviceType: event.target.value as ServiceType | '' })
-            }
-          >
-            <option value="">Tipo de serviço</option>
-            {(Object.keys(SERVICE_LABEL) as ServiceType[]).map((type) => (
-              <option key={type} value={type}>
-                {SERVICE_LABEL[type]}
-              </option>
-            ))}
-          </select>
-          <select
-            className="input-field"
-            aria-label="Prioridade"
-            value={form.priority}
-            onChange={(event) => setForm({ ...form, priority: event.target.value as Priority })}
-          >
-            {(Object.keys(PRIORITY_LABEL) as Priority[]).map((priority) => (
-              <option key={priority} value={priority}>
-                Prioridade {PRIORITY_LABEL[priority].toLowerCase()}
-              </option>
-            ))}
-          </select>
-          <select
-            className="input-field"
-            aria-label="Status"
-            value={form.status}
-            onChange={(event) => setForm({ ...form, status: event.target.value as EventStatus })}
-          >
-            {(editingId
-              ? [form.status, ...TRANSITIONS[form.status]]
-              : (['REQUESTED', 'CONFIRMED'] as EventStatus[])
-            ).map((status) => (
-              <option key={status} value={status}>
-                {STATUS_LABEL[status]}
-              </option>
-            ))}
-          </select>
-          <input
-            className="input-field sm:col-span-2"
-            placeholder="Endereço do atendimento"
-            value={form.address}
-            onChange={(event) => setForm({ ...form, address: event.target.value })}
-          />
-          <label className="text-xs text-faint">
-            Deslocamento (min)
-            <input
-              className="input-field"
-              type="number"
-              min={0}
-              max={1440}
-              step={5}
-              value={form.travelMinutes}
-              onChange={(event) =>
-                setForm({ ...form, travelMinutes: Number(event.target.value) || 0 })
-              }
-            />
-          </label>
-          <input
-            className="input-field"
-            placeholder="Observações internas"
-            value={form.notes}
-            onChange={(event) => setForm({ ...form, notes: event.target.value })}
-          />
-        </div>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <button
-            type="button"
-            className="btn-primary text-xs"
-            disabled={saving || !form.title.trim() || !form.when}
-            onClick={() => void saveEvent()}
-          >
-            {editingId ? 'Salvar alterações' : 'Agendar atendimento'}
-          </button>
-          {editingId ? (
-            <button type="button" className="btn-ghost text-xs" onClick={resetForm}>
-              Cancelar edição
-            </button>
-          ) : null}
-        </div>
-      </section>
+            {editingId ? (
+              <button type="button" className="btn-ghost text-xs" onClick={resetForm}>
+                Cancelar edição
+              </button>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
 
       {selected ? (
         <section className="card-panel mb-4">
@@ -924,7 +932,8 @@ export function AgendaClient() {
               Fechar
             </button>
           </div>
-          {!selected.readOnly &&
+          {canWriteAgenda &&
+          !selected.readOnly &&
           selected.provider !== 'google' &&
           selected.provider !== 'outlook' ? (
             <div className="mt-3 flex flex-wrap gap-2">

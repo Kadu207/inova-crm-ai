@@ -9,6 +9,7 @@ import { Roles } from '../common/constants';
 @ApiTags('pipeline')
 @ApiBearerAuth()
 @Controller('pipelines')
+@Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.VIEWER)
 export class PipelineController {
   constructor(private readonly pipelineService: PipelineService) {}
 

@@ -3,7 +3,14 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { NavIcon } from '@/components/NavIcon';
-import { BOTTOM_NAV_ITEMS, canAccessNavItem, isNavActive } from '@/lib/navigation';
+import {
+  BOTTOM_NAV_ITEMS,
+  NAV_ITEMS,
+  SUPPORT_BOTTOM_NAV_HREFS,
+  canAccessNavItem,
+  isNavActive,
+  normalizeRole,
+} from '@/lib/navigation';
 
 type BottomNavProps = {
   onMore: () => void;
@@ -12,7 +19,11 @@ type BottomNavProps = {
 
 export function BottomNav({ onMore, role = null }: BottomNavProps) {
   const pathname = usePathname();
-  const items = BOTTOM_NAV_ITEMS.filter((item) => canAccessNavItem(item, role));
+  const base =
+    normalizeRole(role) === 'SUPPORT'
+      ? SUPPORT_BOTTOM_NAV_HREFS.map((href) => NAV_ITEMS.find((item) => item.href === href)!)
+      : BOTTOM_NAV_ITEMS;
+  const items = base.filter((item) => canAccessNavItem(item, role));
 
   return (
     <nav

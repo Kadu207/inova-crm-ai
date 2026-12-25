@@ -44,12 +44,24 @@ describe('backend access control (users, permissions, agenda, finance)', () => {
     );
   });
 
+  // Spec 048: SUPPORT só visualiza a agenda; escrita é do gestor/comercial.
   it.each([
     ['list events', CalendarController.prototype.list],
+    ['technicians', CalendarController.prototype.technicians],
+  ])('allows SUPPORT to view agenda: %s', (_name, handler) => {
+    expect(guard.canActivate(contextFor(handler, UserRole.SUPPORT))).toBe(true);
+  });
+
+  it.each([
     ['create event', CalendarController.prototype.create],
     ['update event/status', CalendarController.prototype.update],
     ['confirm request', CalendarController.prototype.confirmBookingRequest],
-  ])('allows SUPPORT to operate agenda: %s', (_name, handler) => {
-    expect(guard.canActivate(contextFor(handler, UserRole.SUPPORT))).toBe(true);
+    ['reject request', CalendarController.prototype.rejectBookingRequest],
+    ['cancel event', CalendarController.prototype.remove],
+    ['export agenda', CalendarController.prototype.exportCsv],
+  ])('denies SUPPORT on agenda write %s', (_name, handler) => {
+    expect(() => guard.canActivate(contextFor(handler, UserRole.SUPPORT))).toThrow(
+      ForbiddenException,
+    );
   });
 });

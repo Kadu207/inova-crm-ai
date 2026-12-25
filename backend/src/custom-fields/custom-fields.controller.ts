@@ -20,6 +20,7 @@ import { CustomFieldsService } from './custom-fields.service';
 @ApiTags('custom-fields')
 @ApiBearerAuth()
 @Controller('custom-fields')
+@Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.VIEWER)
 export class CustomFieldsController {
   constructor(private readonly service: CustomFieldsService) {}
 

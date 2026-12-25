@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { BrandLogo } from '@/components/BrandLogo';
 import { loginRequest } from '@/lib/api';
 import { setSession } from '@/lib/auth';
+import { homePathForRole } from '@/lib/navigation';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -27,7 +28,7 @@ export default function LoginPage() {
     }
 
     setSession(result.data);
-    router.replace('/');
+    router.replace(homePathForRole(result.data.role, window.location.hostname));
   }
 
   return (

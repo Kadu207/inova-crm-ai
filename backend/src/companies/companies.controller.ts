@@ -22,6 +22,7 @@ import { ListQueryInput } from '../common/list-query';
 @ApiTags('companies')
 @ApiBearerAuth()
 @Controller('companies')
+@Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.VIEWER)
 export class CompaniesController {
   constructor(private readonly companiesService: CompaniesService) {}
 

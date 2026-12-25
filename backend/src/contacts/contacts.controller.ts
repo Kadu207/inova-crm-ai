@@ -23,6 +23,7 @@ import { AdvancedSearchDto } from '../common/dto/advanced-search.dto';
 @ApiTags('contacts')
 @ApiBearerAuth()
 @Controller('contacts')
+@Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.VIEWER)
 export class ContactsController {
   constructor(private readonly contactsService: ContactsService) {}
 
@@ -58,7 +59,7 @@ export class ContactsController {
   }
 
   @Post()
-  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES)
   create(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload | undefined,
@@ -68,7 +69,7 @@ export class ContactsController {
   }
 
   @Patch(':id')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES)
   update(
     @TenantId() tenantId: string,
     @Param('id') id: string,

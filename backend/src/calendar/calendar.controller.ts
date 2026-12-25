@@ -36,16 +36,17 @@ export class CalendarController {
   @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT, UserRole.VIEWER)
   list(
     @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload,
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('assignedToId') assignedToId?: string,
     @Query('status') status?: CalendarEventStatus,
   ) {
-    return this.calendar.list(tenantId, from, to, { assignedToId, status });
+    return this.calendar.list(tenantId, from, to, { assignedToId, status }, user);
   }
 
   @Get('events/export.csv')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES)
   @Header('Content-Type', 'text/csv; charset=utf-8')
   @Header('Content-Disposition', 'attachment; filename="agenda-atendimentos.csv"')
   @ApiOperation({ summary: 'Export appointments as CSV (pt-BR, Excel-friendly)' })
@@ -104,7 +105,7 @@ export class CalendarController {
   }
 
   @Post('events')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES)
   create(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload | undefined,
@@ -114,7 +115,7 @@ export class CalendarController {
   }
 
   @Patch('events/:id')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES)
   update(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload | undefined,
@@ -125,7 +126,7 @@ export class CalendarController {
   }
 
   @Post('events/:id/confirm')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES)
   @ApiOperation({
     summary: 'Confirm a pending public request, choosing technician and travel (phase 2)',
   })
@@ -139,7 +140,7 @@ export class CalendarController {
   }
 
   @Post('events/:id/reject')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES)
   @ApiOperation({
     summary: 'Reject a pending public request, freeing the slot and keeping the lead (phase 2)',
   })
@@ -153,7 +154,7 @@ export class CalendarController {
   }
 
   @Delete('events/:id')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES)
   @ApiOperation({ summary: 'Cancel an appointment, preserving history (status CANCELLED)' })
   remove(
     @TenantId() tenantId: string,
@@ -164,14 +165,14 @@ export class CalendarController {
   }
 
   @Get('connect/:provider')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES)
   @ApiOperation({ summary: 'OAuth URL for Google or Outlook (Spec 037)' })
   connect(@Param('provider') provider: string) {
     return this.calendar.connectUrl(provider);
   }
 
   @Post('oauth/exchange')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES)
   exchange(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload | undefined,
@@ -182,7 +183,7 @@ export class CalendarController {
   }
 
   @Post('sync')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES)
   sync(@TenantId() tenantId: string, @CurrentUser() user: JwtPayload | undefined) {
     return this.calendar.sync(tenantId, user?.sub ?? 'api');
   }

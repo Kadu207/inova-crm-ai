@@ -27,6 +27,7 @@ import { AdvancedSearchDto } from '../common/dto/advanced-search.dto';
 @ApiTags('opportunities')
 @ApiBearerAuth()
 @Controller('opportunities')
+@Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.VIEWER)
 export class OpportunitiesController {
   constructor(private readonly opportunitiesService: OpportunitiesService) {}
 

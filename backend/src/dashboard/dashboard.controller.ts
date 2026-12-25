@@ -1,11 +1,14 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { TenantId } from '../common/decorators/tenant.decorator';
+import { UserRole } from '../generated/prisma/client';
+import { Roles } from '../common/constants';
 import { DashboardService } from './dashboard.service';
 
 @ApiTags('dashboard')
 @ApiBearerAuth()
 @Controller('dashboard')
+@Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.VIEWER)
 export class DashboardController {
   constructor(private readonly dashboardService: DashboardService) {}
 

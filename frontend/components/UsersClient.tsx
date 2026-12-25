@@ -128,8 +128,9 @@ export function UsersClient() {
             </select>
           </label>
           <p className="text-xs text-faint sm:col-span-2">
-            Para o técnico, use Atendimento / técnico: ele opera a agenda, sem usuários, permissões
-            ou financeiro.
+            Para o técnico (ex.: Nicolas), use Técnico (app do técnico): ele acessa só o app do
+            técnico, visualiza a agenda, visualiza e conclui as ordens de serviço dele e visualiza
+            as tarefas dele. Leads, funil, conversas, financeiro e o restante ficam bloqueados.
           </p>
           <div className="flex gap-2 sm:col-span-2">
             <button disabled={saving} className="btn-primary" type="submit">

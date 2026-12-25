@@ -9,6 +9,7 @@ import { Roles } from '../common/constants';
 @ApiTags('contracts')
 @ApiBearerAuth()
 @Controller('contracts')
+@Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.VIEWER)
 export class ContractsController {
   constructor(private readonly contractsService: ContractsService) {}
 

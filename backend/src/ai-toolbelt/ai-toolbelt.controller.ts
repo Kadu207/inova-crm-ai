@@ -5,7 +5,7 @@ import { AiAssistKind, AiToolbeltService } from './ai-toolbelt.service';
 import { TenantId } from '../common/decorators/tenant.decorator';
 import { Roles } from '../common/constants';
 
-const ASSIST_ROLES = [UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT] as const;
+const ASSIST_ROLES = [UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES] as const;
 
 @ApiTags('ai-toolbelt')
 @ApiBearerAuth()

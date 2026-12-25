@@ -4,6 +4,7 @@ import {
   canAccessPath,
   filterNavItems,
   findNavItemForPath,
+  homePathForRole,
   NAV_ITEMS,
   normalizeRole,
 } from './navigation';
@@ -57,18 +58,42 @@ describe('navigation RBAC (Spec 030)', () => {
     expect(findNavItemForPath('/admin')?.href).toBe('/admin');
   });
 
-  it('items without roles allow all known roles', () => {
+  it('dashboard is CRM-only: SUPPORT does not see it (spec 048)', () => {
     const dashboard = NAV_ITEMS.find((i) => i.href === '/')!;
     expect(canAccessNavItem(dashboard, 'VIEWER')).toBe(true);
-    expect(canAccessNavItem(dashboard, 'SUPPORT')).toBe(true);
+    expect(canAccessNavItem(dashboard, 'SUPPORT')).toBe(false);
   });
 
-  it('SUPPORT sees agenda but not financeiro or sistema', () => {
+  it('SUPPORT sees only agenda, app, OS e tarefas (spec 048)', () => {
     const hrefs = filterNavItems('SUPPORT').map((i) => i.href);
-    expect(hrefs).toContain('/agenda');
-    expect(hrefs).not.toContain('/financeiro');
-    expect(hrefs).not.toContain('/usuarios');
-    expect(hrefs).not.toContain('/permissoes');
+    expect(hrefs).toEqual(['/agenda', '/app-tecnico', '/tarefas', '/ordens-servico']);
+    for (const blocked of [
+      '/',
+      '/leads',
+      '/funil',
+      '/oportunidades',
+      '/empresas',
+      '/contatos',
+      '/atendimento',
+      '/agentes-ia',
+      '/sla',
+      '/propostas',
+      '/contratos',
+      '/financeiro',
+      '/usuarios',
+      '/permissoes',
+    ]) {
+      expect(canAccessPath(blocked, 'SUPPORT')).toBe(false);
+    }
+  });
+
+  it('SUPPORT home is the technician app; slatec root is allowed', () => {
+    expect(homePathForRole('SUPPORT')).toBe('/app-tecnico');
+    expect(homePathForRole('SUPPORT', 'slatec.inovatitech.com.br')).toBe('/');
+    expect(homePathForRole('ADMIN')).toBe('/');
+    expect(canAccessPath('/', 'SUPPORT', 'slatec.inovatitech.com.br')).toBe(true);
+    expect(canAccessPath('/', 'SUPPORT', 'crm.inovatitech.com.br')).toBe(false);
+    expect(canAccessPath('/leads', 'SUPPORT', 'slatec.inovatitech.com.br')).toBe(false);
   });
 
   it('app do técnico: ADMIN/MANAGER/SUPPORT (e SUPER_ADMIN), sem SALES/VIEWER', () => {

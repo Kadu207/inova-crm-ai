@@ -13,6 +13,7 @@ import { Roles } from '../common/constants';
 @ApiTags('conversations')
 @ApiBearerAuth()
 @Controller('conversations')
+@Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.VIEWER)
 export class ConversationsController {
   constructor(private readonly conversationsService: ConversationsService) {}
 
@@ -43,7 +44,7 @@ export class ConversationsController {
   }
 
   @Post('sync')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES)
   @ApiOperation({ summary: 'Sync conversation from n8n/Chatwoot' })
   sync(@TenantId() tenantId: string, @Body() dto: SyncConversationDto) {
     return this.conversationsService.syncFromChatwoot(tenantId, dto);
@@ -55,13 +56,13 @@ export class ConversationsController {
   }
 
   @Post()
-  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES)
   create(@TenantId() tenantId: string, @Body() dto: CreateConversationDto) {
     return this.conversationsService.create(tenantId, dto);
   }
 
   @Patch(':id')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES)
   update(
     @TenantId() tenantId: string,
     @Param('id') id: string,
