@@ -16,13 +16,18 @@ volumes:
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
     container_name: inova-crm-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB:-crm}
+      # Spec 052: senhas proprias de crm_app/n8n_app no init de volume novo.
+      # Vazias = fallback historico (senha do dono) p/ nao quebrar deploy atual.
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:-}
+      N8N_DB_USER: ${N8N_DB_USER:-n8n_app}
+      N8N_DB_PASSWORD: ${N8N_DB_PASSWORD:-}
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./init/01-databases.sh:/docker-entrypoint-initdb.d/01-databases.sh:ro
@@ -36,7 +41,7 @@ services:
       start_period: 20s
 
   redis:
-    image: redis:7-alpine
+    image: ${REDIS_IMAGE:-redis:7-alpine}
     container_name: inova-crm-redis
     restart: unless-stopped
     environment:
@@ -60,7 +65,7 @@ services:
       start_period: 10s
 
   rabbitmq:
-    image: rabbitmq:3-management-alpine
+    image: ${RABBITMQ_IMAGE:-rabbitmq:3-management-alpine}
     container_name: inova-crm-rabbitmq
     restart: unless-stopped
     environment:
@@ -78,7 +83,9 @@ services:
       start_period: 30s
 
   minio:
-    image: minio/minio:latest
+    # Spec 052: pin na ultima imagem comunitaria publicada (upstream arquivado;
+    # tag movel nao e pin). Ver docs/infra-hardening-052.md antes de trocar.
+    image: ${MINIO_IMAGE:-minio/minio:RELEASE.2025-09-07T16-13-09Z}
     container_name: inova-crm-minio
     restart: unless-stopped
     command: server /data --console-address ":9001"
@@ -97,7 +104,7 @@ services:
       start_period: 20s
 
   n8n:
-    image: n8nio/n8n:1.70.1
+    image: ${N8N_IMAGE:-n8nio/n8n:1.70.1}
     container_name: inova-crm-n8n
     restart: unless-stopped
     depends_on:
@@ -110,8 +117,13 @@ services:
       DB_POSTGRESDB_HOST: postgres
       DB_POSTGRESDB_PORT: 5432
       DB_POSTGRESDB_DATABASE: ${N8N_DB:-n8n_crm}
-      DB_POSTGRESDB_USER: ${POSTGRES_USER}
-      DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD}
+      # Spec 052: usuario proprio do n8n (dono so de n8n_crm). Fallback p/ o
+      # dono ate rodar setup-n8n-db-role.sh — ver docs/infra-hardening-052.md.
+      DB_POSTGRESDB_USER: ${N8N_DB_USER:-${POSTGRES_USER}}
+      DB_POSTGRESDB_PASSWORD: ${N8N_DB_PASSWORD:-${POSTGRES_PASSWORD}}
+      # Code node nao le $env (segredo). Waiver temporario documentado:
+      # N8N_BLOCK_ENV_ACCESS_IN_NODE=false so ate migrar workflows p/ credencial.
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: ${N8N_BLOCK_ENV_ACCESS_IN_NODE:-true}
       EXECUTIONS_MODE: queue
       QUEUE_BULL_REDIS_HOST: redis
       QUEUE_BULL_REDIS_PORT: 6379
@@ -146,7 +158,7 @@ services:
       start_period: 60s
 
   n8n-worker:
-    image: n8nio/n8n:1.70.1
+    image: ${N8N_IMAGE:-n8nio/n8n:1.70.1}
     container_name: inova-crm-n8n-worker
     restart: unless-stopped
     command: worker
@@ -160,8 +172,13 @@ services:
       DB_POSTGRESDB_HOST: postgres
       DB_POSTGRESDB_PORT: 5432
       DB_POSTGRESDB_DATABASE: ${N8N_DB:-n8n_crm}
-      DB_POSTGRESDB_USER: ${POSTGRES_USER}
-      DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD}
+      # Spec 052: usuario proprio do n8n (dono so de n8n_crm). Fallback p/ o
+      # dono ate rodar setup-n8n-db-role.sh — ver docs/infra-hardening-052.md.
+      DB_POSTGRESDB_USER: ${N8N_DB_USER:-${POSTGRES_USER}}
+      DB_POSTGRESDB_PASSWORD: ${N8N_DB_PASSWORD:-${POSTGRES_PASSWORD}}
+      # Code node nao le $env (segredo). Waiver temporario documentado:
+      # N8N_BLOCK_ENV_ACCESS_IN_NODE=false so ate migrar workflows p/ credencial.
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: ${N8N_BLOCK_ENV_ACCESS_IN_NODE:-true}
       EXECUTIONS_MODE: queue
       QUEUE_BULL_REDIS_HOST: redis
       QUEUE_BULL_REDIS_PORT: 6379
@@ -183,8 +200,9 @@ services:
     profiles: ['apps']
     image: ${CRM_API_IMAGE:-inova-crm-api:local}
     build:
-      context: ../backend
-      dockerfile: Dockerfile
+      # Spec 052: contexto na raiz p/ npm ci com o package-lock.json commitado.
+      context: ..
+      dockerfile: backend/Dockerfile
     container_name: inova-crm-api
     restart: unless-stopped
     depends_on:
@@ -202,7 +220,9 @@ services:
       THROTTLE_TTL_MS: ${THROTTLE_TTL_MS:-60000}
       THROTTLE_LIMIT: ${THROTTLE_LIMIT:-100}
       # Non-superuser app role so FORCE RLS applies (create via setup-crm-app-role / init).
-      DATABASE_URL: postgresql://${POSTGRES_APP_USER:-crm_app}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_APP_DB:-crm}?schema=public
+      # Spec 052: senha propria do crm_app; fallback p/ a do dono so ate a rotacao
+      # documentada em docs/infra-hardening-052.md (setup-crm-app-role.sh).
+      DATABASE_URL: postgresql://${POSTGRES_APP_USER:-crm_app}:${POSTGRES_APP_PASSWORD:-${POSTGRES_PASSWORD}}@postgres:5432/${POSTGRES_APP_DB:-crm}?schema=public
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
       RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672
       JWT_SECRET: ${JWT_SECRET}
@@ -217,13 +237,16 @@ services:
       AI_BASE_URL: http://ai:8000
       AI_API_TOKEN: ${AI_API_TOKEN:-}
       MINIO_ENDPOINT: http://minio:9000
-      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
-      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      # Spec 052: usuario proprio da API no MinIO (policy so no bucket).
+      # Fallback root ate rodar setup-minio-app-user.sh.
+      MINIO_ACCESS_KEY: ${MINIO_APP_USER:-${MINIO_ROOT_USER}}
+      MINIO_SECRET_KEY: ${MINIO_APP_PASSWORD:-${MINIO_ROOT_PASSWORD}}
       MINIO_BUCKET: ${MINIO_BUCKET:-inova-crm}
       MINIO_USE_SSL: ${MINIO_USE_SSL:-false}
       # Spec 042: criptografia de arquivos em repouso (ligar = passo do dono,
       # ver docs/criptografia-recuperacao.md; sem chave com mode=on a API nao sobe)
-      STORAGE_ENCRYPTION_MODE: ${STORAGE_ENCRYPTION_MODE:-off}
+      # Spec 052: producao exige on (backend aborta o boot sem chave valida).
+      STORAGE_ENCRYPTION_MODE: ${STORAGE_ENCRYPTION_MODE:-on}
       STORAGE_ENCRYPTION_KEY: ${STORAGE_ENCRYPTION_KEY:-}
       STORAGE_ENCRYPTION_KEY_ID: ${STORAGE_ENCRYPTION_KEY_ID:-}
       STORAGE_ENCRYPTION_KEYS_PREVIOUS: ${STORAGE_ENCRYPTION_KEYS_PREVIOUS:-}
@@ -248,8 +271,8 @@ services:
   workers:
     profiles: ['apps']
     build:
-      context: ../workers
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: workers/Dockerfile
     container_name: inova-crm-workers
     restart: unless-stopped
     depends_on:
@@ -270,8 +293,8 @@ services:
     profiles: ['apps']
     image: ${CRM_FRONTEND_IMAGE:-inova-crm-frontend:local}
     build:
-      context: ../frontend
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: frontend/Dockerfile
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://api-crm.inovatitech.com.br}
     container_name: inova-crm-frontend

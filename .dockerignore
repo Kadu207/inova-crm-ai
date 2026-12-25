@@ -1,0 +1,18 @@
+# Spec 052: contexto de build = raiz do repo (package-lock.json).
+# Nunca deixar segredo/artefato local entrar na imagem.
+.git
+.github
+**/node_modules
+**/.next
+**/dist
+**/coverage
+.env
+.env.*
+!**/.env.example
+infrastructure/.env
+chatwoot/.env
+reports
+specs
+docs
+*.md
+!backend/**/*.md

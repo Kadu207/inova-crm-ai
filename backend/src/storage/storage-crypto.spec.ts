@@ -5,6 +5,7 @@ import {
   encryptObject,
   isEncryptedObject,
   parseKeyring,
+  assertStorageEncryptionForEnv,
 } from './storage-crypto';
 
 const keyA = randomBytes(32).toString('base64');
@@ -95,5 +96,37 @@ describe('compressForStorage', () => {
     const out = await compressForStorage('tenant/x.txt', small, 'text/plain');
     expect(out.encoding).toBe('none');
     expect(out.body.equals(small)).toBe(true);
+  });
+});
+
+describe('storage encryption obrigatória em produção (spec 052)', () => {
+  it('produção com mode=on e chave válida passa', () => {
+    expect(() =>
+      assertStorageEncryptionForEnv({ mode: 'on', key: keyA, keyId: '2026-12' }, 'production'),
+    ).not.toThrow();
+  });
+
+  it.each([undefined, '', 'off', 'onn', 'true'])(
+    'produção aborta com mode=%p (nada nasce em claro)',
+    (mode) => {
+      expect(() =>
+        assertStorageEncryptionForEnv({ mode, key: keyA, keyId: '2026-12' }, 'production'),
+      ).toThrow(/STORAGE_ENCRYPTION_MODE=on|produção/);
+    },
+  );
+
+  it('produção mode=on sem chave aborta', () => {
+    expect(() => assertStorageEncryptionForEnv({ mode: 'on' }, 'production')).toThrow(
+      /STORAGE_ENCRYPTION_KEY/,
+    );
+  });
+
+  it('modo desconhecido é erro em qualquer ambiente (typo não vira off)', () => {
+    expect(() => parseKeyring({ mode: 'onn', key: keyA })).toThrow(/STORAGE_ENCRYPTION_MODE/);
+  });
+
+  it('dev/teste com off continua permitido', () => {
+    expect(() => assertStorageEncryptionForEnv({ mode: 'off' }, 'development')).not.toThrow();
+    expect(() => assertStorageEncryptionForEnv({}, 'test')).not.toThrow();
   });
 });

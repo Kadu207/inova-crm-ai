@@ -2,6 +2,7 @@ import { Injectable, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { Prisma, PrismaClient } from '../generated/prisma/client';
 import { createPrismaClient } from './prisma-client.factory';
 import { getRequestTenantId } from '../tenancy/tenant-context';
+import { assertRestrictedDbRole, type DbRoleInfo } from './db-role-guard';
 
 function modelDelegateKey(model: string): string {
   return model.charAt(0).toLowerCase() + model.slice(1);
@@ -65,6 +66,17 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit(): Promise<void> {
     await baseClient().$connect();
+    // Spec 052: aborta em producao se conectou como superuser/BYPASSRLS
+    // (RLS nao isolaria tenants). Nao imprime DATABASE_URL nem senha.
+    const rows = await baseClient().$queryRaw<DbRoleInfo[]>`
+      SELECT rolname, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole, rolreplication
+      FROM pg_roles WHERE rolname = current_user
+    `;
+    if (rows[0]) {
+      assertRestrictedDbRole(rows[0], process.env.NODE_ENV, (message) =>
+        console.warn(message),
+      );
+    }
   }
 
   async onModuleDestroy(): Promise<void> {
