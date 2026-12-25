@@ -1,7 +1,7 @@
 import { Controller, Get, Post, Patch, Body, Param } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { FinanceService } from './finance.service';
-import { CreateInvoiceDto, UpdateInvoiceDto } from './dto/invoice.dto';
+import { CreateInvoiceDto, RegisterPaymentDto, UpdateInvoiceDto } from './dto/invoice.dto';
 import { TenantId } from '../common/decorators/tenant.decorator';
 import { Roles } from '../common/constants';
 import { UserRole } from '../generated/prisma/client';
@@ -17,6 +17,20 @@ export class FinanceController {
   @ApiOperation({ summary: 'List invoices' })
   findAll(@TenantId() tenantId: string) {
     return this.financeService.findAll(tenantId);
+  }
+
+  @Get('receivables/summary')
+  @Roles(UserRole.ADMIN, UserRole.MANAGER)
+  @ApiOperation({ summary: 'Receivables summary (open/overdue/received)' })
+  receivablesSummary(@TenantId() tenantId: string) {
+    return this.financeService.receivablesSummary(tenantId);
+  }
+
+  @Post('receivables/alerts/run')
+  @Roles(UserRole.ADMIN, UserRole.MANAGER)
+  @ApiOperation({ summary: 'Run receivable due/overdue alerts now' })
+  runAlerts(@TenantId() tenantId: string) {
+    return this.financeService.runReceivableAlerts(tenantId);
   }
 
   @Get(':id')
@@ -49,8 +63,33 @@ export class FinanceController {
 
   @Post(':id/pay')
   @Roles(UserRole.ADMIN)
-  @ApiOperation({ summary: 'Mark invoice as paid' })
+  @ApiOperation({ summary: 'Mark receivable as settled (quitado)' })
   markPaid(@TenantId() tenantId: string, @Param('id') id: string) {
     return this.financeService.markPaid(tenantId, id);
+  }
+
+  @Post(':id/payments')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Register partial/full payment' })
+  registerPayment(
+    @TenantId() tenantId: string,
+    @Param('id') id: string,
+    @Body() dto: RegisterPaymentDto,
+  ) {
+    return this.financeService.registerPayment(tenantId, id, dto);
+  }
+
+  @Post(':id/reopen')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Reopen settled receivable (refund payments)' })
+  reopen(@TenantId() tenantId: string, @Param('id') id: string) {
+    return this.financeService.reopen(tenantId, id);
+  }
+
+  @Post(':id/charge')
+  @Roles(UserRole.ADMIN, UserRole.MANAGER)
+  @ApiOperation({ summary: 'Generate charge message for open receivable' })
+  generateCharge(@TenantId() tenantId: string, @Param('id') id: string) {
+    return this.financeService.generateCharge(tenantId, id);
   }
 }

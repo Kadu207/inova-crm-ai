@@ -16,6 +16,12 @@ type ServiceRecord = {
   amount: string | number;
   status: string;
   createdAt: string;
+  dueDate?: string | null;
+  paidAt?: string | null;
+  paidAmount?: string;
+  balance?: string;
+  paymentState?: string;
+  daysOverdue?: number;
 };
 
 function money(value: string | number): string {
@@ -32,6 +38,9 @@ export function FinanceClient() {
   const [location, setLocation] = useState('');
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
+  const [dueDate, setDueDate] = useState('');
+  const [filter, setFilter] = useState('TODOS');
+  const [charge, setCharge] = useState('');
 
   async function load() {
     const result = await apiFetch<ServiceRecord[] | ListEnvelope<ServiceRecord>>('/invoices');
@@ -68,6 +77,8 @@ export function FinanceClient() {
         location: location.trim() || undefined,
         description: description.trim() || undefined,
         amount: value,
+        dueDate: dueDate || undefined,
+        status: 'SENT',
       },
     });
     setSaving(false);
@@ -83,12 +94,40 @@ export function FinanceClient() {
     await load();
   }
 
+  const visible = (items ?? []).filter((i) => filter === 'TODOS' || i.paymentState === filter);
+  const openTotal = (items ?? []).reduce((a, i) => a + Number(i.balance || 0), 0);
+  const overdueTotal = (items ?? [])
+    .filter((i) => i.paymentState === 'VENCIDO')
+    .reduce((a, i) => a + Number(i.balance || 0), 0);
+  const receivedTotal = (items ?? []).reduce((a, i) => a + Number(i.paidAmount || 0), 0);
+  async function act(id: string, path: string) {
+    const r = await apiFetch<any>(`/invoices/${id}/${path}`, { method: 'POST', body: {} });
+    if (!r.ok) {
+      setError(r.error.message);
+      return;
+    }
+    if (path === 'charge') setCharge(r.data.message);
+    await load();
+  }
+  async function partial(id: string, balance?: string) {
+    const v = window.prompt(`Valor recebido (saldo ${money(balance || 0)})`);
+    if (!v) return;
+    const r = await apiFetch<any>(`/invoices/${id}/payments`, {
+      method: 'POST',
+      body: { amount: Number(v.replace(',', '.')) },
+    });
+    if (!r.ok) {
+      setError(r.error.message);
+      return;
+    }
+    await load();
+  }
   if (items === null && !error) {
     return (
       <>
         <PageHeader
           eyebrow="Financeiro"
-          title="Serviços realizados"
+          title="Recebimentos"
           description="Lance o serviço com cliente, local e valor."
         />
         <LoadingState />
@@ -100,7 +139,7 @@ export function FinanceClient() {
     <>
       <PageHeader
         eyebrow="Financeiro"
-        title="Serviços realizados"
+        title="Recebimentos"
         description="Registros para o relatório comercial: cliente, local, descrição e valor."
       />
       <form
@@ -144,6 +183,15 @@ export function FinanceClient() {
             required
           />
         </label>
+        <label className="text-sm text-smoke">
+          Vencimento
+          <input
+            type="date"
+            className="input-field mt-1"
+            value={dueDate}
+            onChange={(e) => setDueDate(e.target.value)}
+          />
+        </label>
         <div className="flex items-end">
           <button type="submit" className="btn-primary" disabled={saving}>
             {saving ? 'Salvando…' : 'Lançar serviço'}
@@ -154,6 +202,49 @@ export function FinanceClient() {
 
       <p className="mb-3 text-sm text-bone">Total lançado: {money(total)}</p>
 
+      <div className="mb-4 grid gap-3 md:grid-cols-3">
+        <div className="card-panel">
+          Em aberto<div className="text-xl">{money(openTotal)}</div>
+        </div>
+        <div className="card-panel">
+          Vencido<div className="text-xl text-red-400">{money(overdueTotal)}</div>
+        </div>
+        <div className="card-panel">
+          Recebido<div className="text-xl text-emerald-400">{money(receivedTotal)}</div>
+        </div>
+      </div>
+      <div className="mb-4 flex flex-wrap gap-2">
+        {['TODOS', 'ABERTO', 'PARCIAL', 'VENCIDO', 'QUITADO'].map((f) => (
+          <button
+            key={f}
+            className={filter === f ? 'btn-primary' : 'btn-ghost'}
+            onClick={() => setFilter(f)}
+          >
+            {f}
+          </button>
+        ))}
+        <button
+          className="btn-ghost"
+          onClick={() =>
+            void apiFetch('/invoices/receivables/alerts/run', { method: 'POST', body: {} }).then(
+              () => load(),
+            )
+          }
+        >
+          Alertar vencidos
+        </button>
+      </div>
+      {charge && (
+        <div className="card-panel mb-4">
+          <p className="whitespace-pre-wrap text-sm">{charge}</p>
+          <button
+            className="btn-primary mt-2"
+            onClick={() => void navigator.clipboard.writeText(charge)}
+          >
+            Copiar cobrança
+          </button>
+        </div>
+      )}
       {(items ?? []).length === 0 ? (
         <EmptyState
           title="Nenhum serviço lançado"
@@ -167,16 +258,70 @@ export function FinanceClient() {
                 <th className="py-2 pr-4 font-medium">Cliente</th>
                 <th className="py-2 pr-4 font-medium">Local</th>
                 <th className="py-2 pr-4 font-medium">Serviço</th>
-                <th className="py-2 font-medium">Valor</th>
+                <th className="py-2 pr-4 font-medium">Valor / saldo</th>
+                <th className="py-2 pr-4 font-medium">Vencimento</th>
+                <th className="py-2 pr-4 font-medium">Situação</th>
+                <th className="py-2 font-medium">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
-              {(items ?? []).map((item) => (
+              {visible.map((item) => (
                 <tr key={item.id}>
                   <td className="py-3 pr-4">{item.clientName || '—'}</td>
                   <td className="py-3 pr-4 text-smoke">{item.location || '—'}</td>
                   <td className="py-3 pr-4 text-smoke">{item.description || item.number}</td>
-                  <td className="py-3">{money(item.amount)}</td>
+                  <td className="py-3 pr-4">
+                    {money(item.amount)}
+                    <div className="text-xs text-smoke">
+                      saldo {money(item.balance || 0)} · recebido {money(item.paidAmount || 0)}
+                    </div>
+                  </td>
+                  <td className="py-3 pr-4 text-smoke">
+                    {item.dueDate ? new Date(item.dueDate).toLocaleDateString('pt-BR') : '—'}
+                    {item.daysOverdue ? ` (${item.daysOverdue}d atraso)` : ''}
+                  </td>
+                  <td className="py-3 pr-4">
+                    <span
+                      className={
+                        item.paymentState === 'QUITADO'
+                          ? 'text-emerald-400'
+                          : item.paymentState === 'VENCIDO'
+                            ? 'text-red-400'
+                            : item.paymentState === 'PARCIAL'
+                              ? 'text-amber-300'
+                              : 'text-bone'
+                      }
+                    >
+                      {item.paymentState || item.status}
+                    </span>
+                  </td>
+                  <td className="py-3">
+                    <div className="flex flex-wrap gap-2">
+                      {item.paymentState !== 'QUITADO' && (
+                        <button className="btn-ghost" onClick={() => void act(item.id, 'pay')}>
+                          Quitar
+                        </button>
+                      )}
+                      {item.paymentState !== 'QUITADO' && (
+                        <button
+                          className="btn-ghost"
+                          onClick={() => void partial(item.id, item.balance)}
+                        >
+                          Recebi parte
+                        </button>
+                      )}
+                      {item.paymentState !== 'QUITADO' && (
+                        <button className="btn-ghost" onClick={() => void act(item.id, 'charge')}>
+                          Cobrar
+                        </button>
+                      )}
+                      {item.paymentState === 'QUITADO' && (
+                        <button className="btn-ghost" onClick={() => void act(item.id, 'reopen')}>
+                          Reabrir
+                        </button>
+                      )}
+                    </div>
+                  </td>
                 </tr>
               ))}
             </tbody>
