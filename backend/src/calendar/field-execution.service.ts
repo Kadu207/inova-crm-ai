@@ -618,6 +618,12 @@ export class FieldExecutionService {
       if (!tenant) throw new NotFoundException('Tenant não encontrado');
       const secret = randomBytes(32).toString('base64url');
       const expiresAt = new Date(Date.now() + hours * 60 * 60_000);
+      // Spec 049: um token ativo por atendimento — link novo revoga os
+      // anteriores ainda vivos, em vez de acumular tokens válidos.
+      await tx.fieldClientLink.updateMany({
+        where: { tenantId, calendarEventId: eventId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
       await tx.fieldClientLink.create({
         data: {
           tenantId,

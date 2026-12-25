@@ -15,6 +15,8 @@ export type LgpdPurgeResult = {
     services: number;
     refreshTokens: number;
     auditLogs: number;
+    fieldClientLinks: number;
+    acceptanceTokensCleared: number;
   };
 };
 
@@ -57,6 +59,8 @@ export class LgpdService {
       services: 0,
       refreshTokens: 0,
       auditLogs: 0,
+      fieldClientLinks: 0,
+      acceptanceTokensCleared: 0,
     };
     const refreshCutoff = new Date(
       Date.now() - this.envDays('RETENTION_REFRESH_TOKEN_DAYS', 30) * 24 * 60 * 60 * 1000,
@@ -78,6 +82,9 @@ export class LgpdService {
           services,
           refreshTokens,
           auditLogs,
+          fieldClientLinks,
+          proposalTokens,
+          serviceOrderTokens,
         ] = await Promise.all([
           tx.company.deleteMany({ where: tenantWhere }),
           tx.contact.deleteMany({ where: tenantWhere }),
@@ -96,6 +103,30 @@ export class LgpdService {
           tx.auditLog.deleteMany({
             where: { tenantId: tenant.id, createdAt: { lte: auditCutoff } },
           }),
+          // Spec 049: hash de token de acompanhamento morto não fica p/ sempre.
+          tx.fieldClientLink.deleteMany({
+            where: {
+              tenantId: tenant.id,
+              OR: [{ expiresAt: { lte: cutoff } }, { revokedAt: { lte: cutoff } }],
+            },
+          }),
+          // Spec 049: limpa hash de aceite expirado sem apagar o documento.
+          tx.proposal.updateMany({
+            where: {
+              tenantId: tenant.id,
+              acceptanceTokenHash: { not: null },
+              acceptanceTokenExpiresAt: { lte: cutoff },
+            },
+            data: { acceptanceTokenHash: null },
+          }),
+          tx.serviceOrder.updateMany({
+            where: {
+              tenantId: tenant.id,
+              acceptanceTokenHash: { not: null },
+              acceptanceTokenExpiresAt: { lte: cutoff },
+            },
+            data: { acceptanceTokenHash: null },
+          }),
         ]);
         return {
           companies: companies.count,
@@ -107,6 +138,8 @@ export class LgpdService {
           services: services.count,
           refreshTokens: refreshTokens.count,
           auditLogs: auditLogs.count,
+          fieldClientLinks: fieldClientLinks.count,
+          acceptanceTokensCleared: proposalTokens.count + serviceOrderTokens.count,
         };
       });
 
@@ -119,6 +152,8 @@ export class LgpdService {
       totals.services += counts.services;
       totals.refreshTokens += counts.refreshTokens;
       totals.auditLogs += counts.auditLogs;
+      totals.fieldClientLinks += counts.fieldClientLinks;
+      totals.acceptanceTokensCleared += counts.acceptanceTokensCleared;
     }
 
     const result: LgpdPurgeResult = {

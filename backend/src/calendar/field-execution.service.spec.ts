@@ -358,3 +358,24 @@ describe('FieldExecutionService — link do cliente', () => {
     ).rejects.toThrow(ForbiddenException);
   });
 });
+
+describe('FieldExecutionService — um link de acompanhamento ativo (spec 049)', () => {
+  it('gerar link novo revoga o anterior do mesmo atendimento', async () => {
+    const { service, actor } = setup();
+    const first = await service.createClientLink(
+      TENANT,
+      actor('manager-1', 'MANAGER'),
+      'ev-1',
+      {},
+    );
+    expect((await service.publicClientView(first.token)).status).toBe('CONFIRMED');
+    const second = await service.createClientLink(
+      TENANT,
+      actor('manager-1', 'MANAGER'),
+      'ev-1',
+      {},
+    );
+    await expect(service.publicClientView(first.token)).rejects.toThrow(NotFoundException);
+    expect((await service.publicClientView(second.token)).status).toBe('CONFIRMED');
+  });
+});

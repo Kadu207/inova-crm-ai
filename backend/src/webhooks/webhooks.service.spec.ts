@@ -72,3 +72,47 @@ describe('WebhooksService', () => {
     ).rejects.toThrow(UnauthorizedException);
   });
 });
+
+describe('WebhooksService — anti-replay com timestamp (spec 049)', () => {
+  function signTs(body: string, secret: string, ts: string): string {
+    return createHmac('sha256', secret).update(`v1:${ts}:${body}`).digest('hex');
+  }
+
+  it('aceita assinatura com timestamp dentro da janela e recusa replay da mesma', async () => {
+    const config = { get: jest.fn().mockReturnValue('global-secret') };
+    const tenantConfig = { get: jest.fn().mockResolvedValue(null) };
+    const audit = { log: jest.fn() };
+    const svc = new WebhooksService(
+      config as never,
+      tenantConfig as never,
+      audit as never,
+      { create: jest.fn() } as never,
+      { create: jest.fn() } as never,
+    );
+    const body = '{"workflowId":"w-replay"}';
+    const ts = String(Math.floor(Date.now() / 1000));
+    const sig = signTs(body, 'global-secret', ts);
+    const first = await svc.handleN8n(body, sig, 't1', { workflowId: 'w-replay' }, ts);
+    expect(first.received).toBe(true);
+    await expect(svc.handleN8n(body, sig, 't1', { workflowId: 'w-replay' }, ts)).rejects.toThrow(
+      UnauthorizedException,
+    );
+  });
+
+  it('recusa timestamp fora da janela de 300s mesmo com assinatura válida', async () => {
+    const config = { get: jest.fn().mockReturnValue('global-secret') };
+    const tenantConfig = { get: jest.fn().mockResolvedValue(null) };
+    const svc = new WebhooksService(
+      config as never,
+      tenantConfig as never,
+      { log: jest.fn() } as never,
+      { create: jest.fn() } as never,
+      { create: jest.fn() } as never,
+    );
+    const body = '{"workflowId":"w-old"}';
+    const ts = String(Math.floor(Date.now() / 1000) - 3600);
+    await expect(
+      svc.handleN8n(body, signTs(body, 'global-secret', ts), 't1', { workflowId: 'w-old' }, ts),
+    ).rejects.toThrow(UnauthorizedException);
+  });
+});

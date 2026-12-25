@@ -15,13 +15,13 @@ export class ConfigController {
   @Get()
   @Roles(UserRole.ADMIN)
   findAll(@TenantId() tenantId: string) {
-    return this.configService.findAll(tenantId);
+    return this.configService.findAllMasked(tenantId);
   }
 
   @Get(':key')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER)
+  @Roles(UserRole.ADMIN)
   get(@TenantId() tenantId: string, @Param('key') key: string) {
-    return this.configService.get(tenantId, key);
+    return this.configService.getMasked(tenantId, key);
   }
 
   @Put()

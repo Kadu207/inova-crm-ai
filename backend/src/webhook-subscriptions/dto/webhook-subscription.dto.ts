@@ -1,7 +1,7 @@
 import { IsArray, IsBoolean, IsOptional, IsString, IsUrl, ArrayMinSize } from 'class-validator';
 
 export class CreateWebhookSubscriptionDto {
-  @IsUrl({ require_tld: false })
+  @IsUrl({ protocols: ['https'], require_protocol: true, require_tld: false })
   url!: string;
 
   @IsString()
@@ -19,7 +19,7 @@ export class CreateWebhookSubscriptionDto {
 
 export class UpdateWebhookSubscriptionDto {
   @IsOptional()
-  @IsUrl({ require_tld: false })
+  @IsUrl({ protocols: ['https'], require_protocol: true, require_tld: false })
   url?: string;
 
   @IsOptional()

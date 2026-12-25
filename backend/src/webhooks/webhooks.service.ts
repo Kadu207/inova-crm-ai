@@ -10,8 +10,18 @@ import { TenantConfigService } from '../config/config.service';
 const CHATWOOT_CONFIG_KEY = 'chatwootWebhookSecret';
 const N8N_CONFIG_KEY = 'n8nWebhookSecret';
 
+/** Spec 049 — anti-replay: janela do timestamp e memória de assinaturas vistas. */
+export const WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS = 300;
+const REPLAY_CACHE_TTL_MS = 10 * 60 * 1000;
+
 @Injectable()
 export class WebhooksService {
+  /**
+   * Assinaturas com timestamp já aceitas (chave = tenant+origem+assinatura).
+   * Em memória: a API roda em instância única; se escalar, mover p/ Redis/DB.
+   */
+  private readonly seenSignatures = new Map<string, number>();
+
   constructor(
     private readonly config: ConfigService,
     private readonly tenantConfig: TenantConfigService,
@@ -25,15 +35,14 @@ export class WebhooksService {
     signature: string | undefined,
     tenantId: string,
     payload: ChatwootWebhookPayload,
+    timestamp?: string,
   ): Promise<{ received: boolean }> {
     const secret = await this.resolveWebhookSecret(
       tenantId,
       CHATWOOT_CONFIG_KEY,
       'CHATWOOT_WEBHOOK_SECRET',
     );
-    if (!verifyHmacSignature(rawBody, signature, secret)) {
-      throw new UnauthorizedException('Invalid Chatwoot webhook signature');
-    }
+    this.assertSignature('chatwoot', tenantId, rawBody, signature, secret, timestamp);
 
     await this.audit.log({
       tenantId,
@@ -64,11 +73,10 @@ export class WebhooksService {
     signature: string | undefined,
     tenantId: string,
     payload: N8nWebhookPayload,
+    timestamp?: string,
   ): Promise<{ received: boolean }> {
     const secret = await this.resolveWebhookSecret(tenantId, N8N_CONFIG_KEY, 'N8N_WEBHOOK_SECRET');
-    if (!verifyHmacSignature(rawBody, signature, secret)) {
-      throw new UnauthorizedException('Invalid n8n webhook signature');
-    }
+    this.assertSignature('n8n', tenantId, rawBody, signature, secret, timestamp);
 
     if (!payload.workflowId) {
       throw new BadRequestException('workflowId required');
@@ -82,6 +90,46 @@ export class WebhooksService {
     });
 
     return { received: true };
+  }
+
+  /**
+   * Com timestamp (`x-*-timestamp`, segundos Unix): assinatura é HMAC de
+   * `v1:<timestamp>:<corpo>`, janela de ±300s e repetição recusada.
+   * Sem timestamp: formato legado (HMAC do corpo puro), para não quebrar
+   * o remetente atual; tornar obrigatório depois que o n8n assinar o novo.
+   */
+  private assertSignature(
+    source: string,
+    tenantId: string,
+    rawBody: string,
+    signature: string | undefined,
+    secret: string,
+    timestamp?: string,
+  ): void {
+    if (!timestamp) {
+      if (!verifyHmacSignature(rawBody, signature, secret)) {
+        throw new UnauthorizedException(`Invalid ${source} webhook signature`);
+      }
+      return;
+    }
+    const ts = Number(timestamp);
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    if (
+      !Number.isInteger(ts) ||
+      Math.abs(nowSeconds - ts) > WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS ||
+      !verifyHmacSignature(`v1:${timestamp}:${rawBody}`, signature, secret)
+    ) {
+      throw new UnauthorizedException(`Invalid ${source} webhook signature`);
+    }
+    const replayKey = `${tenantId}:${source}:${signature}`;
+    const now = Date.now();
+    for (const [key, seenAt] of this.seenSignatures) {
+      if (now - seenAt > REPLAY_CACHE_TTL_MS) this.seenSignatures.delete(key);
+    }
+    if (this.seenSignatures.has(replayKey)) {
+      throw new UnauthorizedException(`Replayed ${source} webhook`);
+    }
+    this.seenSignatures.set(replayKey, now);
   }
 
   /**
