@@ -1,21 +1,27 @@
-# Build context: backend/
+# Build context: raiz do repo (spec 052 — npm ci com package-lock.json commitado)
 FROM node:24-alpine AS builder
 
 WORKDIR /app
 
-COPY package.json prisma.config.ts ./
-COPY prisma ./prisma
-COPY scripts ./scripts
+COPY package.json package-lock.json ./
+COPY backend/package.json ./backend/package.json
+COPY frontend/package.json ./frontend/package.json
+COPY workers/package.json ./workers/package.json
+COPY packages/shared/package.json ./packages/shared/package.json
+COPY backend/prisma.config.ts ./backend/prisma.config.ts
+COPY backend/prisma ./backend/prisma
+COPY backend/scripts ./backend/scripts
 # Dummy URL only for prisma generate during image build
-ENV DATABASE_URL="postgresql://inova:inova@localhost:5432/crm?schema=public"
+ENV DATABASE_URL=postgresql://build:build@localhost:5432/build?schema=public
 # postinstall runs prisma generate — schema must exist first
-RUN npm install
+RUN npm ci --workspace=@inova-crm/backend --include-workspace-root=false --no-audit --no-fund
 
-COPY tsconfig.json tsconfig.build.json nest-cli.json ./
-COPY src ./src
+COPY backend/tsconfig.json backend/tsconfig.build.json backend/nest-cli.json ./backend/
+COPY backend/src ./backend/src
 
+WORKDIR /app/backend
 RUN node scripts/prisma-generate.mjs
-RUN npm run build && npm prune --omit=dev
+RUN npm run build
 
 FROM node:24-alpine AS runner
 
@@ -26,14 +32,25 @@ ENV NODE_ENV=production
 RUN addgroup --system --gid 1001 nodejs && \
     adduser --system --uid 1001 nestjs
 
-COPY --from=builder /app/package.json ./
-COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/prisma ./prisma
-COPY --from=builder /app/prisma.config.ts ./prisma.config.ts
-COPY --from=builder /app/scripts ./scripts
+# Runtime deps reproduziveis do lockfile, sem devDependencies (spec 052).
+# --ignore-scripts: client Prisma ja compilado em dist/; migrate usa a CLI
+# (dependencia de runtime) com o schema copiado abaixo.
+COPY package.json package-lock.json ./
+COPY backend/package.json ./backend/package.json
+COPY frontend/package.json ./frontend/package.json
+COPY workers/package.json ./workers/package.json
+COPY packages/shared/package.json ./packages/shared/package.json
+RUN npm ci --workspace=@inova-crm/backend --include-workspace-root=false \
+      --omit=dev --ignore-scripts --no-audit --no-fund \
+    && npm cache clean --force
+
+COPY --from=builder /app/backend/dist ./backend/dist
+COPY --from=builder /app/backend/prisma ./backend/prisma
+COPY --from=builder /app/backend/prisma.config.ts ./backend/prisma.config.ts
+COPY --from=builder /app/backend/scripts ./backend/scripts
 
 USER nestjs
+WORKDIR /app/backend
 
 EXPOSE 3000
 

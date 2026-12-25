@@ -26,6 +26,15 @@ if [[ ! -f infrastructure/.env ]]; then
     sed -i "s|change_me_webhook_secret|$(gen)|" infrastructure/.env
     sed -i "s|change_me_n8n_encryption_key_32c|$(gen)|" infrastructure/.env
     sed -i "s|change_me_ai_api_token|$(gen)|" infrastructure/.env
+    # Spec 052: senhas distintas por papel + chave de storage (mode=on).
+    sed -i "s|change_me_crm_app_password|$(gen)|" infrastructure/.env
+    sed -i "s|change_me_n8n_db_password|$(gen)|" infrastructure/.env
+    sed -i "s|change_me_minio_app_password|$(gen)|" infrastructure/.env
+    STORAGE_KEY="$(openssl rand -base64 32)"
+    sed -i "s|^STORAGE_ENCRYPTION_KEY=.*|STORAGE_ENCRYPTION_KEY=${STORAGE_KEY}|" infrastructure/.env
+    sed -i "s|^STORAGE_ENCRYPTION_KEY_ID=.*|STORAGE_ENCRYPTION_KEY_ID=$(date +%Y-%m)|" infrastructure/.env
+    echo "    ATENCAO: copie STORAGE_ENCRYPTION_KEY para fora da VPS (gerenciador"
+    echo "    de senhas + offline). Sem ela, arquivo cifrado e irrecuperavel." 
     echo "    Secrets auto-generated in infrastructure/.env"
   fi
 fi

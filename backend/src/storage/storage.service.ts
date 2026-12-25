@@ -14,7 +14,7 @@ import {
   decryptObject,
   encryptObject,
   isEncryptedObject,
-  parseKeyring,
+  assertStorageEncryptionForEnv,
   type Keyring,
 } from './storage-crypto';
 
@@ -53,13 +53,17 @@ export class StorageService implements OnModuleInit {
     this.localRoot =
       this.config.get<string>('BULK_STORAGE_DIR')?.trim() || join(process.cwd(), '.data', 'bulk');
 
-    // Fail-closed: modo on sem chave válida derruba o boot (spec 042).
-    this.keyring = parseKeyring({
-      mode: this.config.get<string>('STORAGE_ENCRYPTION_MODE'),
-      key: this.config.get<string>('STORAGE_ENCRYPTION_KEY'),
-      keyId: this.config.get<string>('STORAGE_ENCRYPTION_KEY_ID'),
-      previous: this.config.get<string>('STORAGE_ENCRYPTION_KEYS_PREVIOUS'),
-    });
+    // Fail-closed: modo on sem chave valida derruba o boot (spec 042);
+    // em producao o modo precisa ser on (spec 052).
+    this.keyring = assertStorageEncryptionForEnv(
+      {
+        mode: this.config.get<string>('STORAGE_ENCRYPTION_MODE'),
+        key: this.config.get<string>('STORAGE_ENCRYPTION_KEY'),
+        keyId: this.config.get<string>('STORAGE_ENCRYPTION_KEY_ID'),
+        previous: this.config.get<string>('STORAGE_ENCRYPTION_KEYS_PREVIOUS'),
+      },
+      this.config.get<string>('NODE_ENV'),
+    );
     this.encryptionEnabled = this.keyring !== null;
 
     if (endpointRaw && accessKey && secretKey) {

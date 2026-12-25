@@ -56,8 +56,14 @@ export function parseKeyring(env: {
   keyId?: string;
   previous?: string;
 }): Keyring | null {
-  const mode = (env.mode ?? 'off').trim().toLowerCase();
-  if (mode !== 'on') return null;
+  const mode = (env.mode ?? 'off').trim().toLowerCase() || 'off';
+  if (mode === 'off') return null;
+  if (mode !== 'on') {
+    // Typo (ex.: "onn") nao pode virar "off" em silencio (spec 052).
+    throw new Error(
+      `STORAGE_ENCRYPTION_MODE invalido: "${env.mode}". Use "on" ou "off" (fail-closed).`,
+    );
+  }
   if (!env.key?.trim()) {
     throw new Error(
       'STORAGE_ENCRYPTION_MODE=on exige STORAGE_ENCRYPTION_KEY (fail-closed: nada é gravado em claro)',
@@ -220,4 +226,24 @@ export async function compressForStorage(
     return none;
   }
   return none;
+}
+
+/**
+ * Spec 052: em producao a criptografia de storage e obrigatoria.
+ * off/ausente/invalido aborta o boot — arquivo novo nunca nasce em claro
+ * por esquecimento de .env. Fora de producao, off continua permitido.
+ */
+export function assertStorageEncryptionForEnv(
+  env: { mode?: string; key?: string; keyId?: string; previous?: string },
+  nodeEnv: string | undefined,
+): Keyring | null {
+  const isProd = (nodeEnv ?? '').trim().toLowerCase() === 'production';
+  const mode = (env.mode ?? '').trim().toLowerCase();
+  if (isProd && mode !== 'on') {
+    throw new Error(
+      'Producao exige STORAGE_ENCRYPTION_MODE=on com STORAGE_ENCRYPTION_KEY valida ' +
+        '(spec 052: nada e gravado em claro). Ver docs/criptografia-recuperacao.md.',
+    );
+  }
+  return parseKeyring(env);
 }
