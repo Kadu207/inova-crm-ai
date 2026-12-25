@@ -42,6 +42,13 @@ if (backendDf.includes('--ignore-scripts')) {
     'backend/Dockerfile com --ignore-scripts sem npm rebuild bcrypt (binding nativo ausente)');
   check(backendDf.includes("require('bcrypt')") && backendDf.includes('SMOKE_NATIVE_OK'),
     'backend/Dockerfile sem smoke de boot nativo (require bcrypt/sharp no build)');
+  // Spec 057: --ignore-scripts tambem pula o download dos engines do Prisma;
+  // migrate deploy em runtime nao escreve em /app/node_modules como nestjs
+  // (incidente 2026-12-25). Exige engines copiados do builder + smoke.
+  check(backendDf.includes('COPY --from=builder /app/node_modules/@prisma/engines'),
+    'backend/Dockerfile com --ignore-scripts sem copiar @prisma/engines do builder');
+  check(backendDf.includes('SMOKE_PRISMA_ENGINES_OK'),
+    'backend/Dockerfile sem smoke dos engines do Prisma no build');
 }
 
 for (const wf of ['build-images.yml', 'quality-gate.yml', 'gitleaks.yml']) {

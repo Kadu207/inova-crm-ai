@@ -51,6 +51,14 @@ RUN npm ci --workspace=@inova-crm/backend --include-workspace-root=false \
     && node -e "require('bcrypt'); require('sharp'); console.log('SMOKE_NATIVE_OK')" \
     && npm cache clean --force
 
+# Spec 057: --ignore-scripts tambem pula o download dos engines do Prisma;
+# sem eles o migrate deploy tenta baixar em runtime e o usuario nestjs nao
+# escreve em /app/node_modules (incidente 2026-12-25, deploy 295c0c686f6c).
+# Copia os engines ja baixados no builder e prova no build que existem.
+COPY --from=builder /app/node_modules/@prisma/engines ./node_modules/@prisma/engines
+RUN test -n "$(find node_modules/@prisma/engines -type f -name '*engine*' -print -quit)" \
+    && echo SMOKE_PRISMA_ENGINES_OK
+
 COPY --from=builder /app/backend/dist ./backend/dist
 COPY --from=builder /app/backend/prisma ./backend/prisma
 COPY --from=builder /app/backend/prisma.config.ts ./backend/prisma.config.ts
