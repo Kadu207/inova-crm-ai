@@ -10,6 +10,7 @@ import { PageHeader } from '@/components/PageHeader';
 import { StatusBadge } from '@/components/StatusBadge';
 import { TaskCreateModal } from '@/components/TaskCreateModal';
 import { apiFetch, unwrapList, type ListEnvelope } from '@/lib/api';
+import { getSession } from '@/lib/auth';
 
 export type TaskRow = {
   id: string;
@@ -102,9 +103,11 @@ export function TasksClient() {
         title="Tarefas"
         description={'Atividades pendentes por usu\u00e1rio e oportunidade.'}
         action={
-          <button type="button" className="btn-primary" onClick={() => setCreateOpen(true)}>
-            Nova tarefa
-          </button>
+          ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'SALES'].includes(getSession()?.role ?? '') ? (
+            <button type="button" className="btn-primary" onClick={() => setCreateOpen(true)}>
+              Nova tarefa
+            </button>
+          ) : undefined
         }
       />
       {error ? (

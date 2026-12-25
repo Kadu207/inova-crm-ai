@@ -30,7 +30,7 @@ describe('AiAgentsService (Spec 039)', () => {
   });
 
   it('atendimento sugere rascunho pendente de aprovação, sem enviar nada', async () => {
-    const run = await service.run(tenantA, UserRole.SUPPORT, 'user-1', 'atendimento', {
+    const run = await service.run(tenantA, UserRole.SALES, 'user-1', 'atendimento', {
       context: 'Cliente quer orçamento de câmeras para a loja',
     });
     expect(run.status).toBe('pending_approval');
@@ -55,8 +55,12 @@ describe('AiAgentsService (Spec 039)', () => {
     await expect(
       service.run(tenantA, UserRole.VIEWER, 'u', 'atendimento', { context: 'oi' }),
     ).rejects.toBeInstanceOf(ForbiddenException);
+    // Spec 048: técnico (SUPPORT) não acessa agentes de IA.
     await expect(
-      service.run(tenantA, UserRole.SUPPORT, 'u', 'comercial', { context: 'oi' }),
+      service.run(tenantA, UserRole.SUPPORT, 'u', 'atendimento', { context: 'oi' }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      service.run(tenantA, UserRole.SUPPORT, 'u', 'tecnico', { context: 'oi' }),
     ).rejects.toBeInstanceOf(ForbiddenException);
     await expect(
       service.run(tenantA, UserRole.SALES, 'u', 'gestor', { context: 'oi' }),

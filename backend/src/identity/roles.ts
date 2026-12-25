@@ -46,10 +46,15 @@ export const ROLE_PERMISSIONS = [
   },
   {
     role: UserRole.SUPPORT,
-    label: 'Atendimento / técnico',
+    label: 'Técnico (app do técnico)',
     permissions: [
-      permission('Agenda: ver, criar, editar e mudar status', true),
-      permission('Conversas de atendimento e tarefas', true),
+      permission('App do técnico: próprios atendimentos, foto e assinatura', true),
+      permission('Agenda: somente visualizar', true),
+      permission('Agenda: criar, editar, mudar status ou exportar', false),
+      permission('Leads, funil, empresas, contatos e conversas', false),
+      permission('Ordens de serviço: visualizar e concluir as dele', true),
+      permission('Tarefas: somente visualizar as dele', true),
+      permission('Propostas, contratos e SLA', false),
       permission('Usuários e permissões', false),
       permission('Financeiro e cobrança', false),
       permission('Configurar disponibilidade pública', false),

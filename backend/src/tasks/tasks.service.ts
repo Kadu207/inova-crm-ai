@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { Task, TaskStatus, Prisma } from '../generated/prisma/client';
+import { Task, TaskStatus, Prisma, UserRole } from '../generated/prisma/client';
 import { actorCreateFields, actorUpdateFields, detailOwnerInclude } from '../common/audit-fields';
 import { listResult, ListQueryInput, ListResult, parseListQuery } from '../common/list-query';
 import { notDeleted } from '../common/soft-delete';
@@ -7,11 +7,17 @@ import { ftsSearchPage, orderByIds } from '../common/full-text-search';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateTaskDto, UpdateTaskDto } from './dto/task.dto';
 
+export type TaskActor = { sub: string; role: UserRole };
+
 @Injectable()
 export class TasksService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async findAll(tenantId: string, query: ListQueryInput = {}): Promise<ListResult<Task>> {
+  async findAll(
+    tenantId: string,
+    query: ListQueryInput = {},
+    actor?: TaskActor,
+  ): Promise<ListResult<Task>> {
     const q = parseListQuery({ ...query, sort: query.sort ?? 'dueDate' });
     const fts = q.q
       ? await ftsSearchPage(this.prisma, 'task', tenantId, q.q, q.skip, q.pageSize)
@@ -23,7 +29,13 @@ export class TasksService {
       tenantId,
       ...notDeleted,
       ...(q.status ? { status: q.status as TaskStatus } : {}),
-      ...(q.assignedToId ? { assignedToId: q.assignedToId } : {}),
+      // Spec 048: técnico só enxerga as próprias tarefas, mesmo pedindo
+      // outro responsável na query.
+      ...(actor?.role === UserRole.SUPPORT
+        ? { assignedToId: actor.sub }
+        : q.assignedToId
+          ? { assignedToId: q.assignedToId }
+          : {}),
       ...(fts ? { id: { in: fts.ids } } : {}),
     };
     if (fts) {
@@ -42,9 +54,15 @@ export class TasksService {
     return listResult(data, total, q.page, q.pageSize);
   }
 
-  async findOne(tenantId: string, id: string) {
+  async findOne(tenantId: string, id: string, actor?: TaskActor) {
     const task = await this.prisma.task.findFirst({
-      where: { id, tenantId, ...notDeleted },
+      where: {
+        id,
+        tenantId,
+        ...notDeleted,
+        // Spec 048: tarefa de outro técnico responde 404 para SUPPORT.
+        ...(actor?.role === UserRole.SUPPORT ? { assignedToId: actor.sub } : {}),
+      },
       include: detailOwnerInclude,
     });
     if (!task) throw new NotFoundException(`Task ${id} not found`);

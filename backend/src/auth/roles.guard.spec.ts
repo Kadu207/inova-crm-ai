@@ -32,9 +32,11 @@ describe('RolesGuard', () => {
     expect(guard.canActivate(mockContext())).toBe(true);
   });
 
-  it('allows when no roles required', () => {
+  it('denies when no roles required (fail-closed, spec 048)', () => {
     reflector.getAllAndOverride.mockReturnValue(undefined);
-    expect(guard.canActivate(mockContext(UserRole.VIEWER))).toBe(true);
+    expect(() => guard.canActivate(mockContext(UserRole.VIEWER))).toThrow(ForbiddenException);
+    expect(() => guard.canActivate(mockContext(UserRole.SUPPORT))).toThrow(ForbiddenException);
+    expect(() => guard.canActivate(mockContext(UserRole.ADMIN))).toThrow(ForbiddenException);
   });
 
   it('allows SUPER_ADMIN even when not listed in @Roles', () => {

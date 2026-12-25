@@ -11,7 +11,6 @@ const AGENT_ROLES = [
   UserRole.ADMIN,
   UserRole.MANAGER,
   UserRole.SALES,
-  UserRole.SUPPORT,
 ] as const;
 
 @ApiTags('ai-agents')

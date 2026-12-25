@@ -18,14 +18,7 @@ export class SlaController {
   constructor(private readonly sla: SlaService) {}
 
   @Get('policies')
-  @Roles(
-    UserRole.SUPER_ADMIN,
-    UserRole.ADMIN,
-    UserRole.MANAGER,
-    UserRole.SALES,
-    UserRole.SUPPORT,
-    UserRole.VIEWER,
-  )
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.VIEWER)
   @ApiOperation({ summary: 'Políticas de SLA vigentes (avulso/contrato × prioridade)' })
   listPolicies(@TenantId() tenantId: string, @CurrentUser() user: JwtPayload) {
     return this.sla.listPolicies(tenantId, user);
@@ -43,7 +36,7 @@ export class SlaController {
   }
 
   @Post('tickets')
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES)
   @ApiOperation({ summary: 'Abrir atendimento (protocolo INV-AAAAMMDD-NNNN gerado no backend)' })
   openTicket(
     @TenantId() tenantId: string,
@@ -61,7 +54,7 @@ export class SlaController {
   }
 
   @Get('my')
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPPORT)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Meus prazos (técnico: só os próprios atendimentos)' })
   myTickets(@TenantId() tenantId: string, @CurrentUser() user: JwtPayload) {
     return this.sla.myTickets(tenantId, user);
@@ -87,14 +80,7 @@ export class SlaController {
   }
 
   @Get('tickets/by-protocol/:protocol')
-  @Roles(
-    UserRole.SUPER_ADMIN,
-    UserRole.ADMIN,
-    UserRole.MANAGER,
-    UserRole.SALES,
-    UserRole.SUPPORT,
-    UserRole.VIEWER,
-  )
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.VIEWER)
   @ApiOperation({ summary: 'Buscar atendimento pelo protocolo' })
   getByProtocol(
     @TenantId() tenantId: string,
@@ -105,14 +91,7 @@ export class SlaController {
   }
 
   @Get('tickets/:id')
-  @Roles(
-    UserRole.SUPER_ADMIN,
-    UserRole.ADMIN,
-    UserRole.MANAGER,
-    UserRole.SALES,
-    UserRole.SUPPORT,
-    UserRole.VIEWER,
-  )
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.VIEWER)
   @ApiOperation({ summary: 'Detalhe do atendimento com marcos, pausas e auditoria' })
   getTicket(
     @TenantId() tenantId: string,
@@ -123,7 +102,7 @@ export class SlaController {
   }
 
   @Post('tickets/:id/first-response')
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPPORT)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Registrar primeira resposta' })
   firstResponse(
     @TenantId() tenantId: string,
@@ -134,7 +113,7 @@ export class SlaController {
   }
 
   @Post('tickets/:id/diagnosis')
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPPORT)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Registrar diagnóstico' })
   diagnosis(
     @TenantId() tenantId: string,
@@ -145,14 +124,14 @@ export class SlaController {
   }
 
   @Post('tickets/:id/resolve')
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPPORT)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Registrar resolução e encerrar' })
   resolve(@TenantId() tenantId: string, @CurrentUser() user: JwtPayload, @Param('id') id: string) {
     return this.sla.recordMilestone(tenantId, user, id, SlaMilestone.RESOLUTION);
   }
 
   @Post('tickets/:id/pause')
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPPORT)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Pausar relógio (aguardando cliente/peça/aprovação)' })
   pause(
     @TenantId() tenantId: string,
@@ -164,14 +143,14 @@ export class SlaController {
   }
 
   @Post('tickets/:id/resume')
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPPORT)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Retomar relógio pausado' })
   resume(@TenantId() tenantId: string, @CurrentUser() user: JwtPayload, @Param('id') id: string) {
     return this.sla.resume(tenantId, user, id);
   }
 
   @Post('tickets/:id/priority')
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPPORT)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Trocar prioridade com motivo (recalcula snapshot)' })
   changePriority(
     @TenantId() tenantId: string,

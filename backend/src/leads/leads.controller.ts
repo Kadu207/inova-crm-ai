@@ -29,6 +29,7 @@ import { AdvancedSearchDto } from '../common/dto/advanced-search.dto';
 @ApiTags('leads')
 @ApiBearerAuth()
 @Controller('leads')
+@Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.VIEWER)
 export class LeadsController {
   constructor(private readonly leadsService: LeadsService) {}
 

@@ -22,6 +22,7 @@ const COMMERCIAL = [UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES] as const;
 @ApiTags('proposals')
 @ApiBearerAuth()
 @Controller('proposals')
+@Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.VIEWER)
 export class ProposalsController {
   constructor(private readonly proposalsService: ProposalsService) {}
 

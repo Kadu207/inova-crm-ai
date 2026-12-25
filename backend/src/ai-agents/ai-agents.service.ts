@@ -33,7 +33,7 @@ export const AGENTS: AgentDefinition[] = [
     id: 'atendimento',
     name: 'Agente de atendimento',
     description: 'Classifica o primeiro contato e rascunha a resposta para o humano enviar.',
-    roles: [...ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT],
+    roles: [...ADMIN, UserRole.MANAGER, UserRole.SALES],
     actions: ['draft_reply', 'suggest_schedule', 'handoff_human'],
   },
   {
@@ -47,7 +47,7 @@ export const AGENTS: AgentDefinition[] = [
     id: 'tecnico',
     name: 'Agente técnico',
     description: 'Sugere checklist e rascunho de diagnóstico para a ordem de serviço.',
-    roles: [...ADMIN, UserRole.MANAGER, UserRole.SUPPORT],
+    roles: [...ADMIN, UserRole.MANAGER],
     actions: ['suggest_checklist', 'draft_diagnosis'],
   },
   {

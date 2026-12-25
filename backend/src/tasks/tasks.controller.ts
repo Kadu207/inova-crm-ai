@@ -22,21 +22,26 @@ import { ListQueryInput } from '../common/list-query';
 @ApiTags('tasks')
 @ApiBearerAuth()
 @Controller('tasks')
+@Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT, UserRole.VIEWER)
 export class TasksController {
   constructor(private readonly tasksService: TasksService) {}
 
   @Get()
-  findAll(@TenantId() tenantId: string, @Query() query: ListQueryInput) {
-    return this.tasksService.findAll(tenantId, query);
+  findAll(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Query() query: ListQueryInput,
+  ) {
+    return this.tasksService.findAll(tenantId, query, user);
   }
 
   @Get(':id')
-  findOne(@TenantId() tenantId: string, @Param('id') id: string) {
-    return this.tasksService.findOne(tenantId, id);
+  findOne(@TenantId() tenantId: string, @CurrentUser() user: JwtPayload, @Param('id') id: string) {
+    return this.tasksService.findOne(tenantId, id, user);
   }
 
   @Post()
-  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES)
   create(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload | undefined,
@@ -46,7 +51,7 @@ export class TasksController {
   }
 
   @Patch(':id')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES)
   update(
     @TenantId() tenantId: string,
     @Param('id') id: string,
@@ -57,7 +62,7 @@ export class TasksController {
   }
 
   @Delete(':id')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES)
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Delete task' })
   remove(@TenantId() tenantId: string, @Param('id') id: string) {

@@ -1,7 +1,8 @@
 import { Controller, Post, Body, Get, UnauthorizedException } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
-import { Public, JwtPayload } from '../common/constants';
+import { Public, JwtPayload, Roles } from '../common/constants';
+import { UserRole } from '../generated/prisma/client';
 import { CurrentUser } from '../common/decorators/tenant.decorator';
 import { AuthService } from './auth.service';
 import {
@@ -45,6 +46,14 @@ export class AuthController {
     return this.authService.refresh(dto);
   }
 
+  @Roles(
+    UserRole.SUPER_ADMIN,
+    UserRole.ADMIN,
+    UserRole.MANAGER,
+    UserRole.SALES,
+    UserRole.SUPPORT,
+    UserRole.VIEWER,
+  )
   @Post('logout')
   @ApiBearerAuth()
   @ApiOperation({
@@ -55,6 +64,14 @@ export class AuthController {
   }
 
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Roles(
+    UserRole.SUPER_ADMIN,
+    UserRole.ADMIN,
+    UserRole.MANAGER,
+    UserRole.SALES,
+    UserRole.SUPPORT,
+    UserRole.VIEWER,
+  )
   @Post('change-password')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Change own password and revoke other sessions' })
@@ -65,6 +82,14 @@ export class AuthController {
     return this.authService.changePassword(user, dto);
   }
 
+  @Roles(
+    UserRole.SUPER_ADMIN,
+    UserRole.ADMIN,
+    UserRole.MANAGER,
+    UserRole.SALES,
+    UserRole.SUPPORT,
+    UserRole.VIEWER,
+  )
   @Get('me')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Current authenticated user + tenant' })

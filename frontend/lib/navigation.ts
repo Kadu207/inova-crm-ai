@@ -16,6 +16,12 @@ export const ADMIN_MANAGER_ROLES: UserRole[] = ['SUPER_ADMIN', 'ADMIN', 'MANAGER
 /** Relatórios comerciais — alinhado a @Roles da API (ADMIN/MANAGER/SALES/SUPER_ADMIN). */
 export const REPORTS_ROLES: UserRole[] = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'SALES'];
 
+/**
+ * Módulos do CRM fora do campo — spec 048: SUPPORT (técnico) não vê.
+ * Alinhado ao @Roles de classe dos controllers (backend decide; aqui só menu).
+ */
+export const CRM_ROLES: UserRole[] = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'SALES', 'VIEWER'];
+
 export type NavItem = {
   href: string;
   label: string;
@@ -54,13 +60,19 @@ export type NavIconKey =
   | 'more';
 
 export const NAV_ITEMS: NavItem[] = [
-  { href: '/', label: 'Dashboard', group: 'Principal', icon: 'home' },
-  { href: '/empresas', label: 'Empresas', group: 'CRM', icon: 'building' },
-  { href: '/contatos', label: 'Contatos', group: 'CRM', icon: 'users' },
-  { href: '/leads', label: 'Leads', group: 'CRM', icon: 'leads' },
-  { href: '/funil', label: 'Funil', group: 'CRM', icon: 'funnel' },
-  { href: '/oportunidades', label: 'Oportunidades', group: 'CRM', icon: 'target' },
-  { href: '/agenda', label: 'Agenda', group: 'Operação', icon: 'calendar' },
+  { href: '/', label: 'Dashboard', group: 'Principal', icon: 'home', roles: CRM_ROLES },
+  { href: '/empresas', label: 'Empresas', group: 'CRM', icon: 'building', roles: CRM_ROLES },
+  { href: '/contatos', label: 'Contatos', group: 'CRM', icon: 'users', roles: CRM_ROLES },
+  { href: '/leads', label: 'Leads', group: 'CRM', icon: 'leads', roles: CRM_ROLES },
+  { href: '/funil', label: 'Funil', group: 'CRM', icon: 'funnel', roles: CRM_ROLES },
+  {
+    href: '/oportunidades',
+    label: 'Oportunidades',
+    group: 'CRM',
+    icon: 'target',
+    roles: CRM_ROLES,
+  },
+  { href: '/agenda', label: 'Agenda', group: 'Operação', icon: 'calendar', roles: ALL_ROLES },
   {
     href: '/app-tecnico',
     label: 'App do técnico',
@@ -73,14 +85,26 @@ export const NAV_ITEMS: NavItem[] = [
     label: 'SLA e protocolos',
     group: 'Operação',
     icon: 'check',
-    roles: ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'SUPPORT', 'VIEWER'],
+    roles: ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'VIEWER'],
   },
-  { href: '/tarefas', label: 'Tarefas', group: 'Operação', icon: 'check' },
-  { href: '/produtos', label: 'Produtos', group: 'Catálogo', icon: 'box' },
-  { href: '/servicos', label: 'Serviços', group: 'Catálogo', icon: 'wrench' },
-  { href: '/propostas', label: 'Propostas', group: 'Comercial', icon: 'file' },
-  { href: '/ordens-servico', label: 'Ordens de serviço', group: 'Operação', icon: 'wrench' },
-  { href: '/contratos', label: 'Contratos', group: 'Comercial', icon: 'contract' },
+  { href: '/tarefas', label: 'Tarefas', group: 'Operação', icon: 'check', roles: ALL_ROLES },
+  { href: '/produtos', label: 'Produtos', group: 'Catálogo', icon: 'box', roles: CRM_ROLES },
+  { href: '/servicos', label: 'Serviços', group: 'Catálogo', icon: 'wrench', roles: CRM_ROLES },
+  { href: '/propostas', label: 'Propostas', group: 'Comercial', icon: 'file', roles: CRM_ROLES },
+  {
+    href: '/ordens-servico',
+    label: 'Ordens de serviço',
+    group: 'Operação',
+    icon: 'wrench',
+    roles: ALL_ROLES,
+  },
+  {
+    href: '/contratos',
+    label: 'Contratos',
+    group: 'Comercial',
+    icon: 'contract',
+    roles: CRM_ROLES,
+  },
   {
     href: '/financeiro',
     label: 'Financeiro',
@@ -95,13 +119,13 @@ export const NAV_ITEMS: NavItem[] = [
     icon: 'receipt',
     roles: ADMIN_MANAGER_ROLES,
   },
-  { href: '/atendimento', label: 'Atendimento', group: 'Canais', icon: 'chat' },
+  { href: '/atendimento', label: 'Atendimento', group: 'Canais', icon: 'chat', roles: CRM_ROLES },
   {
     href: '/agentes-ia',
     label: 'Agentes de IA',
     group: 'Canais',
     icon: 'chat',
-    roles: ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'SALES', 'SUPPORT'],
+    roles: ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'SALES'],
   },
   {
     href: '/relatorios',
@@ -156,6 +180,13 @@ export const NAV_ITEMS: NavItem[] = [
 
 /** Bottom nav P0 — 4 destinos + Mais (abre drawer). */
 export const BOTTOM_NAV_HREFS = ['/', '/leads', '/funil', '/atendimento'] as const;
+/** Bottom nav do técnico (spec 048): só o que ele pode abrir. */
+export const SUPPORT_BOTTOM_NAV_HREFS = [
+  '/app-tecnico',
+  '/agenda',
+  '/ordens-servico',
+  '/tarefas',
+] as const;
 
 export function normalizeRole(role: string | null | undefined): UserRole | null {
   if (!role) return null;
@@ -187,7 +218,28 @@ export function findNavItemForPath(pathname: string): NavItem | undefined {
   return sorted.find((item) => isNavActive(pathname, item.href));
 }
 
-export function canAccessPath(pathname: string, role: string | null | undefined): boolean {
+export function homePathForRole(role: string | null | undefined, host?: string | null): string {
+  // Spec 048: técnico cai no app; no host slatec a raiz já é o app.
+  if (normalizeRole(role) === 'SUPPORT') {
+    return host?.split(':')[0].trim().toLowerCase() === 'slatec.inovatitech.com.br'
+      ? '/'
+      : '/app-tecnico';
+  }
+  return '/';
+}
+
+export function canAccessPath(
+  pathname: string,
+  role: string | null | undefined,
+  host?: string | null,
+): boolean {
+  // Raiz do slatec é o app do técnico (rewrite do middleware), não o Dashboard.
+  if (
+    pathname === '/' &&
+    host?.split(':')[0].trim().toLowerCase() === 'slatec.inovatitech.com.br'
+  ) {
+    return canAccessPath('/app-tecnico', role);
+  }
   const item = findNavItemForPath(pathname);
   if (!item) return Boolean(normalizeRole(role));
   return canAccessNavItem(item, role);

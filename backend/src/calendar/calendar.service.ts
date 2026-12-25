@@ -14,6 +14,7 @@ import {
   Prisma,
   TaskPriority,
   TenantStatus,
+  UserRole,
 } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { runWithTenant } from '../tenancy/tenant-context';
@@ -121,6 +122,7 @@ export class CalendarService {
     fromIso?: string,
     toIso?: string,
     filters: ListCalendarEventsFilters = {},
+    actor?: { sub: string; role: UserRole },
   ) {
     const { from, to } = this.parsePeriod(fromIso, toIso, filters);
     const events = await this.queryEvents(tenantId, from, to, filters);
@@ -129,7 +131,12 @@ export class CalendarService {
         tenantId,
         deletedAt: null,
         dueDate: { gte: from, lte: to },
-        ...(filters.assignedToId ? { assignedToId: filters.assignedToId } : {}),
+        // Spec 048: na agenda, técnico só vê as próprias tarefas.
+        ...(actor?.role === UserRole.SUPPORT
+          ? { assignedToId: actor.sub }
+          : filters.assignedToId
+            ? { assignedToId: filters.assignedToId }
+            : {}),
       },
       select: { id: true, title: true, dueDate: true, status: true },
     });

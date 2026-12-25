@@ -6,7 +6,7 @@ import { BottomNav } from '@/components/BottomNav';
 import { BrandLogo } from '@/components/BrandLogo';
 import { Sidebar } from '@/components/Sidebar';
 import { AuthSession, clearSession, getSession } from '@/lib/auth';
-import { canAccessPath } from '@/lib/navigation';
+import { canAccessPath, homePathForRole } from '@/lib/navigation';
 
 type AppShellProps = {
   children: React.ReactNode;
@@ -37,12 +37,13 @@ export function AppShell({ children }: AppShellProps) {
 
   useEffect(() => {
     if (!ready || !session) return;
-    if (canAccessPath(pathname, session.role)) {
+    const host = window.location.hostname;
+    if (canAccessPath(pathname, session.role, host)) {
       setForbiddenRedirect(false);
       return;
     }
     setForbiddenRedirect(true);
-    router.replace('/?denied=1');
+    router.replace(homePathForRole(session.role, host));
   }, [ready, session, pathname, router]);
 
   useEffect(() => {
@@ -71,7 +72,15 @@ export function AppShell({ children }: AppShellProps) {
     );
   }
 
-  if (forbiddenRedirect || (session && !canAccessPath(pathname, session.role))) {
+  if (
+    forbiddenRedirect ||
+    (session &&
+      !canAccessPath(
+        pathname,
+        session.role,
+        typeof window !== 'undefined' ? window.location.hostname : null,
+      ))
+  ) {
     return (
       <div className="flex min-h-dvh items-center justify-center bg-void px-4 text-smoke">
         Sem permissão para esta página. Redirecionando…

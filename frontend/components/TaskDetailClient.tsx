@@ -10,6 +10,7 @@ import { LoadingState } from '@/components/LoadingState';
 import { PageHeader } from '@/components/PageHeader';
 import { StatusBadge } from '@/components/StatusBadge';
 import { apiFetch } from '@/lib/api';
+import { getSession } from '@/lib/auth';
 
 function formatDate(value: string | null | undefined): string {
   if (!value) return '\u2014';
@@ -136,22 +137,26 @@ export function TaskDetailClient() {
             <Link href="/tarefas" className="btn-ghost">
               Voltar
             </Link>
-            <button
-              type="button"
-              className="btn-ghost"
-              disabled={busy}
-              onClick={() => setEditing((v) => !v)}
-            >
-              {editing ? 'Cancelar' : 'Editar'}
-            </button>
-            <button
-              type="button"
-              className="btn-ghost text-bad"
-              disabled={busy}
-              onClick={() => setConfirmDelete(true)}
-            >
-              Excluir
-            </button>
+            {['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'SALES'].includes(getSession()?.role ?? '') ? (
+              <>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  disabled={busy}
+                  onClick={() => setEditing((v) => !v)}
+                >
+                  {editing ? 'Cancelar' : 'Editar'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost text-bad"
+                  disabled={busy}
+                  onClick={() => setConfirmDelete(true)}
+                >
+                  Excluir
+                </button>
+              </>
+            ) : null}
           </div>
         }
       />
