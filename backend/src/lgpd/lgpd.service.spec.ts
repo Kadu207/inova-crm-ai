@@ -16,6 +16,9 @@ describe('LgpdService', () => {
     service: { deleteMany },
     refreshToken: { deleteMany },
     auditLog: { deleteMany },
+    fieldClientLink: { deleteMany },
+    proposal: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    serviceOrder: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
   };
   const prisma = {
     tenant: { findMany: jest.fn() },
@@ -84,6 +87,9 @@ describe('LgpdService retention spec 041', () => {
       service: { deleteMany },
       refreshToken: { deleteMany },
       auditLog: { deleteMany },
+      fieldClientLink: { deleteMany },
+      proposal: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      serviceOrder: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     };
     const prisma: any = {
       tenant: { findMany: jest.fn().mockResolvedValue([{ id: 't1' }]) },
@@ -98,5 +104,44 @@ describe('LgpdService retention spec 041', () => {
     expect(wheres.some((w: string) => w.includes('expiresAt'))).toBe(true);
     expect(wheres.some((w: string) => w.includes('createdAt'))).toBe(true);
     expect(wheres.every((w: string) => w.includes('t1'))).toBe(true);
+  });
+});
+
+describe('LgpdService purge spec 049 — token morto', () => {
+  it('apaga link de acompanhamento expirado/revogado e limpa hash de aceite expirado, por tenant', async () => {
+    const deleteMany = jest.fn().mockResolvedValue({ count: 2 });
+    const updateMany = jest.fn().mockResolvedValue({ count: 3 });
+    const tx = {
+      company: { deleteMany },
+      contact: { deleteMany },
+      lead: { deleteMany },
+      opportunity: { deleteMany },
+      task: { deleteMany },
+      product: { deleteMany },
+      service: { deleteMany },
+      refreshToken: { deleteMany },
+      auditLog: { deleteMany },
+      fieldClientLink: { deleteMany },
+      proposal: { updateMany },
+      serviceOrder: { updateMany },
+    };
+    const prisma = {
+      tenant: { findMany: jest.fn().mockResolvedValue([{ id: 't1' }]) },
+      withTenant: jest.fn((_i: string, fn: (t: typeof tx) => Promise<unknown>) => fn(tx)),
+    };
+    const config = { get: jest.fn((_k: string, d?: string) => d) };
+    const svc = new LgpdService(prisma as never, config as never);
+    const result = await svc.purgeExpired();
+    expect(result.purged.fieldClientLinks).toBe(2);
+    expect(result.purged.acceptanceTokensCleared).toBe(6);
+    const linkWhere = JSON.stringify(deleteMany.mock.calls.at(-1)?.[0].where);
+    expect(linkWhere).toContain('t1');
+    expect(linkWhere).toContain('expiresAt');
+    expect(linkWhere).toContain('revokedAt');
+    for (const call of updateMany.mock.calls) {
+      expect(call[0].data).toEqual({ acceptanceTokenHash: null });
+      expect(JSON.stringify(call[0].where)).toContain('acceptanceTokenExpiresAt');
+      expect(JSON.stringify(call[0].where)).toContain('t1');
+    }
   });
 });

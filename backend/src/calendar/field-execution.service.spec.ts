@@ -188,7 +188,7 @@ describe('FieldExecutionService — acesso negado (spec 038 §11)', () => {
       signatureStorageKey: `${TENANT}/field/ev-1/assinatura.png`,
     });
     const seen = await service.getExecution(TENANT, actor('viewer-1', 'VIEWER'), 'ev-1');
-    expect(seen.execution).not.toHaveProperty('signatureStorageKey');
+    expect(seen.execution?.signatureStorageKey).toBeUndefined();
     expect(seen.photos).toEqual([]);
     const managerSeen = await service.getExecution(TENANT, actor('manager-1', 'MANAGER'), 'ev-1');
     expect(managerSeen.execution?.signatureName).toBe('Cliente Exemplo');
@@ -356,5 +356,21 @@ describe('FieldExecutionService — link do cliente', () => {
     await expect(
       service.createClientLink(TENANT, actor('tech-1', 'SUPPORT'), 'ev-1', {}),
     ).rejects.toThrow(ForbiddenException);
+  });
+});
+
+describe('FieldExecutionService — um link de acompanhamento ativo (spec 049)', () => {
+  it('gerar link novo revoga o anterior do mesmo atendimento', async () => {
+    const { service, actor } = setup();
+    const first = await service.createClientLink(TENANT, actor('manager-1', 'MANAGER'), 'ev-1', {});
+    expect((await service.publicClientView(first.token)).status).toBe('CONFIRMED');
+    const second = await service.createClientLink(
+      TENANT,
+      actor('manager-1', 'MANAGER'),
+      'ev-1',
+      {},
+    );
+    await expect(service.publicClientView(first.token)).rejects.toThrow(NotFoundException);
+    expect((await service.publicClientView(second.token)).status).toBe('CONFIRMED');
   });
 });

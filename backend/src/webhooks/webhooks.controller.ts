@@ -17,6 +17,7 @@ export class WebhooksController {
   handleChatwoot(
     @Req() req: Request & { rawBody?: Buffer },
     @Headers('x-chatwoot-signature') signature: string | undefined,
+    @Headers('x-chatwoot-timestamp') timestamp: string | undefined,
     @Headers('x-tenant-id') tenantId: string,
     @Body() payload: Record<string, unknown>,
   ) {
@@ -26,6 +27,7 @@ export class WebhooksController {
       signature,
       tenantId,
       payload as unknown as ChatwootWebhookPayload,
+      timestamp,
     );
   }
 
@@ -37,6 +39,7 @@ export class WebhooksController {
   handleN8n(
     @Req() req: Request & { rawBody?: Buffer },
     @Headers('x-n8n-signature') signature: string | undefined,
+    @Headers('x-n8n-timestamp') timestamp: string | undefined,
     @Headers('x-tenant-id') tenantId: string,
     @Body() payload: Record<string, unknown>,
   ) {
@@ -46,6 +49,7 @@ export class WebhooksController {
       signature,
       tenantId,
       payload as unknown as N8nWebhookPayload,
+      timestamp,
     );
   }
 }

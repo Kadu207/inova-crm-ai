@@ -2,6 +2,10 @@ import { createHmac } from 'node:crypto';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { WebhookSubscription } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { assertSafeOutboundUrl } from '../common/security/outbound-url';
+
+/** Spec 049: destino lento não segura o dispatch. */
+export const WEBHOOK_DISPATCH_TIMEOUT_MS = 5_000;
 import {
   CreateWebhookSubscriptionDto,
   UpdateWebhookSubscriptionDto,
@@ -44,6 +48,7 @@ export class WebhookSubscriptionsService {
     tenantId: string,
     dto: CreateWebhookSubscriptionDto,
   ): Promise<WebhookSubscriptionSafe> {
+    await assertSafeOutboundUrl(dto.url);
     const row = await this.prisma.webhookSubscription.create({
       data: {
         tenantId,
@@ -61,6 +66,7 @@ export class WebhookSubscriptionsService {
     id: string,
     dto: UpdateWebhookSubscriptionDto,
   ): Promise<WebhookSubscriptionSafe> {
+    if (dto.url) await assertSafeOutboundUrl(dto.url);
     await this.requireRow(tenantId, id);
     const result = await this.prisma.webhookSubscription.updateMany({
       where: { id, tenantId },
@@ -108,6 +114,9 @@ export class WebhookSubscriptionsService {
 
     for (const sub of subs) {
       try {
+        // Revalida no disparo: assinatura legada ou DNS que mudou para
+        // dentro não dispara (spec 049, anti-SSRF).
+        await assertSafeOutboundUrl(sub.url);
         const payload = `v1:${timestamp}:${body}`;
         const digest = createHmac('sha256', sub.secret).update(payload).digest('hex');
         const res = await fetch(sub.url, {
@@ -118,6 +127,8 @@ export class WebhookSubscriptionsService {
             'X-Inova-Timestamp': timestamp,
           },
           body,
+          redirect: 'error',
+          signal: AbortSignal.timeout(WEBHOOK_DISPATCH_TIMEOUT_MS),
         });
         if (res.ok) {
           delivered += 1;
