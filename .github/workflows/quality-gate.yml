@@ -1,10 +1,13 @@
-﻿name: Quality Gate
+name: Quality Gate
 
 on:
   push:
     branches: [main, develop]
   pull_request:
     branches: [main, develop]
+
+permissions:
+  contents: read
 
 concurrency:
   group: quality-gate-${{ github.ref }}
@@ -18,10 +21,12 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '24'
           cache: npm
@@ -30,14 +35,19 @@ jobs:
         run: npm ci
 
       - name: Validate Docker Compose config
-        run: docker compose --env-file infrastructure/.env.example -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.dev.yml config --quiet
+        run: |
+          docker compose --env-file infrastructure/.env.example -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.dev.yml config --quiet
+          docker compose --env-file infrastructure/.env.example -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.vps.yml --profile apps config --quiet
+
+      - name: Infra hardening check (spec 052)
+        run: node infrastructure/scripts/check-infra-hardening.mjs
 
       - name: Run quality gate (phase 1)
         run: node infrastructure/scripts/quality-gate.mjs --phase=1 --task=ci
 
       - name: Upload gate report
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: quality-gate-report
           path: reports/quality-gate/
