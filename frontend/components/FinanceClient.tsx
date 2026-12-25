@@ -2,7 +2,6 @@
 
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { EmptyState } from '@/components/EmptyState';
-import { ErrorState } from '@/components/ErrorState';
 import { LoadingState } from '@/components/LoadingState';
 import { PageHeader } from '@/components/PageHeader';
 import { apiFetch, unwrapList, type ListEnvelope } from '@/lib/api';
@@ -114,18 +113,18 @@ export function FinanceClient() {
   async function act(id: string, path: string) {
     const body = path === 'pay' ? askMethod() : {};
     if (path === 'pay' && !body) return;
-    const r = await apiFetch<any>(`/invoices/${id}/${path}`, { method: 'POST', body });
+    const r = await apiFetch<{ message?: string }>(`/invoices/${id}/${path}`, { method: 'POST', body });
     if (!r.ok) {
       setError(r.error.message);
       return;
     }
-    if (path === 'charge') setCharge(r.data.message);
+    if (path === 'charge') setCharge(r.data.message ?? '');
     await load();
   }
   async function partial(id: string, balance?: string) {
     const v = window.prompt(`Valor recebido (saldo ${money(balance || 0)})`);
     if (!v) return;
-    const r = await apiFetch<any>(`/invoices/${id}/payments`, {
+    const r = await apiFetch<ServiceRecord>(`/invoices/${id}/payments`, {
       method: 'POST',
       body: { amount: Number(v.replace(',', '.')), ...(askMethod() ?? {}) },
     });
