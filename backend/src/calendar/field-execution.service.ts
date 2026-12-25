@@ -4,19 +4,23 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
   AuditAction,
   CalendarEvent,
   CalendarEventStatus,
   FieldExecution,
+  FieldPhoto,
   FieldPhotoKind,
   Prisma,
   UserRole,
 } from '../generated/prisma/client';
 import { JwtPayload } from '../common/constants';
+import { detectPhotoKind, MAX_PHOTO_BYTES } from '../common/photo-validation';
 import { PrismaService } from '../prisma/prisma.service';
+import { StorageService } from '../storage/storage.service';
 
 /**
  * Spec 038 etapa 1 — execução em campo do app do técnico.
@@ -42,6 +46,24 @@ export interface FieldTransitionDto {
 
 type Tx = Prisma.TransactionClient;
 type Actor = { id: string; role: UserRole; name: string };
+
+/** Arquivo recebido via multipart (multer em memória, como na foto da OS). */
+export interface FieldUploadFile {
+  buffer: Buffer;
+  mimetype: string;
+  size: number;
+}
+
+/** Execução como sai da API: nunca expõe a chave de storage da assinatura. */
+export type FieldExecutionView = Omit<FieldExecution, 'signatureStorageKey'> & {
+  hasSignature?: boolean;
+};
+
+/** Foto como sai da API: download só pelo caminho autorizado, sem chave. */
+export type FieldPhotoView = Omit<FieldPhoto, 'storageKey'> & { downloadPath: string };
+
+export const MAX_FIELD_PHOTOS = 50;
+export const MAX_SIGNATURE_BYTES = 2 * 1024 * 1024;
 
 const MANAGER_ROLES: UserRole[] = [UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER];
 /** Quem executa em campo: técnico atribuído, ou dono/admin atuando em campo. */
@@ -69,7 +91,10 @@ const STATUS_LABEL: Record<string, string> = {
 
 @Injectable()
 export class FieldExecutionService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly storage?: StorageService,
+  ) {}
 
   /** Agenda de campo: SUPPORT só vê os próprios; gestor/admin vê a equipe. */
   async listFieldAppointments(
@@ -88,7 +113,7 @@ export class FieldExecutionService {
       if (actor.role === UserRole.SALES || actor.role === UserRole.VIEWER) {
         throw new ForbiddenException('Sem acesso à agenda de campo');
       }
-      return tx.calendarEvent.findMany({
+      const events = await tx.calendarEvent.findMany({
         where: {
           tenantId,
           startsAt: { lt: to },
@@ -101,6 +126,10 @@ export class FieldExecutionService {
         },
         orderBy: { startsAt: 'asc' },
       });
+      return events.map((event) => ({
+        ...event,
+        fieldExecution: event.fieldExecution ? presentExecution(event.fieldExecution) : null,
+      }));
     });
   }
 
@@ -129,18 +158,9 @@ export class FieldExecutionService {
           : [];
       return {
         event,
-        execution: execution
-          ? restricted
-            ? {
-                ...execution,
-                signatureName: undefined,
-                signatureStorageKey: undefined,
-                signatureWaivedReason: undefined,
-              }
-            : execution
-          : null,
+        execution: execution ? presentExecution(execution, restricted) : null,
         checklist,
-        photos,
+        photos: photos.map((photo) => presentPhoto(eventId, photo)),
       };
     });
   }
@@ -150,7 +170,7 @@ export class FieldExecutionService {
     user: JwtPayload,
     eventId: string,
     dto: FieldTransitionDto,
-  ): Promise<{ event: CalendarEvent; execution: FieldExecution }> {
+  ): Promise<{ event: CalendarEvent; execution: FieldExecutionView }> {
     return this.prisma.withTenant(tenantId, async (tx) => {
       const actor = await this.resolveActor(tx, tenantId, user);
       const event = await this.loadEvent(tx, tenantId, eventId);
@@ -170,7 +190,10 @@ export class FieldExecutionService {
             );
           }
           // Reenvio offline: devolve o resultado gravado, sem duplicar nada.
-          return previous.result as unknown as { event: CalendarEvent; execution: FieldExecution };
+          return previous.result as unknown as {
+            event: CalendarEvent;
+            execution: FieldExecutionView;
+          };
         }
       }
 
@@ -238,7 +261,7 @@ export class FieldExecutionService {
         where: { id: event.id },
         data: { status: dto.to, updatedById: actor.id },
       });
-      const result = { event: updatedEvent, execution };
+      const result = { event: updatedEvent, execution: presentExecution(execution) };
       await tx.auditLog.create({
         data: {
           tenantId,
@@ -352,8 +375,8 @@ export class FieldExecutionService {
       const existing = await tx.fieldPhoto.findFirst({
         where: { tenantId, storageKey: dto.storageKey },
       });
-      if (existing) return existing; // reenvio da mesma foto não duplica
-      return tx.fieldPhoto.create({
+      if (existing) return presentPhoto(eventId, existing); // reenvio não duplica
+      const created = await tx.fieldPhoto.create({
         data: {
           tenantId,
           executionId: execution.id,
@@ -364,6 +387,7 @@ export class FieldExecutionService {
           uploadedById: actor.id,
         },
       });
+      return presentPhoto(eventId, created);
     });
   }
 
@@ -387,7 +411,7 @@ export class FieldExecutionService {
         this.assertStorageKey(tenantId, eventId, dto.signatureStorageKey);
       }
       const execution = await this.ensureExecution(tx, tenantId, event, actor);
-      return tx.fieldExecution.update({
+      const updated = await tx.fieldExecution.update({
         where: { id: execution.id },
         data: {
           signatureName: dto.signatureName?.trim(),
@@ -396,7 +420,182 @@ export class FieldExecutionService {
           updatedById: actor.id,
         },
       });
+      return presentExecution(updated);
     });
+  }
+
+  /**
+   * Upload de foto de campo (antes/durante/depois). Validação de tipo real
+   * (bytes), tamanho, limite e permissão é do backend; o arquivo vai para o
+   * storage do tenant e a API nunca expõe a chave — download é autorizado.
+   */
+  async uploadPhoto(
+    tenantId: string,
+    user: JwtPayload,
+    eventId: string,
+    file: FieldUploadFile | undefined,
+    dto: { kind: FieldPhotoKind; caption?: string; takenAt?: string },
+  ): Promise<FieldPhotoView> {
+    const actor = await this.authorizeWrite(tenantId, user, eventId);
+    if (!Object.values(FieldPhotoKind).includes(dto.kind)) {
+      throw new BadRequestException('Tipo de foto inválido: use BEFORE, DURING ou AFTER');
+    }
+    const kind = this.validateImage(
+      file,
+      MAX_PHOTO_BYTES,
+      'Foto maior que 8 MB; reduza e tente de novo',
+    );
+    const takenAt = dto.takenAt ? new Date(dto.takenAt) : undefined;
+    if (takenAt && Number.isNaN(takenAt.getTime())) {
+      throw new BadRequestException('takenAt deve ser uma data válida');
+    }
+    if (!this.storage) {
+      throw new BadRequestException('Armazenamento de fotos indisponível');
+    }
+    // Limite conferido antes de gravar o arquivo (e de novo no registro).
+    await this.prisma.withTenant(tenantId, async (tx) => {
+      const execution = await tx.fieldExecution.findFirst({
+        where: { tenantId, calendarEventId: eventId },
+      });
+      if (execution) await this.assertPhotoLimit(tx, tenantId, execution.id);
+    });
+    const storageKey = `${tenantId}/field/${eventId}/photos/${randomUUID()}.${kind.extension}`;
+    await this.storage.putObject(storageKey, file!.buffer, kind.mimetype);
+    return this.prisma.withTenant(tenantId, async (tx) => {
+      const event = await this.loadEvent(tx, tenantId, eventId);
+      const execution = await this.ensureExecution(tx, tenantId, event, actor);
+      await this.assertPhotoLimit(tx, tenantId, execution.id);
+      const photo = await tx.fieldPhoto.create({
+        data: {
+          tenantId,
+          executionId: execution.id,
+          kind: dto.kind,
+          storageKey,
+          caption: dto.caption?.trim().slice(0, 500) || undefined,
+          takenAt,
+          uploadedById: actor.id,
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          tenantId,
+          userId: actor.id,
+          action: AuditAction.CREATE,
+          entityType: 'field_photo',
+          entityId: photo.id,
+          metadata: { calendarEventId: eventId, kind: dto.kind },
+        },
+      });
+      return presentPhoto(eventId, photo);
+    });
+  }
+
+  /** Foto de campo: exige login e leitura do atendimento; VIEWER/SALES nunca. */
+  async getPhoto(
+    tenantId: string,
+    user: JwtPayload,
+    eventId: string,
+    photoId: string,
+  ): Promise<{ buffer: Buffer; contentType: string }> {
+    const photo = await this.prisma.withTenant(tenantId, async (tx) => {
+      const actor = await this.resolveActor(tx, tenantId, user);
+      const event = await this.loadEvent(tx, tenantId, eventId);
+      this.assertCanReadPhoto(actor, event);
+      const execution = await tx.fieldExecution.findFirst({
+        where: { tenantId, calendarEventId: eventId },
+      });
+      const found = execution
+        ? await tx.fieldPhoto.findFirst({
+            where: { id: photoId, tenantId, executionId: execution.id },
+          })
+        : null;
+      if (!found) throw new NotFoundException('Foto não encontrada');
+      return found;
+    });
+    return {
+      buffer: await this.readObject(photo.storageKey, 'Foto não encontrada'),
+      contentType: contentTypeForKey(photo.storageKey),
+    };
+  }
+
+  /**
+   * Assinatura desenhada (canvas → PNG) + nome de quem assinou. Mesmos
+   * papéis/dono do upload de foto; concluir segue exigindo nome + desenho
+   * (ou justificativa) na transição, regra do backend.
+   */
+  async uploadSignature(
+    tenantId: string,
+    user: JwtPayload,
+    eventId: string,
+    file: FieldUploadFile | undefined,
+    dto: { signatureName?: string },
+  ): Promise<FieldExecutionView> {
+    const actor = await this.authorizeWrite(tenantId, user, eventId);
+    const signatureName = dto.signatureName?.trim();
+    if (!signatureName) {
+      throw new BadRequestException('Informe o nome de quem assinou');
+    }
+    const kind = this.validateImage(
+      file,
+      MAX_SIGNATURE_BYTES,
+      'Assinatura maior que 2 MB; limpe e assine de novo',
+    );
+    if (kind.mimetype !== 'image/png') {
+      throw new BadRequestException('Assinatura deve ser uma imagem PNG válida');
+    }
+    if (!this.storage) {
+      throw new BadRequestException('Armazenamento de assinatura indisponível');
+    }
+    const storageKey = `${tenantId}/field/${eventId}/signature/${randomUUID()}.png`;
+    await this.storage.putObject(storageKey, file!.buffer, 'image/png');
+    return this.prisma.withTenant(tenantId, async (tx) => {
+      const event = await this.loadEvent(tx, tenantId, eventId);
+      const execution = await this.ensureExecution(tx, tenantId, event, actor);
+      const updated = await tx.fieldExecution.update({
+        where: { id: execution.id },
+        data: {
+          signatureName: signatureName.slice(0, 200),
+          signatureStorageKey: storageKey,
+          signatureWaivedReason: null,
+          updatedById: actor.id,
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          tenantId,
+          userId: actor.id,
+          action: AuditAction.UPDATE,
+          entityType: 'field_execution',
+          entityId: execution.id,
+          metadata: { calendarEventId: eventId, signature: 'drawn' },
+        },
+      });
+      return presentExecution(updated);
+    });
+  }
+
+  /** Imagem da assinatura: mesma leitura da foto; sem assinatura → 404. */
+  async getSignature(
+    tenantId: string,
+    user: JwtPayload,
+    eventId: string,
+  ): Promise<{ buffer: Buffer; contentType: string }> {
+    const execution = await this.prisma.withTenant(tenantId, async (tx) => {
+      const actor = await this.resolveActor(tx, tenantId, user);
+      const event = await this.loadEvent(tx, tenantId, eventId);
+      this.assertCanReadPhoto(actor, event);
+      const found = await tx.fieldExecution.findFirst({
+        where: { tenantId, calendarEventId: eventId },
+      });
+      if (!found?.signatureStorageKey) {
+        throw new NotFoundException('Assinatura não encontrada');
+      }
+      return found;
+    });
+    return {
+      buffer: await this.readObject(execution.signatureStorageKey!, 'Assinatura não encontrada'),
+      contentType: 'image/png',
+    };
   }
 
   async createClientLink(
@@ -551,6 +750,64 @@ export class FieldExecutionService {
     });
   }
 
+  /** Escrita de campo autorizada (papel do banco + dono do atendimento). */
+  private async authorizeWrite(
+    tenantId: string,
+    user: JwtPayload,
+    eventId: string,
+  ): Promise<Actor> {
+    return this.prisma.withTenant(tenantId, async (tx) => {
+      const actor = await this.resolveActor(tx, tenantId, user);
+      const event = await this.loadEvent(tx, tenantId, eventId);
+      this.assertCanWriteField(actor, event);
+      return actor;
+    });
+  }
+
+  /** Foto/assinatura: gestor e técnico dono leem; VIEWER/SALES nunca. */
+  private assertCanReadPhoto(actor: Actor, event: { assignedToId: string | null }) {
+    this.assertCanRead(actor, event);
+    if (actor.role === UserRole.VIEWER) {
+      throw new ForbiddenException('Sem acesso a foto/assinatura deste atendimento');
+    }
+  }
+
+  /** Bytes reais + MIME declarado conferindo + tamanho (padrão da foto da OS). */
+  private validateImage(
+    file: FieldUploadFile | undefined,
+    maxBytes: number,
+    tooBigMessage: string,
+  ): { mimetype: string; extension: string } {
+    if (!file || !file.buffer || file.size === 0) {
+      throw new BadRequestException('Envie uma imagem JPEG, PNG ou WebP');
+    }
+    if (file.size > maxBytes || file.buffer.length > maxBytes) {
+      throw new BadRequestException(tooBigMessage);
+    }
+    const kind = detectPhotoKind(file.buffer);
+    if (!kind || kind.mimetype !== file.mimetype) {
+      throw new BadRequestException('Arquivo não é uma imagem JPEG, PNG ou WebP válida');
+    }
+    return kind;
+  }
+
+  private async assertPhotoLimit(tx: Tx, tenantId: string, executionId: string) {
+    const count = await tx.fieldPhoto.count({ where: { tenantId, executionId } });
+    if (count >= MAX_FIELD_PHOTOS) {
+      throw new BadRequestException(`Limite de ${MAX_FIELD_PHOTOS} fotos por atendimento atingido`);
+    }
+  }
+
+  /** Lê do storage sem vazar chave/caminho em erro. */
+  private async readObject(storageKey: string, notFoundMessage: string): Promise<Buffer> {
+    if (!this.storage) throw new NotFoundException(notFoundMessage);
+    try {
+      return await this.storage.getObjectBuffer(storageKey);
+    } catch {
+      throw new NotFoundException(notFoundMessage);
+    }
+  }
+
   /** Foto/assinatura só com chave do storage deste tenant e deste atendimento. */
   private assertStorageKey(tenantId: string, eventId: string, storageKey: string) {
     const prefix = `${tenantId}/field/${eventId}/`;
@@ -558,6 +815,26 @@ export class FieldExecutionService {
       throw new BadRequestException('Chave de arquivo inválida para este atendimento');
     }
   }
+}
+
+/** Sem chave de storage; restrito (VIEWER) também sem nome/justificativa. */
+function presentExecution(execution: FieldExecution, restricted = false): FieldExecutionView {
+  const { signatureStorageKey, ...rest } = execution;
+  if (restricted) {
+    return { ...rest, signatureName: null, signatureWaivedReason: null };
+  }
+  return { ...rest, hasSignature: Boolean(signatureStorageKey) };
+}
+
+function presentPhoto(eventId: string, photo: FieldPhoto): FieldPhotoView {
+  const { storageKey: _storageKey, ...rest } = photo;
+  return { ...rest, downloadPath: `/calendar/events/${eventId}/field/photos/${photo.id}` };
+}
+
+function contentTypeForKey(storageKey: string): string {
+  if (storageKey.endsWith('.png')) return 'image/png';
+  if (storageKey.endsWith('.webp')) return 'image/webp';
+  return 'image/jpeg';
 }
 
 function startOfDay(date: Date): Date {
