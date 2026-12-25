@@ -90,4 +90,10 @@ export class RegisterPaymentDto {
   method?: PaymentMethod;
   @ApiPropertyOptional() @IsOptional() @IsDateString() paidAt?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() reference?: string;
+  @ApiPropertyOptional({
+    description: 'Conta/chave destino (obrigatoria para Pix e transferencia)',
+  })
+  @IsOptional()
+  @IsString()
+  destinationAccount?: string;
 }

@@ -12,7 +12,11 @@ cobrança pronta para enviar ao cliente.
 - Sem tabela nova: usa `invoices` + `payments` existentes, já com RLS.
 - Saldo = valor - pagamentos COMPLETED, calculado no backend.
 - Estado derivado: QUITADO, PARCIAL, ABERTO, VENCIDO, RASCUNHO, CANCELADO.
-- Registrar pagamento parcial/total (método, data, referência); excesso recusado.
+- Registrar pagamento parcial/total com forma: **dinheiro, Pix ou conta bancária**
+  (transferência), data e referência; Pix/transferência exigem **conta/chave
+  destino** informada e gravada no pagamento; dinheiro não exige destino.
+  Excesso recusado. Migration aditiva: enum `CASH` + coluna
+  `payments.destination_account` (RLS existente herdada).
 - Marcar quitado cria pagamento do saldo; reabrir estorna pagamentos (REFUNDED)
   e volta para SENT/OVERDUE conforme vencimento, com evento de auditoria/outbox.
 - Resumo: total aberto, vencido, recebido, parcial e contagens.

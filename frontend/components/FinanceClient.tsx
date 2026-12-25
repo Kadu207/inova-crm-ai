@@ -22,6 +22,7 @@ type ServiceRecord = {
   balance?: string;
   paymentState?: string;
   daysOverdue?: number;
+  payments?: { method: string; destinationAccount?: string | null; amount: string }[];
 };
 
 function money(value: string | number): string {
@@ -100,8 +101,20 @@ export function FinanceClient() {
     .filter((i) => i.paymentState === 'VENCIDO')
     .reduce((a, i) => a + Number(i.balance || 0), 0);
   const receivedTotal = (items ?? []).reduce((a, i) => a + Number(i.paidAmount || 0), 0);
+  function askMethod() {
+    const m = window.prompt('Forma de pagamento: 1=Dinheiro, 2=Pix, 3=Conta bancária', '2');
+    if (!m) return null;
+    const method = m === '1' ? 'CASH' : m === '3' ? 'BANK_TRANSFER' : 'PIX';
+    const destinationAccount =
+      method === 'CASH'
+        ? undefined
+        : window.prompt('Conta/chave destino (ex.: Pix Inova TI, Banco X conta Y)') || undefined;
+    return { method, destinationAccount };
+  }
   async function act(id: string, path: string) {
-    const r = await apiFetch<any>(`/invoices/${id}/${path}`, { method: 'POST', body: {} });
+    const body = path === 'pay' ? askMethod() : {};
+    if (path === 'pay' && !body) return;
+    const r = await apiFetch<any>(`/invoices/${id}/${path}`, { method: 'POST', body });
     if (!r.ok) {
       setError(r.error.message);
       return;
@@ -114,7 +127,7 @@ export function FinanceClient() {
     if (!v) return;
     const r = await apiFetch<any>(`/invoices/${id}/payments`, {
       method: 'POST',
-      body: { amount: Number(v.replace(',', '.')) },
+      body: { amount: Number(v.replace(',', '.')), ...(askMethod() ?? {}) },
     });
     if (!r.ok) {
       setError(r.error.message);
@@ -274,6 +287,9 @@ export function FinanceClient() {
                     {money(item.amount)}
                     <div className="text-xs text-smoke">
                       saldo {money(item.balance || 0)} · recebido {money(item.paidAmount || 0)}
+                      {item.payments?.[0]
+                        ? ` · ${item.payments[0].method}${item.payments[0].destinationAccount ? ' → ' + item.payments[0].destinationAccount : ''}`
+                        : ''}
                     </div>
                   </td>
                   <td className="py-3 pr-4 text-smoke">

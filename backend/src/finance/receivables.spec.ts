@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { InvoiceStatus, PaymentStatus, Prisma } from '../generated/prisma/client';
+import { InvoiceStatus, PaymentMethod, PaymentStatus, Prisma } from '../generated/prisma/client';
 import { FinanceService } from './finance.service';
 
 const tenantId = 't1';
@@ -56,7 +56,7 @@ describe('Spec054 receivables', () => {
   });
   it('partial then full payment', async () => {
     const a = setup(inv());
-    await a.service.registerPayment(tenantId, 'inv1', { amount: 400 });
+    await a.service.registerPayment(tenantId, 'inv1', { amount: 400, method: PaymentMethod.CASH });
     expect(a.prisma.payment.create).toHaveBeenCalled();
     expect(a.prisma.invoice.updateMany).not.toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: InvoiceStatus.PAID }) }),
@@ -64,18 +64,22 @@ describe('Spec054 receivables', () => {
     const b = setup(
       inv({ payments: [{ amount: new Prisma.Decimal(400), status: PaymentStatus.COMPLETED }] }),
     );
-    await b.service.registerPayment(tenantId, 'inv1', { amount: 600 });
+    await b.service.registerPayment(tenantId, 'inv1', { amount: 600, method: PaymentMethod.CASH });
     expect(b.prisma.invoice.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: InvoiceStatus.PAID }) }),
     );
   });
   it('rejects excess and draft', async () => {
     await expect(
-      setup(inv()).service.registerPayment(tenantId, 'inv1', { amount: 1001 }),
+      setup(inv()).service.registerPayment(tenantId, 'inv1', {
+        amount: 1001,
+        method: PaymentMethod.CASH,
+      }),
     ).rejects.toThrow(BadRequestException);
     await expect(
       setup(inv({ status: InvoiceStatus.DRAFT })).service.registerPayment(tenantId, 'inv1', {
         amount: 1,
+        method: PaymentMethod.CASH,
       }),
     ).rejects.toThrow(BadRequestException);
   });
@@ -105,5 +109,35 @@ describe('Spec054 receivables', () => {
     const r = await s.service.runReceivableAlerts(tenantId);
     expect(r.alerted).toBe(1);
     expect(s.notifier.notify).toHaveBeenCalled();
+  });
+  it('requires destination for Pix/bank and accepts cash', async () => {
+    await expect(
+      setup(inv()).service.registerPayment(tenantId, 'inv1', {
+        amount: 100,
+        method: PaymentMethod.PIX,
+      }),
+    ).rejects.toThrow(BadRequestException);
+    const pix = setup(inv());
+    await pix.service.registerPayment(tenantId, 'inv1', {
+      amount: 100,
+      method: PaymentMethod.PIX,
+      destinationAccount: 'Pix Inova TI',
+    });
+    expect(pix.prisma.payment.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          method: PaymentMethod.PIX,
+          destinationAccount: 'Pix Inova TI',
+        }),
+      }),
+    );
+    const cash = setup(inv());
+    await cash.service.registerPayment(tenantId, 'inv1', {
+      amount: 100,
+      method: PaymentMethod.CASH,
+    });
+    expect(cash.prisma.payment.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ method: PaymentMethod.CASH }) }),
+    );
   });
 });

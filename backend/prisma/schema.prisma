@@ -247,6 +247,7 @@ enum PaymentStatus {
 }
 
 enum PaymentMethod {
+  CASH
   PIX
   BOLETO
   CREDIT_CARD
@@ -1206,6 +1207,7 @@ model Payment {
   method    PaymentMethod @default(PIX)
   paidAt    DateTime?     @map("paid_at")
   reference String?
+  destinationAccount String? @map("destination_account")
   createdAt DateTime      @default(now()) @map("created_at")
   updatedAt DateTime      @updatedAt @map("updated_at")
 

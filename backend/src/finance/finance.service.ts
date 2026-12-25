@@ -106,11 +106,11 @@ export class FinanceService {
     return updated;
   }
 
-  async markPaid(tenantId: string, id: string) {
+  async markPaid(tenantId: string, id: string, dto: Partial<RegisterPaymentDto> = {}) {
     const invoice = await this.findOne(tenantId, id);
     const balance = new Prisma.Decimal(invoice.balance);
     if (balance.lte(0)) throw new BadRequestException('Recebimento já quitado');
-    return this.registerPayment(tenantId, id, { amount: balance.toNumber() });
+    return this.registerPayment(tenantId, id, { ...dto, amount: balance.toNumber() });
   }
 
   async registerPayment(tenantId: string, id: string, dto: RegisterPaymentDto) {
@@ -123,6 +123,20 @@ export class FinanceService {
       throw new BadRequestException(
         `Pagamento maior que o saldo em aberto (${balance.toFixed(2)})`,
       );
+    if (!dto.method)
+      throw new BadRequestException(
+        'Informe a forma de pagamento: dinheiro, Pix ou conta bancária',
+      );
+    const method = dto.method;
+    const destinationAccount = dto.destinationAccount?.trim() || undefined;
+    if (
+      (method === PaymentMethod.PIX || method === PaymentMethod.BANK_TRANSFER) &&
+      !destinationAccount
+    ) {
+      throw new BadRequestException(
+        'Informe a conta/chave destino para Pix ou transferência bancária',
+      );
+    }
     const paidAt = dto.paidAt ? new Date(dto.paidAt) : new Date();
     await this.prisma.payment.create({
       data: {
@@ -130,7 +144,8 @@ export class FinanceService {
         invoiceId: id,
         amount,
         status: PaymentStatus.COMPLETED,
-        method: dto.method ?? PaymentMethod.PIX,
+        method,
+        destinationAccount,
         paidAt,
         reference: dto.reference,
       },

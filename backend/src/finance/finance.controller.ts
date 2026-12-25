@@ -64,8 +64,12 @@ export class FinanceController {
   @Post(':id/pay')
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Mark receivable as settled (quitado)' })
-  markPaid(@TenantId() tenantId: string, @Param('id') id: string) {
-    return this.financeService.markPaid(tenantId, id);
+  markPaid(
+    @TenantId() tenantId: string,
+    @Param('id') id: string,
+    @Body() dto: Partial<RegisterPaymentDto>,
+  ) {
+    return this.financeService.markPaid(tenantId, id, dto);
   }
 
   @Post(':id/payments')
