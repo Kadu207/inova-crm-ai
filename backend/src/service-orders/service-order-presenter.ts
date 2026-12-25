@@ -1,4 +1,4 @@
-import { Prisma } from '../generated/prisma/client';
+import { Prisma, UserRole } from '../generated/prisma/client';
 import { Actor, canSeeMargin } from '../common/document-access';
 
 export const SERVICE_ORDER_INCLUDE = {
@@ -25,6 +25,10 @@ export function presentServiceOrder(
   actor: Actor | null,
 ): Record<string, unknown> {
   const { acceptanceTokenHash: _hash, totalCost, items, ...rest } = order;
+  // Spec 050: VIEWER lê a OS, mas sem fotos (nem as URLs).
+  if (actor?.role === UserRole.VIEWER) {
+    rest.photoUrls = [];
+  }
   const presentedItems = items.map((item) => {
     if (canSeeMargin(actor)) return item;
     const { unitCost: _unitCost, ...itemRest } = item;

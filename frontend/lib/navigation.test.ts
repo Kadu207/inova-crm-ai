@@ -105,6 +105,27 @@ describe('navigation RBAC (Spec 030)', () => {
     }
   });
 
+  it('spec 050 fail-closed: rota desconhecida é negada para todos os papéis', () => {
+    for (const role of ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'SALES', 'SUPPORT', 'VIEWER']) {
+      expect(canAccessPath('/rota-que-nao-existe', role)).toBe(false);
+      expect(canAccessPath('/configuracoes/segredos', role)).toBe(
+        canAccessPath('/configuracoes', role),
+      );
+    }
+  });
+
+  it('spec 050 fail-closed: item de nav sem roles é negado para todos', () => {
+    const item = { href: '/x', label: 'X', group: 'G', icon: 'home' as const };
+    for (const role of ['SUPER_ADMIN', 'ADMIN', 'SUPPORT', 'VIEWER']) {
+      expect(canAccessNavItem(item, role)).toBe(false);
+    }
+  });
+
+  it('spec 050: menu SLA alinhado ao backend (SALES lê SLA na API)', () => {
+    expect(canAccessPath('/sla', 'SALES')).toBe(true);
+    expect(canAccessPath('/sla', 'SUPPORT')).toBe(false);
+  });
+
   it('missing role denies access', () => {
     expect(filterNavItems(null)).toEqual([]);
     expect(canAccessPath('/', undefined)).toBe(false);

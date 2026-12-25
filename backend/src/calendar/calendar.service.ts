@@ -104,6 +104,9 @@ const PRIORITY_LABEL: Record<TaskPriority, string> = {
   URGENT: 'Urgente',
 };
 
+/** Spec 050: janela máxima da agenda para papéis restritos (tela usa 7 dias). */
+const RESTRICTED_AGENDA_WINDOW_MS = 31 * 24 * 60 * 60_000;
+
 export interface ListCalendarEventsFilters {
   assignedToId?: string;
   status?: CalendarEventStatus;
@@ -125,7 +128,29 @@ export class CalendarService {
     actor?: { sub: string; role: UserRole },
   ) {
     const { from, to } = this.parsePeriod(fromIso, toIso, filters);
-    const events = await this.queryEvents(tenantId, from, to, filters);
+    // Spec 050: SUPPORT/VIEWER não varrem a agenda inteira (contornava o
+    // bloqueio de exportação); janela máxima de 31 dias por consulta.
+    if (
+      (actor?.role === UserRole.SUPPORT || actor?.role === UserRole.VIEWER) &&
+      to.getTime() - from.getTime() > RESTRICTED_AGENDA_WINDOW_MS
+    ) {
+      throw new BadRequestException('Período máximo de 31 dias para este papel na agenda');
+    }
+    // Spec 050: técnico só lista os próprios atendimentos, mesmo pedindo
+    // outro responsável na query (mesmo padrão de tarefas/OS).
+    const scopedFilters =
+      actor?.role === UserRole.SUPPORT ? { ...filters, assignedToId: actor.sub } : filters;
+    const rawEvents = await this.queryEvents(tenantId, from, to, scopedFilters);
+    // Spec 050: VIEWER vê a grade, sem PII (endereço/notes/cliente) de
+    // evento atribuído a outro; o próprio evento mantém o detalhe.
+    const events =
+      actor?.role === UserRole.VIEWER
+        ? rawEvents.map((event) =>
+            event.assignedToId === actor.sub
+              ? event
+              : { ...event, address: null, notes: null, lead: null, conversation: null },
+          )
+        : rawEvents;
     const tasks = await this.prisma.task.findMany({
       where: {
         tenantId,
@@ -255,10 +280,16 @@ export class CalendarService {
     });
   }
 
-  /** Technicians selectable in the agenda UI (id/name/role only). */
-  async technicians(tenantId: string) {
+  /**
+   * Technicians selectable in the agenda UI (id/name/role only).
+   * Spec 050: SUPPORT recebe só o próprio registro, não a lista do tenant.
+   */
+  async technicians(tenantId: string, actor?: { sub: string; role: UserRole }) {
     return this.prisma.user.findMany({
-      where: { tenantId },
+      where: {
+        tenantId,
+        ...(actor?.role === UserRole.SUPPORT ? { id: actor.sub } : {}),
+      },
       select: { id: true, name: true, role: true },
       orderBy: { name: 'asc' },
     });

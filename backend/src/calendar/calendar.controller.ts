@@ -63,8 +63,8 @@ export class CalendarController {
   @Get('technicians')
   @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT, UserRole.VIEWER)
   @ApiOperation({ summary: 'Technicians selectable in the agenda (id, name, role)' })
-  technicians(@TenantId() tenantId: string) {
-    return this.calendar.technicians(tenantId);
+  technicians(@TenantId() tenantId: string, @CurrentUser() user: JwtPayload) {
+    return this.calendar.technicians(tenantId, user);
   }
 
   @Get('availability-config')

@@ -350,18 +350,22 @@ export class ServiceOrdersService {
     if (dto.arrivedAt && dto.leftAt && new Date(dto.leftAt) < new Date(dto.arrivedAt)) {
       throw new BadRequestException('Horário de saída não pode ser antes da chegada');
     }
+    // Spec 050: SUPPORT lança apontamento só em nome próprio; gestor/diretor
+    // podem registrar em nome do técnico (com validação de tenant).
+    const technicianId =
+      actor.role === UserRole.SUPPORT ? actor.sub : (dto.technicianId ?? actor.sub);
     const updated = await this.prisma.withTenant(tenantId, async (tx) => {
       await assertTenantLink(
         (args) => tx.user.findFirst(args),
         tenantId,
         'technicianId',
-        dto.technicianId,
+        technicianId,
       );
       await tx.serviceOrderEntry.create({
         data: {
           tenantId,
           serviceOrderId: id,
-          technicianId: dto.technicianId ?? actor.sub,
+          technicianId,
           entryDate: dto.entryDate ? new Date(dto.entryDate) : new Date(),
           arrivedAt: dto.arrivedAt ? new Date(dto.arrivedAt) : undefined,
           leftAt: dto.leftAt ? new Date(dto.leftAt) : undefined,

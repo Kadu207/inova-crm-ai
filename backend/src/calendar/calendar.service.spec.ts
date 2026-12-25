@@ -319,6 +319,95 @@ describe('CalendarService', () => {
     });
   });
 
+  describe('spec 050 — agenda SUPPORT/VIEWER: escopo, janela e PII', () => {
+    const support = { sub: 'tech-1', role: 'SUPPORT' } as never;
+    const viewer = { sub: 'viewer-1', role: 'VIEWER' } as never;
+    const eventRow = (assignedToId: string) => ({
+      id: `ev-${assignedToId}`,
+      title: 'Instalação',
+      assignedToId,
+      address: 'Rua A, 100',
+      notes: 'portão azul',
+      assignedTo: { id: assignedToId, name: 'Técnico' },
+      lead: { id: 'lead-1', title: 'Lead', contact: { id: 'c1', name: 'Ana', phone: '319999' } },
+      conversation: { id: 'conv-1', contact: { id: 'c1', name: 'Ana', phone: '319999' } },
+    });
+
+    it('SUPPORT só lista os próprios eventos, mesmo pedindo outro técnico', async () => {
+      await service.list(
+        'tenant-a',
+        '2026-12-21T00:00:00.000Z',
+        '2026-12-28T00:00:00.000Z',
+        { assignedToId: 'tech-2' },
+        support,
+      );
+      expect(prisma.calendarEvent.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ tenantId: 'tenant-a', assignedToId: 'tech-1' }),
+        }),
+      );
+      expect(prisma.task.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ assignedToId: 'tech-1' }),
+        }),
+      );
+    });
+
+    it('SUPPORT e VIEWER têm janela máxima de 31 dias na agenda', async () => {
+      for (const actor of [support, viewer]) {
+        await expect(
+          service.list(
+            'tenant-a',
+            '2026-01-01T00:00:00.000Z',
+            '2026-03-01T00:00:00.000Z',
+            {},
+            actor,
+          ),
+        ).rejects.toBeInstanceOf(BadRequestException);
+      }
+      expect(prisma.calendarEvent.findMany).not.toHaveBeenCalled();
+    });
+
+    it('VIEWER vê a grade sem PII de evento de outro; o dele mantém detalhe', async () => {
+      prisma.calendarEvent.findMany.mockResolvedValueOnce([
+        eventRow('tech-1'),
+        eventRow('viewer-1'),
+      ]);
+      const result = await service.list(
+        'tenant-a',
+        '2026-12-21T00:00:00.000Z',
+        '2026-12-28T00:00:00.000Z',
+        {},
+        viewer,
+      );
+      const [other, own] = result.events as Record<string, unknown>[];
+      expect(other).toMatchObject({ address: null, notes: null, lead: null, conversation: null });
+      expect(JSON.stringify(other)).not.toContain('319999');
+      expect(own).toMatchObject({ address: 'Rua A, 100', notes: 'portão azul' });
+    });
+
+    it('ADMIN mantém janela longa e detalhe completo', async () => {
+      prisma.calendarEvent.findMany.mockResolvedValueOnce([eventRow('tech-1')]);
+      const result = await service.list(
+        'tenant-a',
+        '2026-01-01T00:00:00.000Z',
+        '2026-06-01T00:00:00.000Z',
+        {},
+        { sub: 'admin-1', role: 'ADMIN' } as never,
+      );
+      expect((result.events[0] as Record<string, unknown>).address).toBe('Rua A, 100');
+    });
+
+    it('technicians: SUPPORT recebe só o próprio registro', async () => {
+      await service.technicians('tenant-a', support);
+      expect(prisma.user.findMany).toHaveBeenCalledWith({
+        where: { tenantId: 'tenant-a', id: 'tech-1' },
+        select: { id: true, name: true, role: true },
+        orderBy: { name: 'asc' },
+      });
+    });
+  });
+
   describe('availability config (phase 2)', () => {
     it('returns Carlos defaults when never configured', async () => {
       const config = await service.getAvailabilityConfig('tenant-a');

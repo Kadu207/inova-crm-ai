@@ -314,7 +314,9 @@ export class CreateServiceOrderEntryDto {
   @MaxLength(2000)
   notes?: string;
 
-  @ApiPropertyOptional({ description: 'Padrão: usuário logado' })
+  @ApiPropertyOptional({
+    description: 'Padrão: usuário logado. SUPPORT sempre grava em nome próprio (spec 050)',
+  })
   @IsOptional()
   @IsString()
   technicianId?: string;

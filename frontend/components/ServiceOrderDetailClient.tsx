@@ -98,6 +98,8 @@ export function ServiceOrderDetailClient() {
   const isDirector = role === 'ADMIN' || role === 'SUPER_ADMIN';
   const isCommercial = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'SALES'].includes(role);
   const canExecute = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'SUPPORT'].includes(role);
+  // Spec 050 (só apresentação; backend nega): VIEWER sem foto nem PDF da OS.
+  const canSeePhotosAndPdf = role !== 'VIEWER';
 
   const applyOrder = useCallback((data: ServiceOrder) => {
     setOrder(data);
@@ -353,9 +355,11 @@ export function ServiceOrderDetailClient() {
             <Link href="/ordens-servico" className="btn-ghost">
               Voltar
             </Link>
-            <button type="button" className="btn-ghost" onClick={() => void downloadPdf()}>
-              Baixar PDF
-            </button>
+            {canSeePhotosAndPdf ? (
+              <button type="button" className="btn-ghost" onClick={() => void downloadPdf()}>
+                Baixar PDF
+              </button>
+            ) : null}
             {order.proposal ? (
               <Link href={`/propostas/${order.proposal.id}`} className="btn-ghost">
                 Proposta {order.proposal.number ?? ''}
@@ -631,7 +635,9 @@ export function ServiceOrderDetailClient() {
             </>
           ) : null}
         </div>
-        {order.photoUrls.length === 0 ? (
+        {!canSeePhotosAndPdf ? (
+          <p className="text-sm text-smoke">Fotos não disponíveis para o papel somente leitura.</p>
+        ) : order.photoUrls.length === 0 ? (
           <p className="text-sm text-smoke">Nenhuma foto registrada ainda.</p>
         ) : (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
