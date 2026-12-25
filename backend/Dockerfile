@@ -40,6 +40,10 @@ RUN addgroup --system --gid 1001 nodejs && \
 # bcrypt_lib.node). npm rebuild bcrypt restaura so esse nativo; sharp vem
 # por dependencias opcionais e nao precisa de script. O smoke de require
 # faz o build falhar no CI se o binding sumir, nunca em producao.
+# Spec 058: com sharp 0.35 no backend e 0.34 na raiz (Next), o npm aninha
+# o do backend em backend/node_modules; na instalacao so-backend o da raiz
+# nao existe e require('sharp') da raiz falha. O smoke aponta o aninhado,
+# que e o que o runtime do backend resolve.
 COPY package.json package-lock.json ./
 COPY backend/package.json ./backend/package.json
 COPY frontend/package.json ./frontend/package.json
@@ -48,7 +52,7 @@ COPY packages/shared/package.json ./packages/shared/package.json
 RUN npm ci --workspace=@inova-crm/backend --include-workspace-root=false \
       --omit=dev --ignore-scripts --no-audit --no-fund \
     && npm rebuild bcrypt \
-    && node -e "require('bcrypt'); require('sharp'); console.log('SMOKE_NATIVE_OK')" \
+    && node -e "require('bcrypt'); require('./backend/node_modules/sharp'); console.log('SMOKE_NATIVE_OK')" \
     && npm cache clean --force
 
 # Spec 057: --ignore-scripts tambem pula o download dos engines do Prisma;
