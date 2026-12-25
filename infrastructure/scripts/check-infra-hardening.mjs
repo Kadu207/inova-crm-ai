@@ -33,6 +33,24 @@ for (const df of ['backend/Dockerfile', 'frontend/Dockerfile', 'workers/Dockerfi
   check(content.includes('package-lock.json'), `${df} nao copia package-lock.json`);
 }
 
+// Spec 055: runner com --ignore-scripts nao instala o binding nativo do
+// bcrypt (incidente 2026-12-25, API unhealthy em producao). Exige rebuild
+// explicito e smoke de require no build, para falhar no CI e nao no boot.
+const backendDf = read('backend/Dockerfile');
+if (backendDf.includes('--ignore-scripts')) {
+  check(backendDf.includes('npm rebuild bcrypt'),
+    'backend/Dockerfile com --ignore-scripts sem npm rebuild bcrypt (binding nativo ausente)');
+  check(backendDf.includes("require('bcrypt')") && backendDf.includes('SMOKE_NATIVE_OK'),
+    'backend/Dockerfile sem smoke de boot nativo (require bcrypt/sharp no build)');
+  // Spec 057: --ignore-scripts tambem pula o download dos engines do Prisma;
+  // migrate deploy em runtime nao escreve em /app/node_modules como nestjs
+  // (incidente 2026-12-25). Exige engines copiados do builder + smoke.
+  check(backendDf.includes('COPY --from=builder /app/node_modules/@prisma/engines'),
+    'backend/Dockerfile com --ignore-scripts sem copiar @prisma/engines do builder');
+  check(backendDf.includes('SMOKE_PRISMA_ENGINES_OK'),
+    'backend/Dockerfile sem smoke dos engines do Prisma no build');
+}
+
 for (const wf of ['build-images.yml', 'quality-gate.yml', 'gitleaks.yml']) {
   const content = read(`.github/workflows/${wf}`);
   for (const line of content.split('\n')) {
