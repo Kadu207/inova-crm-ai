@@ -113,6 +113,13 @@ export class FieldExecutionService {
       if (actor.role === UserRole.SALES || actor.role === UserRole.VIEWER) {
         throw new ForbiddenException('Sem acesso à agenda de campo');
       }
+      // Spec 050: técnico não varre a agenda de campo sem teto (tela: 7 dias).
+      if (
+        actor.role === UserRole.SUPPORT &&
+        to.getTime() - from.getTime() > 31 * 24 * 60 * 60_000
+      ) {
+        throw new BadRequestException('Período máximo de 31 dias para este papel na agenda');
+      }
       const events = await tx.calendarEvent.findMany({
         where: {
           tenantId,
@@ -157,7 +164,11 @@ export class FieldExecutionService {
             })
           : [];
       return {
-        event,
+        // Spec 050: VIEWER sem endereço/notes de atendimento de outro.
+        event:
+          restricted && event.assignedToId !== actor.id
+            ? { ...event, address: null, notes: null }
+            : event,
         execution: execution ? presentExecution(execution, restricted) : null,
         checklist,
         photos: photos.map((photo) => presentPhoto(eventId, photo)),

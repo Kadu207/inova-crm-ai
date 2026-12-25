@@ -58,8 +58,9 @@ export class ServiceOrdersController {
     return this.serviceOrdersService.findOne(tenantId, user, id);
   }
 
-  /** PDF do cliente gerado dos dados (layout v2, sem custo/margem). */
+  /** PDF do cliente gerado dos dados (layout v2, sem custo/margem). Spec 050: VIEWER não baixa PDF. */
   @Get(':id/pdf')
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
   async pdf(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload,
@@ -86,8 +87,9 @@ export class ServiceOrdersController {
     return this.serviceOrdersService.uploadPhoto(tenantId, user, id, file);
   }
 
-  /** Foto da OS: exige login e visibilidade da OS (técnico só a dele). */
+  /** Foto da OS: exige login e visibilidade da OS (técnico só a dele). Spec 050: VIEWER não lê foto. */
   @Get(':id/photos/:filename')
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPPORT)
   async photo(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload,

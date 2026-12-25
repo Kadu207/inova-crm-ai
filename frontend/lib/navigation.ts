@@ -29,7 +29,7 @@ export type NavItem = {
   /** Lucide-like icon key for rail / bottom nav */
   icon: NavIconKey;
   /**
-   * Papéis que veem o item. Omitido = todos autenticados.
+   * Papéis que veem o item. Omitido = ninguém (fail-closed, spec 050).
    * Spec 030 — alinhar aos `@Roles` da API.
    */
   roles?: UserRole[];
@@ -85,7 +85,7 @@ export const NAV_ITEMS: NavItem[] = [
     label: 'SLA e protocolos',
     group: 'Operação',
     icon: 'check',
-    roles: ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'VIEWER'],
+    roles: ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'SALES', 'VIEWER'],
   },
   { href: '/tarefas', label: 'Tarefas', group: 'Operação', icon: 'check', roles: ALL_ROLES },
   { href: '/produtos', label: 'Produtos', group: 'Catálogo', icon: 'box', roles: CRM_ROLES },
@@ -197,8 +197,9 @@ export function normalizeRole(role: string | null | undefined): UserRole | null 
 export function canAccessNavItem(item: NavItem, role: string | null | undefined): boolean {
   const normalized = normalizeRole(role);
   if (!normalized) return false;
-  const allowed = item.roles ?? ALL_ROLES;
-  return allowed.includes(normalized);
+  // Spec 050 fail-closed: item sem roles não é liberado para ninguém.
+  if (!item.roles) return false;
+  return item.roles.includes(normalized);
 }
 
 export function filterNavItems(role: string | null | undefined): NavItem[] {
@@ -211,7 +212,7 @@ export function navGroupsForRole(role: string | null | undefined): string[] {
 
 /**
  * Resolve o item de nav mais específico que cobre o pathname
- * (ex.: `/leads/abc` → `/leads`). Sem match → rota livre (só auth).
+ * (ex.: `/leads/abc` → `/leads`). Sem match → rota desconhecida.
  */
 export function findNavItemForPath(pathname: string): NavItem | undefined {
   const sorted = [...NAV_ITEMS].sort((a, b) => b.href.length - a.href.length);
@@ -241,7 +242,9 @@ export function canAccessPath(
     return canAccessPath('/app-tecnico', role);
   }
   const item = findNavItemForPath(pathname);
-  if (!item) return Boolean(normalizeRole(role));
+  // Spec 050 fail-closed (só apresentação; backend decide): rota sem item
+  // de nav conhecido é negada para todos, não liberada para autenticado.
+  if (!item) return false;
   return canAccessNavItem(item, role);
 }
 

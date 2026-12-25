@@ -49,7 +49,7 @@ export const ROLE_PERMISSIONS = [
     label: 'Técnico (app do técnico)',
     permissions: [
       permission('App do técnico: próprios atendimentos, foto e assinatura', true),
-      permission('Agenda: somente visualizar', true),
+      permission('Agenda: somente visualizar os próprios atendimentos', true),
       permission('Agenda: criar, editar, mudar status ou exportar', false),
       permission('Leads, funil, empresas, contatos e conversas', false),
       permission('Ordens de serviço: visualizar e concluir as dele', true),
@@ -64,8 +64,9 @@ export const ROLE_PERMISSIONS = [
     role: UserRole.VIEWER,
     label: 'Somente leitura',
     permissions: [
-      permission('Agenda: somente visualizar', true),
+      permission('Agenda: somente visualizar, sem dados de cliente de outro', true),
       permission('Agenda: criar, editar ou mudar status', false),
+      permission('Ordens de serviço: visualizar, sem foto nem PDF', true),
       permission('Usuários e permissões', false),
       permission('Financeiro e cobrança', false),
     ],

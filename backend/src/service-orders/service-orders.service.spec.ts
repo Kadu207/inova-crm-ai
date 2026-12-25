@@ -203,6 +203,41 @@ describe('OS — técnico executa sem margem e sem alterar valor', () => {
       ForbiddenException,
     );
   });
+
+  it('spec 050: addEntry do SUPPORT força o próprio técnico, ignorando dto.technicianId', async () => {
+    const { orders } = makeServices();
+    const order = await manualOrder(orders);
+    const withEntry = await orders.addEntry(TENANT, tecnico, order.id as string, {
+      technicianId: 'tech-2',
+      notes: 'tentando lançar em nome de outro',
+    });
+    const entries = withEntry.entries as Record<string, unknown>[];
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.technicianId).toBe('tech-1');
+  });
+
+  it('spec 050: gestor pode registrar apontamento em nome do técnico', async () => {
+    const { orders } = makeServices();
+    const order = await manualOrder(orders);
+    const withEntry = await orders.addEntry(TENANT, gestor, order.id as string, {
+      technicianId: 'tech-1',
+      notes: 'relato em papel conferido',
+    });
+    const entries = withEntry.entries as Record<string, unknown>[];
+    expect(entries[0]?.technicianId).toBe('tech-1');
+  });
+
+  it('spec 050: VIEWER lê a OS sem photoUrls; técnico mantém as fotos da dele', async () => {
+    const { orders } = makeServices();
+    const order = await manualOrder(orders);
+    await orders.updateExecution(TENANT, tecnico, order.id as string, {
+      photoUrls: ['/service-orders/x/photos/foto.jpg'],
+    });
+    const viewerSeen = await orders.findOne(TENANT, leitura, order.id as string);
+    expect(viewerSeen.photoUrls).toEqual([]);
+    const techSeen = await orders.findOne(TENANT, tecnico, order.id as string);
+    expect(techSeen.photoUrls).toEqual(['/service-orders/x/photos/foto.jpg']);
+  });
 });
 
 describe('OS — valor aprovado travado e aceite do cliente', () => {
