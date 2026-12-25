@@ -8,7 +8,7 @@ import {
   Min,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { InvoiceStatus } from '../../generated/prisma/client';
+import { InvoiceStatus, PaymentMethod } from '../../generated/prisma/client';
 
 export class CreateInvoiceDto {
   @ApiProperty()
@@ -80,4 +80,20 @@ export class ApproveInvoiceDto {
   @IsOptional()
   @IsString()
   notes?: string;
+}
+
+export class RegisterPaymentDto {
+  @ApiProperty() @IsNumber() @Min(0.01) amount!: number;
+  @ApiPropertyOptional({ enum: PaymentMethod })
+  @IsOptional()
+  @IsEnum(PaymentMethod)
+  method?: PaymentMethod;
+  @ApiPropertyOptional() @IsOptional() @IsDateString() paidAt?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() reference?: string;
+  @ApiPropertyOptional({
+    description: 'Conta/chave destino (obrigatoria para Pix e transferencia)',
+  })
+  @IsOptional()
+  @IsString()
+  destinationAccount?: string;
 }
