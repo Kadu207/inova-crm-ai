@@ -13,8 +13,9 @@ WORKDIR /app
 ARG NEXT_PUBLIC_API_URL=http://127.0.0.1:9401
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 ENV NEXT_TELEMETRY_DISABLED=1
+# npm ci de workspace hoista tudo para /app/node_modules; nao existe
+# /app/frontend/node_modules (provado localmente; COPY dele quebrava o build).
 COPY --from=deps /app/node_modules ./node_modules
-COPY --from=deps /app/frontend/node_modules ./frontend/node_modules
 COPY package.json package-lock.json ./
 COPY frontend ./frontend
 WORKDIR /app/frontend
