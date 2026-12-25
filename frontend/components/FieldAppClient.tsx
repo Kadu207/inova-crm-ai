@@ -81,6 +81,11 @@ export function FieldAppClient() {
   const isManager = isFieldManager(role);
   const canExecute = canExecuteField(role);
   const [layout, setLayout] = useState<FieldLayout>(() => defaultLayoutForRole(role));
+  // Spec 053: btn-ghost é claro (tema grafite); no layout A o texto sumia.
+  const ghostButton =
+    layout === 'A'
+      ? 'inline-flex min-h-11 items-center justify-center rounded-md border border-black/25 bg-transparent px-4 py-2.5 text-sm font-medium text-[#1b1b1d] transition-colors hover:border-[#fb640a] hover:text-[#c24e00] sm:min-h-0 sm:py-2'
+      : 'btn-ghost';
   const [appointments, setAppointments] = useState<FieldAppointment[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<ExecutionDetail | null>(null);
@@ -639,7 +644,7 @@ export function FieldAppClient() {
             placeholder={'Um item por linha\nEx.: Testar com o cliente'}
             className="w-full rounded-lg border border-line bg-transparent p-3 text-sm"
           />
-          <button type="button" className="btn-ghost" onClick={() => void defineChecklist()}>
+          <button type="button" className={ghostButton} onClick={() => void defineChecklist()}>
             Salvar checklist
           </button>
         </div>
@@ -696,7 +701,7 @@ export function FieldAppClient() {
                   key={kind}
                   type="button"
                   onClick={() => setPhotoKind(kind)}
-                  className={photoKind === kind ? 'btn-primary' : 'btn-ghost'}
+                  className={photoKind === kind ? 'btn-primary' : ghostButton}
                 >
                   {photoKindLabel(kind)}
                 </button>
@@ -792,7 +797,7 @@ export function FieldAppClient() {
                   type="button"
                   disabled={busy || !hasDrawn}
                   onClick={clearSignature}
-                  className="btn-ghost min-h-12"
+                  className={`${ghostButton} min-h-12`}
                 >
                   Limpar
                 </button>
@@ -824,7 +829,7 @@ export function FieldAppClient() {
                   (action === 'NOT_DONE' && !reason.trim())
                 }
                 onClick={() => void transition(action)}
-                className={action === 'NOT_DONE' ? 'btn-ghost' : 'btn-primary'}
+                className={action === 'NOT_DONE' ? ghostButton : 'btn-primary'}
               >
                 {ACTION_LABEL[action] ?? action}
               </button>
@@ -843,10 +848,10 @@ export function FieldAppClient() {
         <div className="space-y-2 border-t border-line pt-4">
           <h3 className="font-semibold">Link do cliente</h3>
           <div className="flex flex-wrap gap-3">
-            <button type="button" className="btn-ghost" onClick={() => void generateClientLink()}>
+            <button type="button" className={ghostButton} onClick={() => void generateClientLink()}>
               Gerar link de acompanhamento
             </button>
-            <button type="button" className="btn-ghost" onClick={() => void revokeClientLink()}>
+            <button type="button" className={ghostButton} onClick={() => void revokeClientLink()}>
               Revogar links
             </button>
           </div>
@@ -879,7 +884,7 @@ export function FieldAppClient() {
             key={option}
             type="button"
             onClick={() => setLayout(option)}
-            className={layout === option ? 'btn-primary' : 'btn-ghost'}
+            className={layout === option ? 'btn-primary' : ghostButton}
           >
             Layout {option}
           </button>
