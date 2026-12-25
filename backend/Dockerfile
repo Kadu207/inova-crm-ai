@@ -35,6 +35,11 @@ RUN addgroup --system --gid 1001 nodejs && \
 # Runtime deps reproduziveis do lockfile, sem devDependencies (spec 052).
 # --ignore-scripts: client Prisma ja compilado em dist/; migrate usa a CLI
 # (dependencia de runtime) com o schema copiado abaixo.
+# Spec 055: --ignore-scripts tambem pula o install do bcrypt, que baixa o
+# binding nativo (incidente 2026-12-25: API unhealthy, MODULE_NOT_FOUND
+# bcrypt_lib.node). npm rebuild bcrypt restaura so esse nativo; sharp vem
+# por dependencias opcionais e nao precisa de script. O smoke de require
+# faz o build falhar no CI se o binding sumir, nunca em producao.
 COPY package.json package-lock.json ./
 COPY backend/package.json ./backend/package.json
 COPY frontend/package.json ./frontend/package.json
@@ -42,6 +47,8 @@ COPY workers/package.json ./workers/package.json
 COPY packages/shared/package.json ./packages/shared/package.json
 RUN npm ci --workspace=@inova-crm/backend --include-workspace-root=false \
       --omit=dev --ignore-scripts --no-audit --no-fund \
+    && npm rebuild bcrypt \
+    && node -e "require('bcrypt'); require('sharp'); console.log('SMOKE_NATIVE_OK')" \
     && npm cache clean --force
 
 COPY --from=builder /app/backend/dist ./backend/dist
