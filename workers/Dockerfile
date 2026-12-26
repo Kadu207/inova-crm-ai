@@ -1,5 +1,5 @@
 # Build context: raiz do repo (spec 052 — npm ci com package-lock.json commitado)
-FROM node:24-alpine AS builder
+FROM node:26-alpine AS builder
 
 WORKDIR /app
 
@@ -15,7 +15,7 @@ COPY workers/src ./workers/src
 WORKDIR /app/workers
 RUN npm run build
 
-FROM node:24-alpine AS runner
+FROM node:26-alpine AS runner
 
 WORKDIR /app
 
