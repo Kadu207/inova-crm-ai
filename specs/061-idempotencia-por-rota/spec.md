@@ -1,0 +1,593 @@
+# Spec 061 — Idempotência por rota: matriz, chave por tentativa e efeitos externos
+
+Decisão de Carlos (2026-12-26): idempotência aprovada em spec com matriz por
+rota. Esta spec **não implementa código**: define a política, inventaria as
+230 rotas HTTP da API na main `1abfbb576531` (37 controllers) mais as
+operações não-HTTP críticas, classifica cada uma e ordena a implementação em
+fatias por risco. A spec 060 (class-validator) é outra frente e não é tocada.
+Base reconferida ao versionar: main `d02d880d6dc8` (merge do PR #75) difere
+de `1abfbb576531` só em `backend/package.json`, `package-lock.json`,
+`backend/Dockerfile` e `specs/060-class-validator-hoist/spec.md` — nenhuma
+rota ou controller mudou, matriz válida sem alteração de classificação.
+
+## Regra permanente (vale para todos os projetos)
+
+Toda operação que pode ser repetida por retry, clique duplo, rede instável,
+fila offline ou reexecução de bloco termina no mesmo estado, sem duplicar
+efeito financeiro, OS, agendamento ou notificação. Criação intencional nova
+continua criando registro novo: a proteção é a **chave de idempotência por
+tentativa**, não o bloqueio da ação. Backend é a única fonte da regra; o
+frontend só gera a chave junto da intenção e a repete no retry.
+
+## Classes
+
+- **A — idempotente provada hoje:** leitura, substituição absoluta,
+  máquina de estados com guarda, unique constraint ou chave já existente.
+  Evidência citada na matriz; onde a prova é só por construção (GET/PATCH),
+  o teste de repetição da fatia correspondente confirma.
+- **B — deve ser idempotente e não está provada:** transição/efeito que hoje
+  pode duplicar ou republicar em retry/clique duplo/corrida.
+- **C — criação com chave por tentativa:** `Idempotency-Key` obrigatória,
+  escopo `tenant + ator + operation_id + chave`, fingerprint do payload,
+  replay da resposta sem reexecutar.
+- **D — ação nova por desenho:** repetir intencionalmente executa de novo
+  (login, nova mensagem, reenvio de cobrança, exportação). Só se impede a
+  duplicidade acidental da mesma tentativa quando indicado.
+- **E — append-only/auditoria:** cada fato entra uma vez
+  (`client_mutation_id` unique no próprio registro); correção é novo
+  lançamento referenciando o anterior, nunca replay nem update do histórico.
+
+Contagem HTTP: A=148 · B=51 · C=28 · D=3 ·
+E=0 nas rotas (auditoria é efeito interno, classe E na seção não-HTTP).
+Total 230 rotas. Prefixo global `/api/v1` omitido na matriz
+(`/health` fora do prefixo).
+
+## Achados que mandam no desenho (evidência na main)
+
+1. **Financeiro duplica hoje.** `POST /invoices/:id/payments`
+   (`finance.service.ts:registerPayment`) cria `Payment` sem chave e sem
+   transação: pagamento parcial repetido duplica se couber no saldo, e duas
+   requisições simultâneas passam no check de saldo e gravam as duas.
+   `markPaid` barra a segunda vez sequencial (saldo <= 0), mas não a corrida.
+   `reopen` republica evento na repetição; `charge` e
+   `receivables/alerts/run` geram evento/alerta Telegram a cada execução,
+   sem marcador de envio.
+2. **Não existe `Idempotency-Key` HTTP** em nenhuma rota. O que existe:
+   claim Redis de worker (`platform/idempotency` + `redis.service.ts`,
+   `SET NX` TTL 7 dias, escopo tenant+chave, sem fingerprint/estado/resposta
+   e com `tenantId` vindo do corpo — corrigir na fatia 0), `FieldSyncOperation`
+   com `unique(tenant,idempotencyKey)` + `payloadHash` + resultado gravado
+   (modelo a seguir), e outbox com `unique(tenant,idempotencyKey)` mas chave
+   **aleatória a cada publish** — não deduplica retry do chamador.
+3. **Dedup boa onde o provedor dá ID:** conversa/mensagem Chatwoot
+   (`unique(tenant,chatwootId)`, `unique(tenant,chatwootMessageId)`),
+   calendário externo (`unique(tenant,provider,externalId)`), conversão
+   proposta→OS (`unique(proposalId)`, devolve a OS existente), lembretes de
+   rota (`unique(tenant,calendarEventId,userId,leadMinutes,eventStartsAt)`),
+   SLA (`unique(tenant,protocol)`, `unique(tenant,dayKey)`).
+4. **Público e legado:** booking público deduplica sequencial por
+   WhatsApp/slot, mas concorrente duplica contato+lead+evento+Telegram
+   (sem unique/lock); webhook legado `/webhooks/chatwoot` cria lead a cada
+   retry; bulk import duplica todas as linhas em retry; run de agente de IA
+   duplica sugestão/custo. Padrão recorrente: check-then-act fora de lock
+   segura repetição sequencial e falha na concorrente — update condicional
+   (`where` com status/token esperado) é exigência das transições.
+
+## Desenho backend (obrigatório nas fatias)
+
+- Tabela `idempotency_records` nasce com RLS `ENABLE`+`FORCE` e política de
+  isolamento por tenant **na mesma migration**, grants mínimos ao papel da
+  API, teste de acesso negado entre tenants e sem contexto de tenant.
+  Colunas: `tenant_id`, `actor_type` (`user|public|platform|token`),
+  `actor_id`/`actor_scope_hash`, `operation_id` estável da matriz (não URL
+  crua), `idempotency_key`, `request_fingerprint` (HMAC canonicalizado com
+  pepper; IDs do path entram no fingerprint), `state`
+  (`in_progress|completed|failed`), `owner_token` (fencing),
+  `attempt_count`, `response_status`, `resource_type`, `resource_id`,
+  `response_snapshot` (exceção justificada, cifrado no envelope existente),
+  `lease_expires_at`, `expires_at`, `completed_at`.
+  Unique composto `(tenant_id, actor_type, actor, operation_id, chave)`:
+  chave igual em outro tenant/ator é independente, sem oráculo de existência.
+- **Claim + domínio + outbox na mesma transação Postgres.** Interceptor que
+  grava chave, executa e depois grava resposta tem janela de duplicidade em
+  crash/timeout e não é aceito. Handler que não cabe numa transação é saga
+  com estados declarados por rota, não classe C pura.
+- Concorrência arbitrada pelo `INSERT` unique (nunca check-then-insert);
+  perdedor lê o vencedor: `completed` → replay; `in_progress` → `409` +
+  `Retry-After`. Mesma chave com fingerprint divergente → `422`, sem executar.
+- Replay passa pelos guards **atuais** (papel, tenant, usuário ativo);
+  recurso expurgado por LGPD → `410` sem corpo. Resposta reconstruída relendo
+  o recurso por padrão; snapshot só onde reconstruir é impossível, com TTL
+  curto, cifrado e dentro do expurgo. Nunca gravar resposta com segredo/token.
+  Header `Idempotency-Replayed: true` no replay.
+- Erros: 4xx determinístico pode ser gravado/replayado ou liberar a chave —
+  escolha declarada por rota; 5xx com rollback → retryável; 5xx após commit
+  → registro já `completed` na transação, retry replaya o sucesso. Nunca
+  gravar 500 como `completed` nem apagar chave com efeito possivelmente
+  commitado.
+- TTL: 7 dias rotas autenticadas (fila offline do slatec atravessa fim de
+  semana), 24–48h público; lease de `in_progress` 2–5 min com fencing —
+  dono zumbi que conclui após takeover é rejeitado pelo `owner_token`.
+- Chave do cliente é entrada não confiável: formato/entropia validados
+  (UUIDv4/128 bits), nunca usada para autorização/tenant/identidade.
+  Classe C sem chave → `400` fail-closed. No frontend a chave nasce com a
+  intenção (abrir formulário/montar tentativa), persiste no rascunho/fila e
+  só troca com intenção nova; gerar no clique derrota a proteção.
+- Público sem ator: escopo `tenant resolvido no servidor + superfície +
+  chave`, TTL curto, rate-limit, resposta de replay genérica sem PII de
+  terceiro, nunca IP como identidade. Aceite de proposta/OS: ator é o hash
+  do token de aceite; token revogado/expirado não replaya sucesso antigo.
+- **Efeitos externos** (Telegram/WhatsApp/e-mail/PIX/webhook de saída) nascem
+  de linha de outbox na transação de domínio, com `event_id` determinístico
+  derivado do fato (corrigir o publish aleatório) e ledger de envio por
+  destino (`pending|sent|unknown|failed`). Timeout ambíguo = `unknown`, sem
+  reenvio automático de cobrança/WhatsApp: reconciliação/alerta. PIX com
+  `txid` determinístico do recebível. Webhook de saída repete o mesmo
+  `event_id` assinado para o receptor deduplicar.
+- Webhook de entrada é dedup própria: `unique(tenant, provedor, event_id)`
+  + HMAC + janela anti-replay; quando o provedor troca o `event_id` no
+  retry, dedup pelo fato de domínio (`externalId`). Não reusar a tabela HTTP.
+- Transições de estado são idempotentes por máquina de estados +
+  pré-condição/versão (segunda chamada devolve estado atual ou `409`), não
+  por replay de snapshot. `DELETE` repetido: `204`/`404` consistente.
+
+## Matriz por rota (HTTP)
+
+Papéis resumidos do controller; regra e permissão continuam só no backend.
+
+### `address-lookup/address-lookup.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /address-lookup/cep/:cep | ...COMMERCIAL | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+
+### `ai-agents/ai-agents.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /ai/agents | ...AGENT_ROLES | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /ai/agents/runs | ...AGENT_ROLES | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /ai/agents/:agentId/run | ...AGENT_ROLES | C | execução de agente cria run/sugestão | clique duplo duplica run |
+| POST /ai/agents/runs/:id/approve | ...AGENT_ROLES | B | aprova sugestão e pode aplicar efeito | máquina de estados a provar |
+| POST /ai/agents/runs/:id/reject | ...AGENT_ROLES | B | rejeita sugestão | idem |
+
+### `ai-toolbelt/ai-toolbelt.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| POST /ai/leads/:id/qualify | ADMIN, MANAGER, SALES | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| POST /ai/suggest-next-step | ...ASSIST_ROLES | A | consulta/computação sem efeito durável conhecido | provar que não persiste; se persistir vira C |
+| POST /ai/conversations/:id/summarize | ...ASSIST_ROLES | A | consulta/computação sem efeito durável conhecido | provar que não persiste; se persistir vira C |
+| POST /ai/conversations/:id/suggest-reply | ...ASSIST_ROLES | A | consulta/computação sem efeito durável conhecido | provar que não persiste; se persistir vira C |
+| POST /ai/conversations/:id/assist-async | ...ASSIST_ROLES | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| GET /ai/suggestions | ...ASSIST_ROLES | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+
+### `audit/audit.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /audit | ADMIN, MANAGER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /audit/summary | ADMIN, MANAGER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+
+### `auth/auth.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| POST /auth/register | público | C | cria tenant/usuário | unique slug/email barra duplicado |
+| POST /auth/login | público | D | login cria sessão; tentativa nova por desenho | rate-limit/lockout já existem |
+| POST /auth/refresh | SUPER_ADMIN, ADMIN, MANAGER, SALES, SUPPORT, VIEWER | B | rotação refresh; replay deve revogar família | tokenHash unique; provar replay |
+| POST /auth/logout | SUPER_ADMIN, ADMIN, MANAGER, SALES, SUPPORT, VIEWER | A | revoga sessão; repetir no-op/401 | revogação idempotente |
+| POST /auth/change-password | SUPER_ADMIN, ADMIN, MANAGER, SALES, SUPPORT, VIEWER | D | troca senha e derruba sessões; ação nova | exige senha atual |
+| GET /auth/me | autenticado | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+
+### `billing/billing.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /payments | ADMIN, MANAGER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /payments/:id | ADMIN, MANAGER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /payments | ADMIN | C | cria pagamento avulso | billing create sem chave |
+| PATCH /payments/:id | ADMIN | A | atualização de campos com valores absolutos | mesmo payload = mesmo estado; atenção a incrementos/append no service |
+
+### `blueprint/blueprint.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /pipelines/:pipelineId/blueprint/transitions | ADMIN, MANAGER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /pipelines/:pipelineId/blueprint/transitions | ADMIN | C | criação de registro novo | chave de idempotência por tentativa |
+| PATCH /pipelines/:pipelineId/blueprint/transitions/:transitionId | ADMIN | A | atualização de campos com valores absolutos | mesmo payload = mesmo estado; atenção a incrementos/append no service |
+| DELETE /pipelines/:pipelineId/blueprint/transitions/:transitionId | ADMIN | A | remoção/soft-delete; 2ª vez 404 ou no-op | efeito idempotente; resposta pode diferir |
+
+### `bulk/bulk.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /bulk/jobs | ADMIN, MANAGER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /bulk/jobs/:id | ADMIN, MANAGER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /bulk/jobs/:id/download | ADMIN, MANAGER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /bulk/export | ADMIN, MANAGER | D | exportação gera job/arquivo novo por tentativa | impedir clique duplo com chave curta |
+| POST /bulk/import | ADMIN, MANAGER | B | importação em massa; retry duplica registros | alvo job id+hash arquivo+upsert |
+
+### `calendar/calendar.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /calendar/events | ADMIN, MANAGER, SALES, SUPPORT, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /calendar/events/export.csv | ADMIN, MANAGER, SALES | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /calendar/technicians | ADMIN, MANAGER, SALES, SUPPORT, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /calendar/availability-config | ADMIN, MANAGER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| PUT /calendar/availability-config | ADMIN, MANAGER | A | substituição absoluta de configuração | mesmo payload = mesmo estado; auditoria E |
+| GET /calendar/public/availability | público | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /calendar/public/booking-requests | público | C | solicitação pública cria lead+evento+Telegram | dedup sequencial por WhatsApp/slot existe; concorrente duplica contato+lead+evento+Telegram (sem unique/lock) |
+| POST /calendar/events | ADMIN, MANAGER, SALES | C | criação de registro novo | chave de idempotência por tentativa |
+| PATCH /calendar/events/:id | ADMIN, MANAGER, SALES | A | atualização de campos com valores absolutos | mesmo payload = mesmo estado; atenção a incrementos/append no service |
+| POST /calendar/events/:id/confirm | ADMIN, MANAGER, SALES | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| POST /calendar/events/:id/reject | ADMIN, MANAGER, SALES | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| DELETE /calendar/events/:id | ADMIN, MANAGER, SALES | A | remoção/soft-delete; 2ª vez 404 ou no-op | efeito idempotente; resposta pode diferir |
+| GET /calendar/connect/:provider | ADMIN, MANAGER, SALES | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /calendar/oauth/exchange | ADMIN, MANAGER, SALES | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| POST /calendar/sync | ADMIN, MANAGER, SALES | B | sync calendário externo; retry deve convergir | unique(tenant,provider,externalId) |
+
+### `calendar/field-execution.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /calendar/field/appointments | SUPER_ADMIN, ADMIN, MANAGER, SUPPORT | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /calendar/events/:id/field | SUPER_ADMIN, ADMIN, MANAGER, SUPPORT, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /calendar/events/:id/field/transition | SUPER_ADMIN, ADMIN, SUPPORT | A | transição de campo com replay | FieldSyncOperation unique(tenant,idempotencyKey)+payloadHash |
+| POST /calendar/events/:id/field/checklist | SUPER_ADMIN, ADMIN, MANAGER | A | checklist de campo com replay | idem FieldSyncOperation |
+| PATCH /calendar/events/:id/field/checklist/:itemId | SUPER_ADMIN, ADMIN, SUPPORT | A | atualização de campos com valores absolutos | mesmo payload = mesmo estado; atenção a incrementos/append no service |
+| POST /calendar/events/:id/field/photos | SUPER_ADMIN, ADMIN, SUPPORT | A | registra foto por storageKey; retorna existente | unique(tenant,storageKey) field-execution addPhoto |
+| POST /calendar/events/:id/field/signature | SUPER_ADMIN, ADMIN, SUPPORT | B | assinatura set absoluto; upload gera objeto novo | setSignature absoluto; upload sem dedup |
+| POST /calendar/events/:id/field/photos/upload | SUPER_ADMIN, ADMIN, SUPPORT | B | upload foto MinIO; retry duplica objeto | unique(tenant,storageKey) só se mesma chave |
+| GET /calendar/events/:id/field/photos/:photoId | SUPER_ADMIN, ADMIN, MANAGER, SUPPORT | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /calendar/events/:id/field/signature/upload | SUPER_ADMIN, ADMIN, SUPPORT | B | upload assinatura; retry duplica/sobrescreve | alvo chave |
+| GET /calendar/events/:id/field/signature | SUPER_ADMIN, ADMIN, MANAGER, SUPPORT | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /calendar/events/:id/field/client-link | SUPER_ADMIN, ADMIN, MANAGER | C | criação de registro novo | chave de idempotência por tentativa |
+| DELETE /calendar/events/:id/field/client-link | SUPER_ADMIN, ADMIN, MANAGER | A | remoção/soft-delete; 2ª vez 404 ou no-op | efeito idempotente; resposta pode diferir |
+| GET /calendar/public/field/:token | público | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+
+### `calendar/field-route-reminders.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /calendar/field/route | SUPER_ADMIN, ADMIN, MANAGER, SUPPORT | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /calendar/field/reminders/configs | SUPER_ADMIN, ADMIN, MANAGER, SUPPORT | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| PUT /calendar/field/reminders/configs/:userId | SUPER_ADMIN, ADMIN, MANAGER | A | substituição absoluta de configuração | mesmo payload = mesmo estado; auditoria E |
+| GET /calendar/field/reminders/deliveries | SUPER_ADMIN, ADMIN, MANAGER, SUPPORT | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+
+### `companies/companies.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /companies | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /companies/:id/contacts | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /companies/:id/leads | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /companies/:id | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /companies | ADMIN, MANAGER, SALES | C | criação de registro novo | chave de idempotência por tentativa |
+| PATCH /companies/:id | ADMIN, MANAGER, SALES | A | atualização de campos com valores absolutos | mesmo payload = mesmo estado; atenção a incrementos/append no service |
+| DELETE /companies/:id | ADMIN, MANAGER, SALES | A | remoção/soft-delete; 2ª vez 404 ou no-op | efeito idempotente; resposta pode diferir |
+
+### `config/config.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /config | ADMIN | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /config/:key | ADMIN | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| PUT /config | ADMIN | A | substituição absoluta de configuração | mesmo payload = mesmo estado; auditoria E |
+
+### `contacts/contacts.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /contacts | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /contacts/search | ADMIN, MANAGER, SALES, VIEWER | A | consulta/computação sem efeito durável conhecido | provar que não persiste; se persistir vira C |
+| GET /contacts/:id/leads | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /contacts/:id/opportunities | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /contacts/:id/conversations | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /contacts/:id | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /contacts | ADMIN, MANAGER, SALES | C | criação de registro novo | chave de idempotência por tentativa |
+| PATCH /contacts/:id | ADMIN, MANAGER, SALES | A | atualização de campos com valores absolutos | mesmo payload = mesmo estado; atenção a incrementos/append no service |
+| DELETE /contacts/:id | ADMIN, MANAGER, SALES | A | remoção/soft-delete; 2ª vez 404 ou no-op | efeito idempotente; resposta pode diferir |
+
+### `contracts/contracts.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /contracts | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /contracts/:id | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /contracts | ADMIN, MANAGER, SALES | C | criação de registro novo | chave de idempotência por tentativa |
+| PATCH /contracts/:id | ADMIN, MANAGER, SALES | A | atualização de campos com valores absolutos | mesmo payload = mesmo estado; atenção a incrementos/append no service |
+
+### `conversations/conversations.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /conversations | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /conversations/sync-health | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /conversations/backfill | ADMIN, MANAGER | B | backfill; retry pode duplicar mensagem | unique chatwootMessageId mitiga |
+| POST /conversations/sync | ADMIN, MANAGER, SALES | B | sync conversas; retry deve convergir | upsert por chatwootId; provar |
+| GET /conversations/:id | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /conversations | ADMIN, MANAGER, SALES | C | criação de registro novo | chave de idempotência por tentativa |
+| PATCH /conversations/:id | ADMIN, MANAGER, SALES | A | atualização de campos com valores absolutos | mesmo payload = mesmo estado; atenção a incrementos/append no service |
+
+### `coql/coql.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| POST /coql/query | ADMIN | A | consulta somente leitura | sem efeito durável |
+
+### `custom-fields/custom-fields.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /custom-fields | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /custom-fields/:id | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /custom-fields | ADMIN, MANAGER | C | criação de registro novo | chave de idempotência por tentativa |
+| PATCH /custom-fields/:id | ADMIN, MANAGER | A | atualização de campos com valores absolutos | mesmo payload = mesmo estado; atenção a incrementos/append no service |
+| DELETE /custom-fields/:id | ADMIN, MANAGER | A | remoção/soft-delete; 2ª vez 404 ou no-op | efeito idempotente; resposta pode diferir |
+
+### `dashboard/dashboard.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /dashboard/summary | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /dashboard/activity | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+
+### `finance/finance.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /invoices | ADMIN, MANAGER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /invoices/receivables/summary | ADMIN, MANAGER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /invoices/receivables/alerts/run | ADMIN, MANAGER | B | alertas Telegram + eventos a cada execução | runReceivableAlerts sem marcador de envio |
+| GET /invoices/:id | ADMIN, MANAGER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /invoices | ADMIN, MANAGER | C | criação de registro novo | chave de idempotência por tentativa |
+| PATCH /invoices/:id | ADMIN, MANAGER | A | atualização de campos com valores absolutos | mesmo payload = mesmo estado; atenção a incrementos/append no service |
+| POST /invoices/:id/approve | ADMIN, MANAGER | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| POST /invoices/:id/pay | ADMIN | B | quita saldo; 2ª vez barra saldo<=0, mas corrida pode duplicar | markPaid balance check; alvo chave+transação |
+| POST /invoices/:id/payments | ADMIN | B | cria Payment; parcial repetido duplica se couber no saldo; corrida check-then-create sem transação | finance.service registerPayment: sem chave/transação; alvo C+B |
+| POST /invoices/:id/reopen | ADMIN | B | estorna pagamentos e reabre; 2ª vez republica evento | reopen sem guarda de estado final |
+| POST /invoices/:id/charge | ADMIN, MANAGER | B | gera mensagem de cobrança + evento; repetição duplica evento/envio humano | generateCharge sem dedup |
+
+### `health/health.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /health | público | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+
+### `identity/identity.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /users | ADMIN, MANAGER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /users/permissions | ADMIN, MANAGER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /users/:id | ADMIN, MANAGER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /users | ADMIN | C | criação de registro novo | chave de idempotência por tentativa |
+| PATCH /users/:id | ADMIN | A | atualização de campos com valores absolutos | mesmo payload = mesmo estado; atenção a incrementos/append no service |
+
+### `leads/leads.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /leads | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /leads/search | ADMIN, MANAGER, SALES, VIEWER | A | consulta/computação sem efeito durável conhecido | provar que não persiste; se persistir vira C |
+| POST /leads/inbound | ADMIN, MANAGER, SALES | A | upsert contato/conversa, dedup lead aberto | leads.service inbound + uniques |
+| GET /leads/:id/opportunities | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /leads/:id/conversations | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /leads/:id | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /leads | ADMIN, MANAGER, SALES | C | criação de registro novo | chave de idempotência por tentativa |
+| PATCH /leads/:id | ADMIN, MANAGER, SALES | A | atualização de campos com valores absolutos | mesmo payload = mesmo estado; atenção a incrementos/append no service |
+| POST /leads/:id/qualify | ADMIN, MANAGER, SALES | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| POST /leads/:id/convert | ADMIN, MANAGER, SALES | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| DELETE /leads/:id | ADMIN, MANAGER, SALES | A | remoção/soft-delete; 2ª vez 404 ou no-op | efeito idempotente; resposta pode diferir |
+
+### `lgpd/lgpd.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| POST /lgpd/purge | platform | A | purge por cutoff; repetir retorna zero; cron com lock Redis | lgpd.service deleteMany por deletedAt<=cutoff |
+
+### `opportunities/opportunities.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /opportunities | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /opportunities/search | ADMIN, MANAGER, SALES, VIEWER | A | consulta/computação sem efeito durável conhecido | provar que não persiste; se persistir vira C |
+| POST /opportunities/sla/check | ADMIN, MANAGER, SALES | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| POST /opportunities/sla/check-all | ADMIN, MANAGER, SALES, VIEWER | B | varredura SLA + alertas; retry pode realertar | dedup parcial em sla.service; provar |
+| GET /opportunities/:id/tasks | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /opportunities/:id/proposals | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /opportunities/:id | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /opportunities | ADMIN, MANAGER, SALES | C | criação de registro novo | chave de idempotência por tentativa |
+| PATCH /opportunities/:id | ADMIN, MANAGER, SALES | A | atualização de campos com valores absolutos | mesmo payload = mesmo estado; atenção a incrementos/append no service |
+| POST /opportunities/:id/move | ADMIN, MANAGER, SALES | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| POST /opportunities/:id/won | ADMIN, MANAGER, SALES | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| POST /opportunities/:id/lost | ADMIN, MANAGER, SALES | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| DELETE /opportunities/:id | ADMIN, MANAGER, SALES | A | remoção/soft-delete; 2ª vez 404 ou no-op | efeito idempotente; resposta pode diferir |
+
+### `pipeline/pipeline.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /pipelines | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /pipelines/default | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /pipelines/:id | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /pipelines | ADMIN, MANAGER | C | criação de registro novo | chave de idempotência por tentativa |
+| POST /pipelines/:id/stages | ADMIN, MANAGER | C | criação de registro novo | chave de idempotência por tentativa |
+
+### `platform/idempotency.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| POST /platform/idempotency/claim | platform | A | claim Redis SET NX com TTL | redis.service claimIdempotency |
+| POST /platform/idempotency/release | platform | A | release da chave; repetir é no-op | redis.service releaseIdempotency |
+
+### `products/products.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /products | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /products/:id | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /products | ADMIN, MANAGER, SALES | C | criação de registro novo | chave de idempotência por tentativa |
+| PATCH /products/:id | ADMIN, MANAGER, SALES | A | atualização de campos com valores absolutos | mesmo payload = mesmo estado; atenção a incrementos/append no service |
+| DELETE /products/:id | ADMIN, MANAGER, SALES | A | remoção/soft-delete; 2ª vez 404 ou no-op | efeito idempotente; resposta pode diferir |
+
+### `proposals/proposals.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /proposals | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /proposals/:id | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /proposals/:id/pdf | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /proposals | ...COMMERCIAL | C | criação de registro novo | chave de idempotência por tentativa |
+| PATCH /proposals/:id | ...COMMERCIAL | A | atualização de campos com valores absolutos | mesmo payload = mesmo estado; atenção a incrementos/append no service |
+| POST /proposals/:id/submit-approval | ...COMMERCIAL | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| POST /proposals/:id/approve | ADMIN | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| POST /proposals/:id/return | ADMIN | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| POST /proposals/:id/send | ...COMMERCIAL | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| POST /proposals/:id/convert-to-service-order | ...COMMERCIAL | A | converte proposta em OS uma vez | unique proposalId + retorno da OS existente (proposals.service:343) |
+| POST /proposals/:tenantSlug/view | ADMIN, MANAGER, SALES, VIEWER | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| POST /proposals/:tenantSlug/pdf | ADMIN, MANAGER, SALES, VIEWER | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| POST /proposals/:tenantSlug/accept | ADMIN, MANAGER, SALES, VIEWER | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| POST /proposals/:tenantSlug/reject | ADMIN, MANAGER, SALES, VIEWER | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+
+### `reports/reports.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /reports/pipeline | ADMIN, MANAGER, SALES, SUPER_ADMIN | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /reports/lead-conversion | ADMIN, MANAGER, SALES, SUPER_ADMIN | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /reports/revenue | ADMIN, MANAGER, SALES, SUPER_ADMIN | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /reports/sla | ADMIN, MANAGER, SALES, SUPER_ADMIN | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /reports/:kind/export.csv | ADMIN, MANAGER, SALES, SUPER_ADMIN | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+
+### `saas/saas.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /saas/tenants | SUPER_ADMIN | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /saas/tenants/:id | SUPER_ADMIN | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /saas/tenants | SUPER_ADMIN | C | criação de registro novo | chave de idempotência por tentativa |
+| PATCH /saas/tenants/:id/quotas | SUPER_ADMIN | A | atualização de campos com valores absolutos | mesmo payload = mesmo estado; atenção a incrementos/append no service |
+| PATCH /saas/tenants/:id/status | SUPER_ADMIN | A | atualização de campos com valores absolutos | mesmo payload = mesmo estado; atenção a incrementos/append no service |
+
+### `service-orders/service-orders.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /service-orders | ADMIN, MANAGER, SALES, SUPPORT, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /service-orders/technicians | ...COMMERCIAL | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /service-orders/:id | ADMIN, MANAGER, SALES, SUPPORT, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /service-orders/:id/pdf | ADMIN, MANAGER, SALES, SUPPORT | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /service-orders/:id/photos | ADMIN, MANAGER, SUPPORT | C | criação de registro novo | chave de idempotência por tentativa |
+| GET /service-orders/:id/photos/:filename | ADMIN, MANAGER, SALES, SUPPORT | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /service-orders | ...COMMERCIAL | C | criação de registro novo | chave de idempotência por tentativa |
+| PATCH /service-orders/:id | ...COMMERCIAL | A | atualização de campos com valores absolutos | mesmo payload = mesmo estado; atenção a incrementos/append no service |
+| PATCH /service-orders/:id/execution | ADMIN, MANAGER, SUPPORT | A | atualização de campos com valores absolutos | mesmo payload = mesmo estado; atenção a incrementos/append no service |
+| POST /service-orders/:id/entries | ADMIN, MANAGER, SUPPORT | C | criação de registro novo | chave de idempotência por tentativa |
+| POST /service-orders/:id/send-acceptance | ...COMMERCIAL | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| POST /service-orders/:tenantSlug/view | ADMIN, MANAGER, SALES, SUPPORT, VIEWER | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| POST /service-orders/:tenantSlug/pdf | ADMIN, MANAGER, SALES, SUPPORT, VIEWER | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| POST /service-orders/:tenantSlug/accept | ADMIN, MANAGER, SALES, SUPPORT, VIEWER | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+
+### `services/services.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /services | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /services/:id | ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /services | ADMIN, MANAGER, SALES | C | criação de registro novo | chave de idempotência por tentativa |
+| PATCH /services/:id | ADMIN, MANAGER, SALES | A | atualização de campos com valores absolutos | mesmo payload = mesmo estado; atenção a incrementos/append no service |
+| DELETE /services/:id | ADMIN, MANAGER, SALES | A | remoção/soft-delete; 2ª vez 404 ou no-op | efeito idempotente; resposta pode diferir |
+
+### `sla/sla.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /sla/policies | SUPER_ADMIN, ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| PUT /sla/policies | SUPER_ADMIN, ADMIN, MANAGER | A | substituição absoluta de configuração | mesmo payload = mesmo estado; auditoria E |
+| POST /sla/tickets | SUPER_ADMIN, ADMIN, MANAGER, SALES | C | criação de registro novo | chave de idempotência por tentativa |
+| GET /sla/panel | SUPER_ADMIN, ADMIN, MANAGER, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /sla/my | SUPER_ADMIN, ADMIN, MANAGER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /sla/reports/monthly | SUPER_ADMIN, ADMIN, MANAGER, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /sla/alerts/check | SUPER_ADMIN, ADMIN, MANAGER | B | alertas SLA; retry pode realertar | idem |
+| GET /sla/tickets/by-protocol/:protocol | SUPER_ADMIN, ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /sla/tickets/:id | SUPER_ADMIN, ADMIN, MANAGER, SALES, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /sla/tickets/:id/first-response | SUPER_ADMIN, ADMIN, MANAGER | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| POST /sla/tickets/:id/diagnosis | SUPER_ADMIN, ADMIN, MANAGER | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| POST /sla/tickets/:id/resolve | SUPER_ADMIN, ADMIN, MANAGER | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| POST /sla/tickets/:id/pause | SUPER_ADMIN, ADMIN, MANAGER | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| POST /sla/tickets/:id/resume | SUPER_ADMIN, ADMIN, MANAGER | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| POST /sla/tickets/:id/priority | SUPER_ADMIN, ADMIN, MANAGER | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| POST /sla/tickets/:id/assign | SUPER_ADMIN, ADMIN, MANAGER | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+| POST /sla/tickets/:id/cancel | SUPER_ADMIN, ADMIN, MANAGER | B | transição/efeito colateral; repetição deve convergir ou barrar | máquina de estados não provada rota a rota |
+
+### `tasks/tasks.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /tasks | ADMIN, MANAGER, SALES, SUPPORT, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /tasks/:id | ADMIN, MANAGER, SALES, SUPPORT, VIEWER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /tasks | ADMIN, MANAGER, SALES | C | criação de registro novo | chave de idempotência por tentativa |
+| PATCH /tasks/:id | ADMIN, MANAGER, SALES | A | atualização de campos com valores absolutos | mesmo payload = mesmo estado; atenção a incrementos/append no service |
+| DELETE /tasks/:id | ADMIN, MANAGER, SALES | A | remoção/soft-delete; 2ª vez 404 ou no-op | efeito idempotente; resposta pode diferir |
+
+### `webhook-subscriptions/webhook-subscriptions.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| GET /webhook-subscriptions | ADMIN, MANAGER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| GET /webhook-subscriptions/:id | ADMIN, MANAGER | A | leitura/exportação sem efeito durável | GET; sem escrita (auditoria de leitura, se houver, é E) |
+| POST /webhook-subscriptions | ADMIN, MANAGER | C | criação de registro novo | chave de idempotência por tentativa |
+| PATCH /webhook-subscriptions/:id | ADMIN, MANAGER | A | atualização de campos com valores absolutos | mesmo payload = mesmo estado; atenção a incrementos/append no service |
+| DELETE /webhook-subscriptions/:id | ADMIN, MANAGER | A | remoção/soft-delete; 2ª vez 404 ou no-op | efeito idempotente; resposta pode diferir |
+
+### `webhooks/webhooks.controller.ts`
+| Rota | Papel | Classe | Efeito / risco | Evidência ou alvo |
+|---|---|---|---|---|
+| POST /webhooks/chatwoot | público | B | webhook legado: retry cria lead novo; conversa estoura P2002 sem tratamento | webhooks.service handleChatwoot sem dedup; caminho novo é /leads/inbound |
+| POST /webhooks/n8n | público | B | inbound n8n; dedup depende do payload | alvo event id obrigatório |
+
+## Operações não-HTTP críticas
+
+| Operação | Classe | Estado hoje / alvo |
+|---|---|---|
+| Webhook Chatwoot caminho novo (/leads/inbound, /conversations/sync) | B | mensagem unique+catch P2002; lead/contato race find-then-create e nota/evento republicados no replay |
+| Webhook legado /webhooks/chatwoot | B | sem dedup: lead por retry; aposentar ou deduplicar na fatia 2 |
+| Workflow n8n lead-inbound / sync-conversation | B | dedup depende do payload; exigir event id/fato de domínio e provar retry |
+| Cron lgpd-purge (`POST /lgpd/purge`) | A | deleteMany por cutoff, cron com lock Redis; repetir retorna zero |
+| Cron opportunity-sla-check / SLA alerts | B | dedup parcial (dayKey); provar que retry não realerta |
+| Cron recebimentos (dailyReceivableAlerts) | B | sem marcador: cada rodada realerta no Telegram; ledger por invoice+dia |
+| Fila offline app do técnico (transição/checklist) | A | FieldSyncOperation com chave+hash+resultado; estender a foto/assinatura |
+| Upload foto/assinatura de campo | B | retry pode duplicar objeto no MinIO; chave obrigatória + storageKey determinística |
+| Notificação Telegram (agendamento, recebimentos, SLA, segurança) | B | envio direto sem ledger; outbox + ledger, unknown sem reenvio automático |
+| Cobrança ao cliente (mensagem gerada, envio humano) | D/B | reenvio intencional é ação nova (D); duplo clique da mesma tentativa é C |
+| PIX (futuro QR/txid) | B | txid determinístico do recebível desde o nascimento |
+| Webhook de saída (assinaturas) | B | dispatch fora do outbox hoje; event_id estável + ledger de entrega |
+| Workers/outbox (RabbitMQ) | B | claim Redis sem fingerprint; publish aleatório; fatia 0 corrige |
+| Importação bulk | B | job id + hash do arquivo + upsert por chave natural; retry não duplica |
+| Exportação bulk/CSV/PDF | D | arquivo novo por tentativa; chave curta contra clique duplo |
+| Deploy/migration/blocos VPS | A | SHA fixado, migrate+re-grant repetíveis, rollback provado; backup novo por rodada é D |
+| Backup/rotação de segredo | D | artefato/segredo novo por desenho; reexecução não deixa sistema meio trocado |
+| Auditoria, apontamentos, mensagens, fotos (registro) | E | append-only com client_mutation_id unique; correção é novo lançamento |
+| Login/refresh/logout/reset/MFA | D | replay é vulnerabilidade; lockout e revogação já existem, sem chave |
+
+## Plano em fatias (ordenado por risco)
+
+### Fatia 0 — correções prévias (a classe A atual é o elo fraco)
+Claim de plataforma sem `tenantId` do corpo (tenant da credencial), release
+só pelo dono (fencing), outbox com `event_id` determinístico, dois flushers
+simultâneos sem duplicar publicação/webhook.
+**Pronto:** testes de repetição/concorrência acima verdes; acesso negado
+direto na API provado.
+
+### Fatia 1 — núcleo + financeiro/OS/agendamento (piloto provando o desenho)
+Tabela `idempotency_records` com RLS na migration; rotas:
+`POST /invoices/:id/payments`, `/pay`, `/reopen`, `/charge`, `POST /payments`,
+`POST /service-orders`, `POST /calendar/events`, confirm/reject de evento,
+`POST /calendar/public/booking-requests` (público, TTL curto).
+Pagamento parcial passa a ser transacional com chave: retry não duplica,
+corrida não estoura saldo.
+**Pronto:** repetição sequencial e 20× paralela = um efeito; fingerprint
+divergente 422; outro tenant/ator independente; replay após rebaixamento
+negado; kill após commit replaya sem duplicar; lease+zumbi rejeitado;
+expiração por relógio controlado; RLS entre tenants em Postgres real.
+
+### Fatia 2 — webhooks, jobs e notificações
+Event id obrigatório no n8n, lock+registro lgpd/sla/recebimentos, ledger de
+envio Telegram/WhatsApp/e-mail, webhook de saída pelo outbox.
+**Pronto:** entrega duplicada (mesmo event id e mesmo fato com id novo) não
+duplica lead/conversa; timeout ambíguo vira `unknown` sem reenvio de
+cobrança; retry de cron não realerta.
+
+### Fatia 3 — criações restantes (classe C) e transições (classe B)
+Leads, contatos, empresas, oportunidades, propostas, contratos, tarefas,
+produtos/serviços, usuários, tenants, pipelines/estágios, custom-fields,
+webhook-subscriptions, SLA tickets, agentes de IA (run/approve), bulk import.
+Transições ganham guarda de estado/versão provada rota a rota.
+**Pronto:** matriz atualizada com evidência por rota; teste de repetição em
+cada rota alterada; classe D provada executando de novo quando intencional.
+
+### Fatia 4 — offline slatec completo
+Foto/assinatura na fila com a mesma chave por 7 dias; intenção nova gera
+chave nova; sincronização repetida após dias deduplica.
+**Pronto:** teste de fila repetida e de intenção nova verdes no aparelho e
+na API.
+
+## Critério de pronto geral
+
+Nenhuma rota é declarada idempotente sem teste de repetição (TDD: teste
+falhando primeiro) e evidência real (EDD). Matriz é documento vivo: rota
+nova nasce classificada na spec ou no PR que a cria, com `operation_id`
+estável. Sem regra no frontend, sem exceção de permissão fora do backend.
+
+## Fora de escopo nesta etapa
+
+Implementação, PR de código, merge e deploy. Versionar esta spec via PR é o
+passo seguinte, com aprovação de Carlos; a implementação segue as fatias,
+cada uma com aprovação própria.
