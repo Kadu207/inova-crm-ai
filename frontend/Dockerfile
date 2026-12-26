@@ -1,5 +1,5 @@
 # Build context: raiz do repo (spec 052 — npm ci com package-lock.json commitado)
-FROM node:24-alpine AS deps
+FROM node:26-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY backend/package.json ./backend/package.json
@@ -8,7 +8,7 @@ COPY workers/package.json ./workers/package.json
 COPY packages/shared/package.json ./packages/shared/package.json
 RUN npm ci --workspace=@inova-crm/frontend --include-workspace-root=false --no-audit --no-fund
 
-FROM node:24-alpine AS builder
+FROM node:26-alpine AS builder
 WORKDIR /app
 ARG NEXT_PUBLIC_API_URL=http://127.0.0.1:9401
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
@@ -21,7 +21,7 @@ COPY frontend ./frontend
 WORKDIR /app/frontend
 RUN npm run build
 
-FROM node:24-alpine AS runner
+FROM node:26-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
