@@ -59,7 +59,7 @@ COPY packages/shared/package.json ./packages/shared/package.json
 RUN npm ci --workspace=@inova-crm/backend --include-workspace-root=false \
       --omit=dev --ignore-scripts --no-audit --no-fund \
     && npm rebuild bcrypt \
-    && node -e "require('bcrypt'); require('./backend/node_modules/sharp'); const {ValidationPipe}=require('@nestjs/common'); new ValidationPipe({whitelist:true}); const {createRequire}=require('module'); const backReq=createRequire(process.cwd()+'/backend/package.json'); for (const p of ['class-validator','class-transformer']) { const root=require.resolve(p); const back=backReq.resolve(p); if (root!==back) throw new Error(p+' duplicado: '+root+' vs '+back); } console.log('SMOKE_NATIVE_OK'); console.log('SMOKE_VALIDATION_PIPE_OK')" \
+    && node -e "require('bcrypt'); require('./backend/node_modules/sharp'); const {ValidationPipe}=require('@nestjs/common'); new ValidationPipe({whitelist:true}); const {createRequire}=require('module'); const backReq=createRequire(process.cwd()+'/backend/package.json'); for (const p of ['class-validator','class-transformer','@nestjs/common','@nestjs/core']) { const root=require.resolve(p); const back=backReq.resolve(p); if (root!==back) throw new Error(p+' duplicado: '+root+' vs '+back); } console.log('SMOKE_NATIVE_OK'); console.log('SMOKE_VALIDATION_PIPE_OK')" \
     && npm cache clean --force
 
 # Spec 057: --ignore-scripts tambem pula o download dos engines do Prisma;

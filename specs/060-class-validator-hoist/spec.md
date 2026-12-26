@@ -33,7 +33,8 @@
    final tem que ser só class-validator (+ seu range no `backend` do lock).
 3. Guard permanente no `backend/Dockerfile` (runner): smoke que instancia
    `ValidationPipe` via `require('@nestjs/common')` (resolução normal, sem
-   caminho aninhado) e exige que `class-validator` e `class-transformer`
+   caminho aninhado) e exige que `class-validator`, `class-transformer`, `@nestjs/common` e
+   `@nestjs/core`
    resolvam para o **mesmo caminho** vistos da raiz e de `backend/`
    (`createRequire(.../backend/package.json)`). Build falha no CI, nunca em
    produção. Imprime `SMOKE_VALIDATION_PIPE_OK`.
