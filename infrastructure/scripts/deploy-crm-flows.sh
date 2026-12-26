@@ -20,7 +20,7 @@ done
 
 docker compose --env-file infrastructure/.env \
   -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.vps.yml \
-  --profile apps exec -T api ./node_modules/.bin/prisma migrate deploy
+  --profile apps exec -T api /app/node_modules/.bin/prisma migrate deploy
 
 echo "=== frontend ==="
 docker compose --env-file infrastructure/.env \

@@ -159,7 +159,7 @@ Ordem:
 1. `check-ports`
 2. Backup pré-deploy
 3. `docker compose up -d --build`
-4. `prisma migrate deploy`
+4. `exec api /app/node_modules/.bin/prisma migrate deploy` (caminho absoluto no container, spec 062)
 5. Smoke checklist
 6. `npm run gate` (CI ou staging)
 

@@ -51,6 +51,49 @@ if (backendDf.includes('--ignore-scripts')) {
     'backend/Dockerfile sem smoke dos engines do Prisma no build');
 }
 
+// Spec 062: a CLI do Prisma hoista para a raiz da imagem
+// (/app/node_modules/.bin/prisma); o WORKDIR do runner e /app/backend, onde
+// ./node_modules/.bin/prisma nao existe (deploy d02d880d6dc8: migrate morreu
+// antes de tocar o banco). Exige smoke da CLI no build, como nestjs, pelo
+// caminho absoluto que o migrate usa, e proibe o caminho relativo e
+// `npx prisma` (download nao pinado) nos scripts operacionais e nos docs
+// com comando executavel.
+check(backendDf.includes('test -x /app/node_modules/.bin/prisma'),
+  'backend/Dockerfile sem prova test -x /app/node_modules/.bin/prisma (spec 062)');
+check(backendDf.includes('/app/node_modules/.bin/prisma --version')
+    && backendDf.includes('7.10.1') && backendDf.includes('SMOKE_PRISMA_CLI_OK'),
+  'backend/Dockerfile sem smoke da CLI do Prisma 7.10.1 (SMOKE_PRISMA_CLI_OK, spec 062)');
+
+const prismaRelativo = /(^|[^A-Za-z0-9_/.-])\.?\/?node_modules\/\.bin\/prisma\b/;
+const npxPrisma = /\bnpx\s+(--yes\s+)?prisma\b/;
+const scriptsDir = path.join(ROOT, 'infrastructure/scripts');
+for (const nome of fs.readdirSync(scriptsDir).filter((n) => /\.(sh|ps1)$/.test(n))) {
+  const rel = `infrastructure/scripts/${nome}`;
+  const content = read(rel);
+  check(!prismaRelativo.test(content),
+    `${rel} usa ./node_modules/.bin/prisma (inexistente no runner; use /app/node_modules/.bin/prisma)`);
+  check(!npxPrisma.test(content),
+    `${rel} usa npx prisma (download nao pinado; use /app/node_modules/.bin/prisma)`);
+}
+for (const doc of ['DEPLOY-HETZNER.md', 'docs/manual-implantacao-producao.md',
+  'docs/operations/ci-docker-images.md', 'docs/e2e-chatwoot-crm.md',
+  'docs/runbook-saas.md']) {
+  const content = read(doc);
+  check(!prismaRelativo.test(content),
+    `${doc} documenta ./node_modules/.bin/prisma (inexistente no runner; use /app/node_modules/.bin/prisma)`);
+  check(!npxPrisma.test(content),
+    `${doc} documenta npx prisma (download nao pinado; use /app/node_modules/.bin/prisma)`);
+}
+const migrate = read('infrastructure/scripts/migrate-api-vps.sh');
+check(migrate.includes('/app/node_modules/.bin/prisma migrate deploy')
+    && migrate.includes('/app/node_modules/.bin/prisma migrate status'),
+  'migrate-api-vps.sh sem migrate deploy/status pelo caminho absoluto (spec 062)');
+check(migrate.includes('test -x /app/node_modules/.bin/prisma')
+    && migrate.includes('test -f prisma.config.ts'),
+  'migrate-api-vps.sh sem prova test -x da CLI + prisma.config.ts antes do deploy (spec 062)');
+check(!/migrate status[^\n]*\|\|\s*true/.test(migrate),
+  'migrate-api-vps.sh mascara migrate status com || true (spec 062)');
+
 for (const wf of ['build-images.yml', 'quality-gate.yml', 'gitleaks.yml']) {
   const content = read(`.github/workflows/${wf}`);
   for (const line of content.split('\n')) {

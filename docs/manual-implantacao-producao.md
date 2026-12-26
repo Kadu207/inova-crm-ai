@@ -186,14 +186,14 @@ Após containers healthy:
 # Backend NestJS + Prisma (quando disponível)
 docker compose -f infrastructure/docker-compose.yml \
   -f infrastructure/docker-compose.vps.yml \
-  exec api ./node_modules/.bin/prisma migrate deploy
+  exec api /app/node_modules/.bin/prisma migrate deploy
 ```
 
 Regras:
 
 - Migrations sempre forward em produção
 - Rollback de schema exige ADR + restore de backup
-- Validar: `./node_modules/.bin/prisma migrate status`
+- Validar: `/app/node_modules/.bin/prisma migrate status`
 
 ---
 
