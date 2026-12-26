@@ -41,7 +41,7 @@ ssh "${VPS_USER}@${VPS_HOST}" "cd ${REMOTE_DIR} && \
 echo "==> [6/6] Migrations + smoke hints"
 ssh "${VPS_USER}@${VPS_HOST}" "cd ${REMOTE_DIR} && \
   docker compose -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.vps.yml \
-    exec -T api ./node_modules/.bin/prisma migrate deploy 2>/dev/null || echo 'Prisma migrate skipped (API not ready)'"
+    exec -T api /app/node_modules/.bin/prisma migrate deploy || { echo 'Prisma migrate FALHOU — deploy nao concluido' >&2; exit 1; }"
 
 echo "==> Deploy complete. Run smoke checklist:"
 echo "    curl -sf https://api-crm.inovatitech.com.br/health"

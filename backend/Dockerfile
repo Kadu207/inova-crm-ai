@@ -78,6 +78,18 @@ COPY --from=builder /app/backend/scripts ./backend/scripts
 USER nestjs
 WORKDIR /app/backend
 
+# Spec 062: a CLI do Prisma hoista para /app/node_modules/.bin/prisma e o
+# WORKDIR final e /app/backend — o caminho relativo nao existe aqui
+# (deploy d02d880d6dc8: migrate morreu antes de tocar o banco). Smoke como
+# nestjs, do cwd real, pelo caminho exato que o migrate-api-vps.sh usa.
+# DATABASE_URL dummy so para o --version carregar o prisma.config.ts
+# (env('DATABASE_URL')); nenhum banco e acessado.
+RUN test -x /app/node_modules/.bin/prisma \
+    && out="$(CHECKPOINT_DISABLE=1 DATABASE_URL=postgresql://smoke:smoke@127.0.0.1:5432/smoke \
+       /app/node_modules/.bin/prisma --version)" \
+    && printf '%s\n' "$out" | grep -qF '7.10.1' \
+    && echo SMOKE_PRISMA_CLI_OK
+
 EXPOSE 3000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=5 \
