@@ -44,6 +44,13 @@ RUN addgroup --system --gid 1001 nodejs && \
 # o do backend em backend/node_modules; na instalacao so-backend o da raiz
 # nao existe e require('sharp') da raiz falha. O smoke aponta o aninhado,
 # que e o que o runtime do backend resolve.
+# Spec 060: class-validator 0.15.1 nao satisfaz o peer ^0.13||^0.14 do
+# @nestjs/mapped-types (raiz), entao o npm aninhava em backend/node_modules
+# e o @nestjs/common da raiz nao resolvia o peer opcional: ValidationPipe
+# chamava process.exit(1) no bootstrap (deploy 1abfbb576531). O smoke
+# instancia o ValidationPipe pela resolucao normal e exige instancia unica
+# de class-validator/class-transformer vista da raiz e do backend (duas
+# copias = decorators dos DTOs numa instancia, validate() na outra).
 COPY package.json package-lock.json ./
 COPY backend/package.json ./backend/package.json
 COPY frontend/package.json ./frontend/package.json
@@ -52,7 +59,7 @@ COPY packages/shared/package.json ./packages/shared/package.json
 RUN npm ci --workspace=@inova-crm/backend --include-workspace-root=false \
       --omit=dev --ignore-scripts --no-audit --no-fund \
     && npm rebuild bcrypt \
-    && node -e "require('bcrypt'); require('./backend/node_modules/sharp'); console.log('SMOKE_NATIVE_OK')" \
+    && node -e "require('bcrypt'); require('./backend/node_modules/sharp'); const {ValidationPipe}=require('@nestjs/common'); new ValidationPipe({whitelist:true}); const {createRequire}=require('module'); const backReq=createRequire(process.cwd()+'/backend/package.json'); for (const p of ['class-validator','class-transformer']) { const root=require.resolve(p); const back=backReq.resolve(p); if (root!==back) throw new Error(p+' duplicado: '+root+' vs '+back); } console.log('SMOKE_NATIVE_OK'); console.log('SMOKE_VALIDATION_PIPE_OK')" \
     && npm cache clean --force
 
 # Spec 057: --ignore-scripts tambem pula o download dos engines do Prisma;
