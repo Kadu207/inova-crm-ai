@@ -105,6 +105,7 @@ export function FieldAppClient() {
   const [dayRoute, setDayRoute] = useState<FieldDayRoute | null>(null);
   const [reminderConfigs, setReminderConfigs] = useState<FieldReminderConfig[]>([]);
   const [technicians, setTechnicians] = useState<FieldTechnician[]>([]);
+  const [techniciansError, setTechniciansError] = useState<string | null>(null);
   const [reminderTechId, setReminderTechId] = useState<string>('');
   const [reminderEnabled, setReminderEnabled] = useState(false);
   const [reminderLead, setReminderLead] = useState(60);
@@ -170,8 +171,12 @@ export function FieldAppClient() {
     // semana o seletor ficava vazio nos layouts A e B.
     if (isManager) {
       const techs = await apiFetch<FieldTechnician[]>('/calendar/field/technicians');
-      if (techs.ok) setTechnicians(techs.data);
-      else setError(`Não foi possível carregar os técnicos: ${techs.error.message}`);
+      if (techs.ok) {
+        setTechnicians(techs.data);
+        setTechniciansError(null);
+      } else {
+        setTechniciansError(`Não foi possível carregar os técnicos: ${techs.error.message}`);
+      }
     }
   }, [today, isManager]);
 
@@ -498,6 +503,7 @@ export function FieldAppClient() {
   const reminderPanel = isManager ? (
     <section className="space-y-3">
       <h3 className="font-semibold">Lembrete Telegram do técnico (gestor)</h3>
+      {techniciansError ? <p className="text-sm text-red-500">{techniciansError}</p> : null}
       <p className="text-sm opacity-80">
         Aviso pelo bot da Inova antes do atendimento. O técnico precisa ter conversado com o bot;
         informe o id numérico do chat dele.

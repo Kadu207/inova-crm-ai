@@ -141,6 +141,6 @@ describe('seletor de técnico do slatec (spec 068)', () => {
     expect(source).toContain('Nenhum lançamento ainda');
     expect(source).toContain('não geram lançamento automaticamente');
     // Erro de leitura não pode parecer "sem lançamentos".
-    expect(source).toContain('(items ?? []).length === 0 && !error');
+    expect(source).toContain('(items ?? []).length === 0 && !loadError');
   });
 });

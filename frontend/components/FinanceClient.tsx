@@ -33,6 +33,7 @@ function money(value: string | number): string {
 export function FinanceClient() {
   const [items, setItems] = useState<ServiceRecord[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [clientName, setClientName] = useState('');
   const [location, setLocation] = useState('');
@@ -45,11 +46,11 @@ export function FinanceClient() {
   async function load() {
     const result = await apiFetch<ServiceRecord[] | ListEnvelope<ServiceRecord>>('/invoices');
     if (!result.ok) {
-      setError(result.error.message);
+      setLoadError(result.error.message);
       setItems([]);
       return;
     }
-    setError(null);
+    setLoadError(null);
     setItems(unwrapList(result.data));
   }
 
@@ -210,6 +211,11 @@ export function FinanceClient() {
           </button>
         </div>
         {error ? <p className="text-sm text-bad md:col-span-2">{error}</p> : null}
+        {loadError ? (
+          <p className="text-sm text-bad md:col-span-2">
+            Não foi possível carregar os lançamentos: {loadError}
+          </p>
+        ) : null}
       </form>
 
       <p className="mb-3 text-sm text-bone">Total lançado: {money(total)}</p>
@@ -257,7 +263,7 @@ export function FinanceClient() {
           </button>
         </div>
       )}
-      {(items ?? []).length === 0 && !error ? (
+      {(items ?? []).length === 0 && !loadError ? (
         <EmptyState
           title="Nenhum lançamento ainda"
           description="Não há recebimentos lançados neste tenant. O lançamento nasce do formulário acima (cliente, local e valor); ordens de serviço e propostas não geram lançamento automaticamente."
