@@ -185,7 +185,7 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
         throw new UnauthorizedException('Chatwoot payload does not match signed body');
       }
       if (
-        body?.conversationId !== undefined &&
+        body?.conversationId != null &&
         signedConversation !== undefined &&
         Number(body.conversationId) !== Number(signedConversation)
       ) {
