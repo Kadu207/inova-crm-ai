@@ -109,3 +109,120 @@ describe('WebhookSubscriptionsService — SSRF (spec 049)', () => {
     }
   });
 });
+
+describe('dispatch ledger (spec 061 fatia 2a)', () => {
+  interface DeliveryRow {
+    id: string; tenantId: string; subscriptionId: string; eventId: string;
+    eventType: string; state: string; attempts: number;
+    claimToken: string | null; claimExpiresAt: Date | null;
+    lastStatus: number | null; lastError: string | null; sentAt: Date | null;
+  }
+  function setup() {
+    const rows: DeliveryRow[] = [];
+    let seq = 0;
+    const match = (r: DeliveryRow, where: Record<string, unknown>): boolean =>
+      Object.entries(where).every(([k, v]) => {
+        if (k === 'OR') return (v as Record<string, unknown>[]).some((w) => match(r, w));
+        const value = (r as unknown as Record<string, unknown>)[k];
+        if (v !== null && typeof v === 'object' && !(v instanceof Date)) {
+          const c = v as Record<string, unknown>;
+          if ('lt' in c) return value instanceof Date && value.getTime() < (c.lt as Date).getTime();
+          if ('in' in c) return (c.in as unknown[]).includes(value);
+          return false;
+        }
+        return value === v;
+      });
+    const prisma = {
+      webhookSubscription: {
+        findMany: jest.fn(async () => [
+          {
+            id: 'sub-1', tenantId: 't1', url: 'https://8.8.8.8/hook',
+            secret: 's3cret', eventTypes: ['lead.created'], active: true,
+          },
+        ]),
+      },
+      webhookDelivery: {
+        create: jest.fn(async ({ data }: { data: Partial<DeliveryRow> }) => {
+          if (rows.some((r) => r.tenantId === data.tenantId && r.subscriptionId === data.subscriptionId && r.eventId === data.eventId)) {
+            const err = new Error('unique') as Error & { code: string }; err.code = 'P2002'; throw err;
+          }
+          const row = {
+            attempts: 1, lastStatus: null, lastError: null, sentAt: null,
+            ...data, id: `del-${++seq}`,
+          } as DeliveryRow;
+          rows.push(row); return row;
+        }),
+        findFirst: jest.fn(async ({ where }: { where: Record<string, unknown> }) =>
+          rows.find((r) => match(r, where)) ?? null),
+        updateMany: jest.fn(async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+          let count = 0;
+          for (const r of rows) {
+            if (!match(r, where)) continue;
+            for (const [k, v] of Object.entries(data)) {
+              if (v !== null && typeof v === 'object' && !(v instanceof Date) && 'increment' in v) {
+                (r as unknown as Record<string, number>)[k] += (v as { increment: number }).increment;
+              } else (r as unknown as Record<string, unknown>)[k] = v;
+            }
+            count++;
+          }
+          return { count };
+        }),
+      },
+    };
+    const service = new WebhookSubscriptionsService(prisma as never);
+    return { service, rows };
+  }
+
+  const envelope = { eventId: 'lead.created:abc', eventType: 'lead.created', payload: { leadId: 'l1' } };
+  const originalFetch = global.fetch;
+  afterEach(() => { global.fetch = originalFetch; jest.restoreAllMocks(); });
+
+  it('entrega sent não reenvia no replay (mesmo event_id)', async () => {
+    const { service, rows } = setup();
+    global.fetch = jest.fn(async () => ({ ok: true, status: 200 })) as never;
+    const first = await service.dispatch('t1', 'lead.created', envelope);
+    const second = await service.dispatch('t1', 'lead.created', envelope);
+    expect(first.delivered).toBe(1);
+    expect(second).toEqual({ delivered: 0, skipped: 1 });
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(rows[0].state).toBe('sent');
+  });
+
+  it('falha HTTP vira failed e retry reenvia o mesmo X-Inova-Event-Id', async () => {
+    const { service, rows } = setup();
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce({ ok: false, status: 500 })
+      .mockResolvedValueOnce({ ok: true, status: 200 });
+    global.fetch = fetchMock as never;
+    await service.dispatch('t1', 'lead.created', envelope);
+    expect(rows[0].state).toBe('failed');
+    const retry = await service.dispatch('t1', 'lead.created', envelope);
+    expect(retry.delivered).toBe(1);
+    expect(rows[0].state).toBe('sent');
+    expect(rows[0].attempts).toBe(2);
+    const ids = fetchMock.mock.calls.map((c) => (c[1].headers as Record<string, string>)['X-Inova-Event-Id']);
+    expect(ids).toEqual(['lead.created:abc', 'lead.created:abc']);
+  });
+
+  it('timeout/erro de rede vira unknown (ambíguo), não sent', async () => {
+    const { service, rows } = setup();
+    global.fetch = jest.fn(async () => { throw new Error('timeout'); }) as never;
+    const res = await service.dispatch('t1', 'lead.created', envelope);
+    expect(res.delivered).toBe(0);
+    expect(rows[0].state).toBe('unknown');
+  });
+
+  it('claim pending vigente de outro dispatcher não duplica envio', async () => {
+    const { service, rows } = setup();
+    rows.push({
+      id: 'del-x', tenantId: 't1', subscriptionId: 'sub-1', eventId: 'lead.created:abc',
+      eventType: 'lead.created', state: 'pending', attempts: 1,
+      claimToken: 'outro', claimExpiresAt: new Date(Date.now() + 60_000),
+      lastStatus: null, lastError: null, sentAt: null,
+    });
+    global.fetch = jest.fn(async () => ({ ok: true, status: 200 })) as never;
+    const res = await service.dispatch('t1', 'lead.created', envelope);
+    expect(res).toEqual({ delivered: 0, skipped: 1 });
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+});

@@ -42,7 +42,7 @@ function setup(invoice: any) {
     fn(prisma),
   );
   const events = {
-    publish: jest.fn().mockResolvedValue(undefined),
+    publish: jest.fn().mockResolvedValue({ eventId: 'ev-alert', duplicate: false }),
     publishInTx: jest.fn().mockResolvedValue({ eventId: 'ev-1', duplicate: false }),
     dispatchAfterCommit: jest.fn().mockResolvedValue(undefined),
   };
@@ -119,6 +119,26 @@ describe('Spec054 receivables', () => {
     const r = await s.service.runReceivableAlerts(tenantId);
     expect(r.alerted).toBe(1);
     expect(s.notifier.notify).toHaveBeenCalled();
+  });
+  it('retry de alerta no mesmo dia não realerta (fatia 2a)', async () => {
+    const s = setup(inv());
+    const seen = new Set<string>();
+    s.events.publish.mockImplementation(
+      async (_t: string, _type: string, _payload: unknown, opts?: { idempotencyKey?: string }) => {
+        const key = opts?.idempotencyKey ?? '';
+        const duplicate = seen.has(key);
+        seen.add(key);
+        return { eventId: key, duplicate };
+      },
+    );
+    const first = await s.service.runReceivableAlerts(tenantId);
+    const second = await s.service.runReceivableAlerts(tenantId);
+    expect(first.alerted).toBe(1);
+    expect(second.alerted).toBe(0);
+    expect(second.alreadyAlerted).toBe(1);
+    expect(s.notifier.notify).toHaveBeenCalledTimes(1);
+    const key = s.events.publish.mock.calls[0][3].idempotencyKey as string;
+    expect(key).toMatch(/^invoice\.receivable_alert:inv1:\d{4}-\d{2}-\d{2}:VENCIDO:1000\.00$/);
   });
   it('requires destination for Pix/bank and accepts cash', async () => {
     await expect(

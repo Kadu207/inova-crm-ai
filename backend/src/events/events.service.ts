@@ -1,7 +1,7 @@
 import { Injectable, Logger, OnModuleInit, OnModuleDestroy, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as amqp from 'amqplib';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { generateCorrelationId, generateIdempotencyKey } from '../common/utils';
@@ -30,6 +30,14 @@ export interface PublishResult {
   eventId: string;
   duplicate: boolean;
 }
+
+/**
+ * Spec 061 fatia 2a — lease do claim do flush. Claim NÃO é publicação:
+ * só marca publishedAt depois do publish aceito, com fencing pelo
+ * claim_token. Crash entre claim e publish deixa lease expirado e o
+ * próximo flush republica (at-least-once; messageId = event_id).
+ */
+export const OUTBOX_CLAIM_LEASE_MS = 60_000;
 
 /**
  * Spec 061 fatia 0 — fatos únicos por construção: o event_id deriva
@@ -268,20 +276,34 @@ export class EventsService implements OnModuleInit, OnModuleDestroy {
 
     for (const tenant of tenants) {
       await runWithTenant(tenant.id, async () => {
+        const now = new Date();
         const pending = await this.prisma.outboxEvent.findMany({
-          where: { publishedAt: null, tenantId: tenant.id },
+          where: {
+            publishedAt: null,
+            tenantId: tenant.id,
+            OR: [{ claimExpiresAt: null }, { claimExpiresAt: { lt: now } }],
+          },
           take: 50,
           orderBy: { createdAt: 'asc' },
         });
 
         for (const event of pending) {
-          // Claim atômico antes de publicar: UPDATE condicional
-          // (publishedAt IS NULL) — dois flushers simultâneos, só o
-          // vencedor publica; o perdedor vê count=0 e pula a linha.
-          const claimedAt = new Date();
+          // Claim atômico com lease: UPDATE condicional só vence se a
+          // linha segue não publicada e sem lease vigente. Dois
+          // flushers simultâneos, só o vencedor publica.
+          const claimToken = randomUUID();
+          const claimNow = new Date();
           const claim = await this.prisma.outboxEvent.updateMany({
-            where: { id: event.id, publishedAt: null },
-            data: { publishedAt: claimedAt },
+            where: {
+              id: event.id,
+              publishedAt: null,
+              OR: [{ claimExpiresAt: null }, { claimExpiresAt: { lt: claimNow } }],
+            },
+            data: {
+              claimToken,
+              claimExpiresAt: new Date(claimNow.getTime() + OUTBOX_CLAIM_LEASE_MS),
+              attempts: { increment: 1 },
+            },
           });
           if (claim.count === 0) {
             continue;
@@ -298,7 +320,7 @@ export class EventsService implements OnModuleInit, OnModuleDestroy {
           };
 
           try {
-            this.channel!.publish(
+            const accepted = this.channel!.publish(
               this.exchange,
               event.eventType,
               Buffer.from(JSON.stringify(envelope)),
@@ -308,13 +330,24 @@ export class EventsService implements OnModuleInit, OnModuleDestroy {
                 messageId: event.idempotencyKey,
               },
             );
+            if (accepted === false) {
+              // Backpressure: broker não aceitou agora; não é publicado.
+              throw new Error('RabbitMQ publish returned false (backpressure)');
+            }
+            // Fencing: só o dono do claim marca publicado. Zumbi cujo
+            // lease venceu e outro assumiu vê count=0 e não sobrescreve.
+            await this.prisma.outboxEvent.updateMany({
+              where: { id: event.id, publishedAt: null, claimToken },
+              data: { publishedAt: new Date(), claimToken: null, claimExpiresAt: null },
+            });
           } catch (err) {
             this.logger.error(`Failed to publish event ${event.id}`, err);
-            // Devolve para pendente só se o claim ainda é nosso.
+            // Libera o claim (só se ainda é nosso) para retry imediato;
+            // se o processo morrer antes, o lease expirado recupera.
             await this.prisma.outboxEvent
               .updateMany({
-                where: { id: event.id, publishedAt: claimedAt },
-                data: { publishedAt: null },
+                where: { id: event.id, publishedAt: null, claimToken },
+                data: { claimToken: null, claimExpiresAt: null },
               })
               .catch(() => undefined);
           }

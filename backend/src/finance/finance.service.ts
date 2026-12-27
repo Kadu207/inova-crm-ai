@@ -593,36 +593,61 @@ export class FinanceService {
     }
   }
 
-  async runReceivableAlerts(tenantId: string) {
+  async runReceivableAlerts(tenantId: string, now = new Date()) {
     const rows = await this.findAll(tenantId);
-    const limit = Date.now() + 3 * 86400000;
+    const limit = now.getTime() + 3 * 86400000;
     const due = rows.filter(
       (r) =>
         ['ABERTO', 'PARCIAL', 'VENCIDO'].includes(r.paymentState) &&
         r.dueDate &&
         r.dueDate.getTime() <= limit,
     );
+    // Spec 061 fatia 2a: chave determinística por fatura + dia (SP) +
+    // estado + saldo. Retry do cron/manual no mesmo dia cai no unique
+    // do outbox e NÃO realerta no Telegram; mudança de saldo/estado é
+    // fato novo e alerta; dia seguinte alerta de novo.
+    const dayKey = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Sao_Paulo',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(now);
+    const newlyAlerted: typeof due = [];
     for (const r of due) {
-      await this.events.publish(tenantId, 'invoice.receivable_alert', {
-        invoiceId: r.id,
-        number: r.number,
-        balance: r.balance,
-        paymentState: r.paymentState,
-        dueDate: r.dueDate?.toISOString(),
-      });
+      const result = await this.events.publish(
+        tenantId,
+        'invoice.receivable_alert',
+        {
+          invoiceId: r.id,
+          number: r.number,
+          balance: r.balance,
+          paymentState: r.paymentState,
+          dueDate: r.dueDate?.toISOString(),
+          dayKey,
+        },
+        {
+          idempotencyKey: `invoice.receivable_alert:${r.id}:${dayKey}:${r.paymentState}:${r.balance}`,
+        },
+      );
+      if (!result?.duplicate) newlyAlerted.push(r);
     }
-    if (due.length && this.notifier) {
-      const lines = due
+    if (newlyAlerted.length && this.notifier) {
+      const lines = newlyAlerted
         .slice(0, 20)
         .map(
           (r) =>
             `• ${r.number} ${r.clientName ?? ''}: R$ ${r.balance} (${r.paymentState}, vence ${r.dueDate?.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })})`,
         );
       await this.notifier.notify(
-        `⚠️ Recebimentos vencendo/vencidos (${due.length}):\n${lines.join('\n')}`,
+        `⚠️ Recebimentos vencendo/vencidos (${newlyAlerted.length}):\n${lines.join('\n')}`,
       );
     }
-    return { alerted: due.length, invoiceIds: due.map((r) => r.id) };
+    return {
+      alerted: newlyAlerted.length,
+      alreadyAlerted: due.length - newlyAlerted.length,
+      due: due.length,
+      invoiceIds: newlyAlerted.map((r) => r.id),
+    };
   }
 
   @Cron(process.env.CRON_RECEIVABLES_EXPR || '0 12 * * *')

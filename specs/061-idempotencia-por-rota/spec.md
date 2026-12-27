@@ -670,11 +670,44 @@ expiração por relógio controlado; RLS entre tenants em Postgres real.
   efeito commitam juntos); não há janela de crash entre os dois.
 
 ### Fatia 2 — webhooks, jobs e notificações
-Event id obrigatório no n8n, lock+registro lgpd/sla/recebimentos, ledger de
-envio Telegram/WhatsApp/e-mail, webhook de saída pelo outbox.
-**Pronto:** entrega duplicada (mesmo event id e mesmo fato com id novo) não
-duplica lead/conversa; timeout ambíguo vira `unknown` sem reenvio de
-cobrança; retry de cron não realerta.
+
+**Fatia 2a (esta entrega, sobre main `6f17324`):** lease/fencing no flush
+do outbox (claim não é publicação: crash entre claim e publish recupera
+por lease expirado, publish `false`/backpressure não marca publicado,
+zumbi não sobrescreve quem assumiu; at-least-once com `messageId` =
+event_id); dedup de webhook de entrada em tabela própria
+`webhook_inbound_events` com RLS (`unique(tenant, provedor, event_id)`,
+claim com lease, duplicado completed não reexecuta, processing vigente
+409, falha libera o claim) para Chatwoot legado com ID do provedor
+(`conversation_created:<id>`, `message_created:<id>`, P2002 de conversa
+convergente) e n8n quando `eventId` presente; ledger de entrega do
+webhook de saída `webhook_deliveries` com RLS (por assinatura +
+event_id: `sent` nunca reenvia, `failed`/`unknown` reenviam o mesmo
+`X-Inova-Event-Id`, timeout ambíguo = `unknown`); alerta de
+recebimentos com chave determinística fatura+dia(SP)+estado+saldo
+(retry de cron/manual no mesmo dia não realerta no Telegram nem
+republica evento; saldo/estado novo ou dia seguinte alerta). SLA já
+deduplica por unique `sla_events_alert_dedup_key` (agora também no
+schema Prisma, alinhado à migration existente).
+**Pronto (2a):** testes de repetição/concorrência/lease/zumbi e acesso
+negado (assinatura inválida sem claim, RLS entre tenants e sem contexto
+em Postgres real) verdes.
+
+**Fatia 2b (restante documentado, não nesta entrega):** event id
+obrigatório no n8n (exige atualizar os workflows antes, senão quebra
+integração atual; hoje ausente = compat sem dedup); Chatwoot sem ID do
+provedor no payload segue sem dedup (conteúdo igual pode ser mensagem
+nova); ledger de envio Telegram/WhatsApp/e-mail (agendamento, SLA,
+segurança — hoje envio direto; crash entre commit e envio pode perder
+ou, no retry manual, duplicar); webhook de saída dirigido pelo flush do
+outbox (hoje dispatch pós-commit + ledger; falha definitiva não tem
+retry agendado); lock+registro de execução lgpd/sla (locks Redis já
+existem; falta registro durável da rodada); dedup do caminho novo
+Chatwoot (`/leads/inbound`, `/conversations/sync`) sob corrida
+find-then-create e nota/evento republicados no replay.
+**Pronto (2b):** entrega duplicada (mesmo event id e mesmo fato com id
+novo) não duplica lead/conversa; timeout ambíguo vira `unknown` sem
+reenvio de cobrança; retry de cron não realerta (recebimentos já na 2a).
 
 ### Fatia 3 — criações restantes (classe C) e transições (classe B)
 Leads, contatos, empresas, oportunidades, propostas, contratos, tarefas,
