@@ -17,7 +17,25 @@ interface OutboxRow {
   idempotencyKey: string;
   payload: Record<string, unknown>;
   publishedAt: Date | null;
+  claimToken: string | null;
+  claimExpiresAt: Date | null;
+  attempts: number;
   createdAt: Date;
+}
+
+function matchesWhere(row: OutboxRow, where: Record<string, unknown>): boolean {
+  return Object.entries(where).every(([key, cond]) => {
+    if (key === 'OR') return (cond as Record<string, unknown>[]).some((w) => matchesWhere(row, w));
+    const value = (row as unknown as Record<string, unknown>)[key];
+    if (cond !== null && typeof cond === 'object' && !(cond instanceof Date)) {
+      const c = cond as Record<string, unknown>;
+      if ('lt' in c) return value instanceof Date && value.getTime() < (c.lt as Date).getTime();
+      if ('in' in c) return (c.in as unknown[]).includes(value);
+      return false;
+    }
+    if (cond instanceof Date) return value instanceof Date && value.getTime() === cond.getTime();
+    return value === cond;
+  });
 }
 
 function makeFakePrisma() {
@@ -41,6 +59,9 @@ function makeFakePrisma() {
             ...data,
             id: `row-${++seq}`,
             publishedAt: null,
+            claimToken: null,
+            claimExpiresAt: null,
+            attempts: 0,
             createdAt: new Date(),
           };
           rows.push(row);
@@ -53,26 +74,31 @@ function makeFakePrisma() {
             (r) => r.tenantId === where.tenantId && r.idempotencyKey === where.idempotencyKey,
           ) ?? null,
       ),
-      findMany: jest.fn(async () => rows.filter((r) => r.publishedAt === null)),
+      findMany: jest.fn(async ({ where }: { where: Record<string, unknown> }) =>
+        rows.filter((r) => matchesWhere(r, where)),
+      ),
       updateMany: jest.fn(
         async ({
           where,
           data,
         }: {
-          where: { id: string; publishedAt: Date | null };
-          data: { publishedAt: Date | null };
+          where: Record<string, unknown>;
+          data: Record<string, unknown>;
         }) => {
           // Semântica atômica do UPDATE condicional: só o vencedor muda a linha.
-          const row = rows.find(
-            (r) =>
-              r.id === where.id &&
-              (where.publishedAt === null
-                ? r.publishedAt === null
-                : r.publishedAt?.getTime() === where.publishedAt.getTime()),
-          );
-          if (!row) return { count: 0 };
-          row.publishedAt = data.publishedAt;
-          return { count: 1 };
+          let count = 0;
+          for (const row of rows) {
+            if (!matchesWhere(row, where)) continue;
+            for (const [k, v] of Object.entries(data)) {
+              if (v !== null && typeof v === 'object' && !(v instanceof Date) && 'increment' in v) {
+                (row as unknown as Record<string, number>)[k] += (v as { increment: number }).increment;
+              } else {
+                (row as unknown as Record<string, unknown>)[k] = v;
+              }
+            }
+            count += 1;
+          }
+          return { count };
         },
       ),
       update: jest.fn(async () => ({})),
@@ -219,5 +245,76 @@ describe('EventsService.flushOutbox (fatia 0)', () => {
 
     await service.flushOutbox();
     expect(rows[0].publishedAt).not.toBeNull();
+  });
+});
+
+describe('EventsService.flushOutbox lease (fatia 2a)', () => {
+  it('crash após claim (lease expirado, sem publicar) é recuperado no próximo flush', async () => {
+    const { service, rows, published, channel } = makeService();
+    (service as unknown as { channel: unknown }).channel = null;
+    await service.publish('tenant-a', 'lead.created', { leadId: 'lead-crash' });
+    // Simula processo que morreu depois do claim e antes do publish:
+    rows[0].claimToken = 'token-do-morto';
+    rows[0].claimExpiresAt = new Date(Date.now() - 1000);
+    rows[0].attempts = 1;
+
+    (service as unknown as { channel: unknown }).channel = channel;
+    await service.flushOutbox();
+
+    expect(published).toHaveLength(1);
+    expect(rows[0].publishedAt).not.toBeNull();
+    expect(rows[0].claimToken).toBeNull();
+    expect(rows[0].attempts).toBe(2);
+  });
+
+  it('lease vigente de outro flusher não é roubado', async () => {
+    const { service, rows, published, channel } = makeService();
+    (service as unknown as { channel: unknown }).channel = null;
+    await service.publish('tenant-a', 'lead.created', { leadId: 'lead-lease' });
+    rows[0].claimToken = 'token-vivo';
+    rows[0].claimExpiresAt = new Date(Date.now() + 60_000);
+
+    (service as unknown as { channel: unknown }).channel = channel;
+    await service.flushOutbox();
+
+    expect(published).toHaveLength(0);
+    expect(rows[0].publishedAt).toBeNull();
+    expect(rows[0].claimToken).toBe('token-vivo');
+  });
+
+  it('publish retornando false (backpressure) não marca publicado e libera o claim', async () => {
+    const { service, rows, channel } = makeService();
+    (service as unknown as { channel: unknown }).channel = null;
+    await service.publish('tenant-a', 'lead.created', { leadId: 'lead-bp' });
+
+    channel.publish.mockReturnValueOnce(false);
+    (service as unknown as { channel: unknown }).channel = channel;
+    await service.flushOutbox();
+    expect(rows[0].publishedAt).toBeNull();
+    expect(rows[0].claimToken).toBeNull();
+
+    await service.flushOutbox();
+    expect(rows[0].publishedAt).not.toBeNull();
+  });
+
+  it('zumbi com lease expirado não sobrescreve quem assumiu e publicou (fencing)', async () => {
+    const { service, rows, channel } = makeService();
+    (service as unknown as { channel: unknown }).channel = null;
+    await service.publish('tenant-a', 'lead.created', { leadId: 'lead-zumbi' });
+
+    // Durante o publish do zumbi, outro flusher assume (lease venceu) e conclui.
+    const publishedAtDoVencedor = new Date(Date.now() + 5000);
+    channel.publish.mockImplementationOnce(() => {
+      rows[0].claimToken = 'token-vencedor';
+      rows[0].claimExpiresAt = new Date(Date.now() + 60_000);
+      rows[0].publishedAt = publishedAtDoVencedor;
+      rows[0].claimToken = null;
+      rows[0].claimExpiresAt = null;
+      return true;
+    });
+    (service as unknown as { channel: unknown }).channel = channel;
+    await service.flushOutbox();
+
+    expect(rows[0].publishedAt).toBe(publishedAtDoVencedor);
   });
 });

@@ -353,6 +353,8 @@ model Tenant {
   fieldReminderConfigs    FieldReminderConfig[]
   fieldReminderDeliveries FieldReminderDelivery[]
   idempotencyRecords      IdempotencyRecord[]
+  webhookInboundEvents    WebhookInboundEvent[]
+  webhookDeliveries       WebhookDelivery[]
 
   @@map("tenants")
 }
@@ -1230,6 +1232,12 @@ model OutboxEvent {
   idempotencyKey String    @map("idempotency_key")
   payload        Json
   publishedAt    DateTime? @map("published_at")
+  // Spec 061 fatia 2a: lease do flush. Claim NÃO é publicação: crash entre
+  // claim e publish deixa lease expirado e o próximo flush republica
+  // (at-least-once, messageId = event_id para o consumidor deduplicar).
+  claimToken     String?   @map("claim_token")
+  claimExpiresAt DateTime? @map("claim_expires_at")
+  attempts       Int       @default(0)
   createdAt      DateTime  @default(now()) @map("created_at")
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -1237,6 +1245,7 @@ model OutboxEvent {
   @@unique([tenantId, idempotencyKey])
   @@index([tenantId])
   @@index([publishedAt])
+  @@index([claimExpiresAt])
   @@map("outbox_events")
 }
 
@@ -1252,7 +1261,8 @@ model WebhookSubscription {
   createdAt  DateTime @default(now()) @map("created_at")
   updatedAt  DateTime @updatedAt @map("updated_at")
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant     Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  deliveries WebhookDelivery[]
 
   @@index([tenantId])
   @@index([tenantId, active])
@@ -1530,6 +1540,7 @@ model SlaEvent {
   tenant Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   ticket SlaTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
 
+  @@unique([ticketId, type, milestone], map: "sla_events_alert_dedup_key")
   @@index([tenantId])
   @@index([tenantId, ticketId, createdAt])
   @@map("sla_events")
@@ -1641,4 +1652,58 @@ model IdempotencyRecord {
   @@index([tenantId])
   @@index([expiresAt])
   @@map("idempotency_records")
+}
+
+// ─── Spec 061 fatia 2a — webhooks: dedup de entrada + ledger de saída ────────
+
+/// Webhook de entrada é dedup própria (não reusa idempotency_records):
+/// unique(tenant, provedor, event_id). Claim com lease: duplicado
+/// completed não reexecuta; processing vigente responde 409 para o
+/// provedor tentar de novo; lease expirado (crash) pode ser assumido.
+model WebhookInboundEvent {
+  id             String    @id @default(cuid())
+  tenantId       String    @map("tenant_id")
+  provider       String
+  eventId        String    @map("event_id")
+  state          String    @default("processing")
+  ownerToken     String    @map("owner_token")
+  attemptCount   Int       @default(1) @map("attempt_count")
+  leaseExpiresAt DateTime? @map("lease_expires_at")
+  completedAt    DateTime? @map("completed_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, provider, eventId], map: "webhook_inbound_events_scope_key")
+  @@index([tenantId])
+  @@map("webhook_inbound_events")
+}
+
+/// Ledger de entrega do webhook de saída por assinatura + event_id
+/// estável. sent nunca reenvia; failed/unknown podem reenviar o MESMO
+/// event_id (receptor deduplica). Timeout ambíguo = unknown.
+model WebhookDelivery {
+  id             String    @id @default(cuid())
+  tenantId       String    @map("tenant_id")
+  subscriptionId String    @map("subscription_id")
+  eventId        String    @map("event_id")
+  eventType      String    @map("event_type")
+  state          String    @default("pending")
+  attempts       Int       @default(1)
+  claimToken     String?   @map("claim_token")
+  claimExpiresAt DateTime? @map("claim_expires_at")
+  lastStatus     Int?      @map("last_status")
+  lastError      String?   @map("last_error")
+  sentAt         DateTime? @map("sent_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  tenant       Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  subscription WebhookSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, subscriptionId, eventId], map: "webhook_deliveries_scope_key")
+  @@index([tenantId])
+  @@index([state])
+  @@map("webhook_deliveries")
 }
