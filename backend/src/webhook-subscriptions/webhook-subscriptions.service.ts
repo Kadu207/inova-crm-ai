@@ -119,12 +119,16 @@ export class WebhookSubscriptionsService {
         await assertSafeOutboundUrl(sub.url);
         const payload = `v1:${timestamp}:${body}`;
         const digest = createHmac('sha256', sub.secret).update(payload).digest('hex');
+        // Spec 061 fatia 0: event_id estável (mesmo em retry) para o
+        // receptor deduplicar; envelope antigo sem eventId usa a chave.
+        const eventId = String(envelope.eventId ?? envelope.idempotencyKey ?? '');
         const res = await fetch(sub.url, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             'X-Inova-Signature': `sha256=${digest}`,
             'X-Inova-Timestamp': timestamp,
+            ...(eventId ? { 'X-Inova-Event-Id': eventId } : {}),
           },
           body,
           redirect: 'error',

@@ -1,5 +1,5 @@
 import { DomainEventEnvelope } from '../types';
-import { claimIdempotencyMemory } from '../idempotency';
+import { claimIdempotencyMemory, IdempotencyClaim } from '../idempotency';
 
 export interface LeadsHandlerDeps {
   log: (msg: string, meta?: Record<string, unknown>) => void;
@@ -12,7 +12,7 @@ export interface LeadsHandlerDeps {
   claimIdempotency?: (
     tenantId: string,
     idempotencyKey: string,
-  ) => Promise<'claimed' | 'duplicate'> | 'claimed' | 'duplicate';
+  ) => Promise<IdempotencyClaim> | IdempotencyClaim;
 }
 
 /**
@@ -29,7 +29,7 @@ export async function handleLeadsEvent(
 
   const claimFn = deps.claimIdempotency ?? claimIdempotencyMemory;
   const claim = await Promise.resolve(claimFn(event.tenantId, event.idempotencyKey));
-  if (claim === 'duplicate') {
+  if (claim.status === 'duplicate') {
     deps.log('Skipping duplicate event', { idempotencyKey: event.idempotencyKey });
     return;
   }

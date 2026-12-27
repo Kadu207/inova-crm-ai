@@ -60,6 +60,7 @@ async function processMessage(
 
   let event: DomainEventEnvelope | null = null;
   let claimed = false;
+  let claimOwnerToken: string | undefined;
 
   try {
     event = JSON.parse(msg.content.toString()) as DomainEventEnvelope;
@@ -68,7 +69,7 @@ async function processMessage(
       ? await api.claimIdempotency(event.tenantId, event.idempotencyKey, event.eventType)
       : claimIdempotencyMemory(event.tenantId, event.idempotencyKey);
 
-    if (claim === 'duplicate') {
+    if (claim.status === 'duplicate') {
       log('Skipping duplicate event', {
         queue,
         idempotencyKey: event.idempotencyKey,
@@ -78,6 +79,7 @@ async function processMessage(
       return;
     }
     claimed = true;
+    claimOwnerToken = claim.ownerToken;
 
     switch (queue) {
       case WORKER_QUEUES.LEADS:
@@ -90,7 +92,7 @@ async function processMessage(
               }
             : undefined,
           // Already claimed at consumer level — skip second claim
-          claimIdempotency: async (): Promise<'claimed' | 'duplicate'> => 'claimed',
+          claimIdempotency: async () => ({ status: 'claimed' as const }),
         });
         break;
       case WORKER_QUEUES.PIPELINE:
@@ -119,11 +121,11 @@ async function processMessage(
 
     channel.ack(msg);
   } catch (err) {
-    if (claimed && event) {
+    if (claimed && event && claimOwnerToken) {
       if (api) {
-        await api.releaseIdempotency(event.tenantId, event.idempotencyKey);
+        await api.releaseIdempotency(event.tenantId, event.idempotencyKey, claimOwnerToken);
       } else {
-        releaseIdempotencyMemory(event.tenantId, event.idempotencyKey);
+        releaseIdempotencyMemory(event.tenantId, event.idempotencyKey, claimOwnerToken);
       }
     }
 
