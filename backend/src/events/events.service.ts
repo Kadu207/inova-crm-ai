@@ -58,6 +58,9 @@ const DETERMINISTIC_FACT_FIELDS: Record<string, string[]> = {
   'conversation.message.received': ['messageId'],
   'invoice.created': ['invoiceId'],
   'invoice.approved': ['invoiceId'],
+  // Pagamento é fato único por paymentId (spec 061 fatia 1).
+  'invoice.paid': ['invoiceId', 'paymentId'],
+  'invoice.partially_paid': ['invoiceId', 'paymentId'],
   'ai.suggestion.created': ['suggestionId'],
   'ai.agent.run.created': ['runId'],
   'ai.agent.run.decided': ['runId', 'decision'],
@@ -185,6 +188,74 @@ export class EventsService implements OnModuleInit, OnModuleDestroy {
     }
 
     return { eventId, duplicate };
+  }
+
+  /**
+   * Spec 061 fatia 1: grava a linha do outbox DENTRO da transação de
+   * domínio (claim de idempotência + efeito + outbox atômicos).
+   * INSERT ... ON CONFLICT DO NOTHING: fato repetido não aborta a
+   * transação nem duplica linha. O chamador dispara
+   * dispatchAfterCommit depois do commit (flush + webhook).
+   */
+  async publishInTx(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    eventType: string,
+    payload: Record<string, unknown>,
+    options: PublishOptions = {},
+  ): Promise<PublishResult> {
+    const correlationId = generateCorrelationId();
+    const idempotencyKey =
+      options.idempotencyKey ??
+      deriveDeterministicEventId(tenantId, eventType, payload) ??
+      generateIdempotencyKey(eventType);
+    const inserted = await tx.$queryRaw<{ id: string }[]>`
+      INSERT INTO outbox_events (
+        id, tenant_id, event_type, correlation_id, idempotency_key, payload, created_at
+      ) VALUES (
+        ${generateCorrelationId()}, ${tenantId}, ${eventType}, ${correlationId},
+        ${idempotencyKey}, ${JSON.stringify(payload)}::jsonb, NOW()
+      )
+      ON CONFLICT (tenant_id, idempotency_key) DO NOTHING
+      RETURNING id
+    `;
+    return { eventId: idempotencyKey, duplicate: inserted.length === 0 };
+  }
+
+  /**
+   * Pós-commit do publishInTx: flush do outbox (Rabbit) e webhook de
+   * saída com event_id estável. Falha aqui não desfaz o domínio; a
+   * linha do outbox já está commitada e o flush periódico entrega.
+   */
+  async dispatchAfterCommit(
+    tenantId: string,
+    eventType: string,
+    payload: Record<string, unknown>,
+    result: PublishResult,
+  ): Promise<void> {
+    await this.flushOutbox().catch((err) => {
+      this.logger.warn(
+        `Outbox flush after commit failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    });
+    if (this.webhooks && !result.duplicate) {
+      const envelope: DomainEventEnvelope = {
+        eventId: result.eventId,
+        eventType,
+        tenantId,
+        correlationId: generateCorrelationId(),
+        idempotencyKey: result.eventId,
+        timestamp: new Date().toISOString(),
+        payload,
+      };
+      void this.webhooks
+        .dispatch(tenantId, eventType, envelope as unknown as Record<string, unknown>)
+        .catch((err) => {
+          this.logger.warn(
+            `Outbound webhook dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        });
+    }
   }
 
   async flushOutbox(): Promise<void> {

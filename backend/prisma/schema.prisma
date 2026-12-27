@@ -352,6 +352,7 @@ model Tenant {
   slaProtocolSequences    SlaProtocolSequence[]
   fieldReminderConfigs    FieldReminderConfig[]
   fieldReminderDeliveries FieldReminderDelivery[]
+  idempotencyRecords      IdempotencyRecord[]
 
   @@map("tenants")
 }
@@ -1608,4 +1609,36 @@ model FieldReminderDelivery {
   @@index([tenantId, userId, scheduledFor])
   @@index([tenantId, status, scheduledFor])
   @@map("field_reminder_deliveries")
+}
+
+// ─── Spec 061 fatia 1 — Idempotência por tentativa ──────────────────────────
+// Escopo tenant+ator+operation_id+chave; fingerprint HMAC do payload;
+// claim+domínio+outbox na mesma transação. RLS na migration de nascimento.
+model IdempotencyRecord {
+  id                 String    @id @default(cuid())
+  tenantId           String    @map("tenant_id")
+  actorType          String    @map("actor_type")
+  actorId            String    @map("actor_id")
+  operationId        String    @map("operation_id")
+  idempotencyKey     String    @map("idempotency_key")
+  requestFingerprint String    @map("request_fingerprint")
+  state              String    @default("in_progress")
+  ownerToken         String    @map("owner_token")
+  attemptCount       Int       @default(1) @map("attempt_count")
+  responseStatus     Int?      @map("response_status")
+  resourceType       String?   @map("resource_type")
+  resourceId         String?   @map("resource_id")
+  responseSnapshot   Json?     @map("response_snapshot")
+  leaseExpiresAt     DateTime? @map("lease_expires_at")
+  expiresAt          DateTime  @map("expires_at")
+  completedAt        DateTime? @map("completed_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, actorType, actorId, operationId, idempotencyKey], map: "idempotency_records_scope_key")
+  @@index([tenantId])
+  @@index([expiresAt])
+  @@map("idempotency_records")
 }

@@ -32,7 +32,11 @@ describe('FinanceService', () => {
       updateMany: jest.Mock;
     };
   };
-  let events: { publish: jest.Mock };
+  let events: {
+    publish: jest.Mock;
+    publishInTx: jest.Mock;
+    dispatchAfterCommit: jest.Mock;
+  };
 
   beforeEach(async () => {
     prisma = {
@@ -44,7 +48,20 @@ describe('FinanceService', () => {
         updateMany: jest.fn(),
       },
     };
-    events = { publish: jest.fn().mockResolvedValue(undefined) };
+    // Spec 061 fatia 1: markPaid roda na transação do núcleo com lock.
+    (prisma as Record<string, unknown>).$queryRaw = jest.fn().mockResolvedValue([{ id: 'inv-1' }]);
+    (prisma as Record<string, unknown>).withTenant = jest.fn(
+      (_tenantId: string, fn: (tx: unknown) => Promise<unknown>) => fn(prisma),
+    );
+    (prisma as Record<string, unknown>).payment = {
+      create: jest.fn().mockResolvedValue({ id: 'pay-1' }),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    };
+    events = {
+      publish: jest.fn().mockResolvedValue(undefined),
+      publishInTx: jest.fn().mockResolvedValue({ eventId: 'ev-1', duplicate: false }),
+      dispatchAfterCommit: jest.fn().mockResolvedValue(undefined),
+    };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [

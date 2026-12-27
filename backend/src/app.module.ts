@@ -45,6 +45,7 @@ import { CalendarModule } from './calendar/calendar.module';
 import { SlaModule } from './sla/sla.module';
 import { PlatformModule } from './platform/platform.module';
 import { RedisThrottlerStorage } from './common/security/redis-throttler.storage';
+import { IdempotencyModule } from './idempotency/idempotency.module';
 
 @Module({
   imports: [
@@ -76,6 +77,7 @@ import { RedisThrottlerStorage } from './common/security/redis-throttler.storage
       },
     }),
     PrismaModule,
+    IdempotencyModule,
     HealthModule,
     AuthModule,
     TenancyModule,
