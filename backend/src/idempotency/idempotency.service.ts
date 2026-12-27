@@ -100,6 +100,8 @@ export interface IdempotentResult<T> {
   result: T;
   replayed: boolean;
   status: number;
+  /** Snapshot gravado (replay) ou produzido (execução), sem PII/segredo. */
+  snapshot?: Record<string, unknown> | null;
 }
 
 /** 409 com Retry-After (o filtro HTTP traduz para o header). */
@@ -220,7 +222,12 @@ export class IdempotencyService {
         maxWait: 15_000,
         timeout: 30_000,
       });
-      return { result: outcome.result, replayed: false, status: outcome.status };
+      return {
+        result: outcome.result,
+        replayed: false,
+        status: outcome.status,
+        snapshot: outcome.snapshot ?? null,
+      };
     }
 
     assertValidIdempotencyKey(key);
@@ -279,19 +286,29 @@ export class IdempotencyService {
             // Vencedor fez rollback entre o INSERT e o SELECT: tenta de novo.
             continue;
           }
+          // Expiração antes do fingerprint: após o TTL a chave está livre
+          // inclusive para payload diferente.
+          if (new Date(record.expires_at).getTime() <= now.getTime()) {
+            await tx.$executeRaw`
+              DELETE FROM idempotency_records
+              WHERE id = ${record.id} AND tenant_id = ${options.tenantId}
+            `;
+            continue;
+          }
           if (!fingerprintsEqual(record.request_fingerprint, fingerprint)) {
             throw new UnprocessableEntityException(
               'Idempotency-Key já usada com payload diferente nesta operação',
             );
           }
-          if (new Date(record.expires_at).getTime() <= now.getTime()) {
-            await tx.$executeRaw`DELETE FROM idempotency_records WHERE id = ${record.id}`;
-            continue;
-          }
           if (record.state === 'completed') {
             await options.authorizeReplay?.(tx, record);
             const result = await options.replay(tx, record);
-            return { result, replayed: true, status: record.response_status ?? 200 };
+            return {
+              result,
+              replayed: true,
+              status: record.response_status ?? 200,
+              snapshot: record.response_snapshot,
+            };
           }
           const leaseExpired =
             !record.lease_expires_at ||
@@ -312,7 +329,8 @@ export class IdempotencyService {
                 attempt_count = attempt_count + 1,
                 lease_expires_at = ${new Date(now.getTime() + IDEMPOTENCY_LEASE_MS)},
                 updated_at = ${now}
-            WHERE id = ${record.id} AND owner_token = ${record.owner_token}
+            WHERE id = ${record.id} AND tenant_id = ${options.tenantId}
+              AND owner_token = ${record.owner_token}
           `;
           if (takeover !== 1) {
             throw new ConflictException('Idempotency-Key em disputa; tente de novo.');
@@ -340,12 +358,18 @@ export class IdempotencyService {
           resource_id = ${outcome.resourceId ?? null},
           response_snapshot = ${outcome.snapshot ? JSON.stringify(outcome.snapshot) : null}::jsonb,
           completed_at = ${now}, lease_expires_at = NULL, updated_at = ${now}
-      WHERE id = ${recordId} AND owner_token = ${ownerToken} AND state = 'in_progress'
+      WHERE id = ${recordId} AND tenant_id = ${options.tenantId}
+        AND owner_token = ${ownerToken} AND state = 'in_progress'
     `;
     if (completed !== 1) {
       // Dono zumbi: outro takeover assumiu; nada desta transação commita.
       throw new ConflictException('Idempotency-Key assumida por outra tentativa; tente de novo.');
     }
-    return { result: outcome.result, replayed: false, status: outcome.status };
+    return {
+      result: outcome.result,
+      replayed: false,
+      status: outcome.status,
+      snapshot: outcome.snapshot ?? null,
+    };
   }
 }

@@ -23,6 +23,7 @@ import {
 import { CreateInvoiceDto, RegisterPaymentDto, UpdateInvoiceDto } from './dto/invoice.dto';
 import { FinanceTelegramNotifier } from './finance-telegram-notifier';
 import { Cron } from '@nestjs/schedule';
+import { createHash } from 'node:crypto';
 import { runWithTenant } from '../tenancy/tenant-context';
 
 export type PaymentState = 'QUITADO' | 'PARCIAL' | 'ABERTO' | 'VENCIDO' | 'RASCUNHO' | 'CANCELADO';
@@ -175,7 +176,10 @@ export class FinanceService {
           status: 201,
           resourceType: 'invoice',
           resourceId: id,
-          snapshot: { paymentId: registered.paymentId },
+          snapshot: {
+            paymentId: registered.paymentId,
+            events: [this.snapshotEvent(registered.event)],
+          },
         };
       },
       authorizeReplay: async (tx) => {
@@ -185,7 +189,7 @@ export class FinanceService {
       },
       replay: async (tx) => this.replayInvoice(tx, tenantId, id),
     });
-    await this.dispatchPending(tenantId, pending);
+    await this.dispatchPending(tenantId, pending, outcome);
     return outcome;
   }
 
@@ -226,7 +230,10 @@ export class FinanceService {
           status: 201,
           resourceType: 'invoice',
           resourceId: id,
-          snapshot: { paymentId: registered.paymentId },
+          snapshot: {
+            paymentId: registered.paymentId,
+            events: [this.snapshotEvent(registered.event)],
+          },
         };
       },
       authorizeReplay: async (tx) => {
@@ -236,7 +243,7 @@ export class FinanceService {
       },
       replay: async (tx) => this.replayInvoice(tx, tenantId, id),
     });
-    await this.dispatchPending(tenantId, pending);
+    await this.dispatchPending(tenantId, pending, outcome);
     return outcome;
   }
 
@@ -280,19 +287,33 @@ export class FinanceService {
           data: { status: overdue ? InvoiceStatus.OVERDUE : InvoiceStatus.SENT, paidAt: null },
         });
         const updated = this.enrich(await this.invoiceInTx(tx, tenantId, id));
+        // Hash do conjunto ordenado: chave de tamanho fixo (messageId do
+        // RabbitMQ tem limite de 255 bytes; lista de IDs estouraria).
         const fact =
           completed.length > 0
-            ? completed
-                .map((p) => p.id)
-                .sort()
-                .join(',')
+            ? createHash('sha256')
+                .update(
+                  completed
+                    .map((p) => p.id)
+                    .sort()
+                    .join(','),
+                )
+                .digest('hex')
             : `legacy:${invoice.paidAt?.toISOString() ?? 'paid'}`;
         const payload = { invoiceId: id, balance: updated.balance };
         const result = await this.events.publishInTx(tx, tenantId, 'invoice.reopened', payload, {
           idempotencyKey: `invoice.reopened:${id}:${fact}`,
         });
         pending.push({ type: 'invoice.reopened', payload, result });
-        return { result: updated, status: 201, resourceType: 'invoice', resourceId: id };
+        return {
+          result: updated,
+          status: 201,
+          resourceType: 'invoice',
+          resourceId: id,
+          snapshot: {
+            events: [this.snapshotEvent({ type: 'invoice.reopened', payload, result })],
+          },
+        };
       },
       authorizeReplay: async (tx) => {
         if (attempt.actorId) {
@@ -301,7 +322,7 @@ export class FinanceService {
       },
       replay: async (tx) => this.replayInvoice(tx, tenantId, id),
     });
-    await this.dispatchPending(tenantId, pending);
+    await this.dispatchPending(tenantId, pending, outcome);
     return outcome;
   }
 
@@ -388,7 +409,11 @@ export class FinanceService {
           status: 201,
           resourceType: 'invoice',
           resourceId: id,
-          snapshot: { balance: invoice.balance, paymentState: invoice.paymentState },
+          snapshot: {
+            balance: invoice.balance,
+            paymentState: invoice.paymentState,
+            events: [this.snapshotEvent({ type: 'invoice.charge_generated', payload, result })],
+          },
         };
       },
       authorizeReplay: async (tx) => {
@@ -414,7 +439,7 @@ export class FinanceService {
         };
       },
     });
-    await this.dispatchPending(tenantId, pending);
+    await this.dispatchPending(tenantId, pending, outcome);
     return outcome;
   }
 
@@ -534,12 +559,37 @@ export class FinanceService {
     return { updated, paymentId: payment.id, event: { type, payload, result } };
   }
 
+  private snapshotEvent(event: {
+    type: string;
+    payload: Record<string, unknown>;
+    result: PublishResult;
+  }): Record<string, unknown> {
+    return { type: event.type, payload: event.payload, eventId: event.result.eventId };
+  }
+
   private async dispatchPending(
     tenantId: string,
     pending: { type: string; payload: Record<string, unknown>; result: PublishResult }[],
+    outcome?: IdempotentResult<unknown>,
   ): Promise<void> {
     for (const event of pending) {
       await this.events.dispatchAfterCommit(tenantId, event.type, event.payload, event.result);
+    }
+    // Replay reenvia o webhook com o MESMO event_id (receptor deduplica):
+    // se o processo caiu entre o commit e o despacho original, o retry
+    // recupera a entrega em vez de perder o evento para sempre.
+    if (outcome?.replayed) {
+      const stored = (outcome.snapshot?.events ?? []) as {
+        type: string;
+        payload: Record<string, unknown>;
+        eventId: string;
+      }[];
+      for (const event of stored) {
+        await this.events.dispatchAfterCommit(tenantId, event.type, event.payload, {
+          eventId: event.eventId,
+          duplicate: false,
+        });
+      }
     }
   }
 

@@ -192,7 +192,10 @@ integrationDescribe('Spec 061 fatia 1 — idempotência (Postgres real)', () => 
       idempotencyKey: key,
     });
     await prisma.withTenant(tenantA, (tx) =>
-      tx.user.update({ where: { id: adminA2 }, data: { role: UserRole.MANAGER } }),
+      tx.user.updateMany({
+        where: { id: adminA2, tenantId: tenantA },
+        data: { role: UserRole.MANAGER },
+      }),
     );
     await expect(
       finance.registerPaymentIdempotent(tenantA, invoice.id, dto, {
@@ -201,8 +204,8 @@ integrationDescribe('Spec 061 fatia 1 — idempotência (Postgres real)', () => 
       }),
     ).rejects.toThrow(ForbiddenException);
     await prisma.withTenant(tenantA, (tx) =>
-      tx.user.update({
-        where: { id: adminA2 },
+      tx.user.updateMany({
+        where: { id: adminA2, tenantId: tenantA },
         data: { role: UserRole.ADMIN, isActive: false },
       }),
     );
@@ -213,7 +216,7 @@ integrationDescribe('Spec 061 fatia 1 — idempotência (Postgres real)', () => 
       }),
     ).rejects.toThrow(ForbiddenException);
     await prisma.withTenant(tenantA, (tx) =>
-      tx.user.update({ where: { id: adminA2 }, data: { isActive: true } }),
+      tx.user.updateMany({ where: { id: adminA2, tenantId: tenantA }, data: { isActive: true } }),
     );
     expect(await paymentsOf(tenantA, invoice.id)).toHaveLength(1);
   });
@@ -270,11 +273,21 @@ integrationDescribe('Spec 061 fatia 1 — idempotência (Postgres real)', () => 
       actorId: adminA,
       idempotencyKey: chargeKey,
     });
+    const dispatchSpy = jest.spyOn(events, 'dispatchAfterCommit');
     const c2 = await finance.generateChargeIdempotent(tenantA, invoice.id, {
       actorId: adminA,
       idempotencyKey: chargeKey,
     });
     expect(c2.replayed).toBe(true);
+    // Replay reenvia o webhook com o mesmo event_id (recupera queda
+    // entre commit e despacho; receptor deduplica pelo event_id).
+    expect(dispatchSpy).toHaveBeenCalledWith(
+      tenantA,
+      'invoice.charge_generated',
+      expect.objectContaining({ invoiceId: invoice.id }),
+      expect.objectContaining({ duplicate: false }),
+    );
+    dispatchSpy.mockRestore();
     expect(c2.result.message).toBe(c1.result.message);
     await finance.markPaidIdempotent(
       tenantA,
@@ -415,7 +428,8 @@ integrationDescribe('Spec 061 fatia 1 — idempotência (Postgres real)', () => 
         update: { value: { technicianIds: [adminA] } as never },
       }),
     );
-    const slot = new Date(Date.now() + 2 * 86400000);
+    // +6 dias: isolado dos eventos criados no cenário anterior (+3/+4).
+    const slot = new Date(Date.now() + 6 * 86400000);
     while ([0, 6].includes(slot.getUTCDay())) slot.setUTCDate(slot.getUTCDate() + 1);
     slot.setUTCHours(13, 0, 0, 0);
     const dto = {
@@ -583,5 +597,19 @@ integrationDescribe('Spec 061 fatia 1 — idempotência (Postgres real)', () => 
     const afterTtl = await run(new Date(t0.getTime() + 8 * 86400000));
     expect(afterTtl.replayed).toBe(false);
     expect(afterTtl.result).toBe(2);
+    // Após o TTL, payload diferente também executa (sem 422 eterno).
+    const divergent = await idempotency.execute({
+      tenantId: tenantA,
+      actorType: 'user',
+      actorId: adminA,
+      operationId: 'test.ttl',
+      key,
+      fingerprintPayload: { probe: 'outro-payload' },
+      now: new Date(t0.getTime() + 16 * 86400000),
+      execute: async () => ({ result: 3, status: 200 }),
+      replay: async () => -1,
+    });
+    expect(divergent.replayed).toBe(false);
+    expect(divergent.result).toBe(3);
   });
 });

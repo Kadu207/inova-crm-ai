@@ -224,8 +224,9 @@ export class EventsService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Pós-commit do publishInTx: flush do outbox (Rabbit) e webhook de
-   * saída com event_id estável. Falha aqui não desfaz o domínio; a
-   * linha do outbox já está commitada e o flush periódico entrega.
+   * saída com event_id estável. Falha aqui não desfaz o domínio: o
+   * Rabbit é entregue pelo flush periódico e o webhook HTTP é
+   * reenviado no replay da idempotência com o mesmo event_id.
    */
   async dispatchAfterCommit(
     tenantId: string,
