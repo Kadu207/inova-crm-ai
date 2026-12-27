@@ -257,12 +257,12 @@ export function FinanceClient() {
           </button>
         </div>
       )}
-      {(items ?? []).length === 0 ? (
+      {(items ?? []).length === 0 && !error ? (
         <EmptyState
-          title="Nenhum serviço lançado"
-          description="Preencha cliente, local e valor para montar o relatório."
+          title="Nenhum lançamento ainda"
+          description="Não há recebimentos lançados neste tenant. O lançamento nasce do formulário acima (cliente, local e valor); ordens de serviço e propostas não geram lançamento automaticamente."
         />
-      ) : (
+      ) : (items ?? []).length === 0 ? null : (
         <div className="card-panel table-scroll">
           <table className="w-full min-w-[40rem] text-left text-sm text-bone">
             <thead className="border-b border-line text-xs uppercase tracking-wide text-faint">

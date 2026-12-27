@@ -120,3 +120,27 @@ describe('field app hybrid A/B (spec 038)', () => {
     expect(photoKindLabel('OUTRO')).toBe('OUTRO');
   });
 });
+
+describe('seletor de técnico do slatec (spec 068)', () => {
+  it('busca técnicos no backend e o mesmo painel aparece nos layouts A e B', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const source = readFileSync(join(process.cwd(), 'components/FieldAppClient.tsx'), 'utf8');
+    // Fonte da lista é o backend, não os atendimentos da janela.
+    expect(source).toContain("'/calendar/field/technicians'");
+    expect(source).not.toContain('appointments\n        .filter((item) => item.assignedTo)');
+    // Um único painel de lembrete, renderizado nos dois layouts.
+    expect(source.match(/\{reminderPanel\}/g)).toHaveLength(2);
+    expect(source).toContain("if (layout === 'A')");
+  });
+
+  it('financeiro vazio explica que lançamento nasce do formulário (spec 068)', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const source = readFileSync(join(process.cwd(), 'components/FinanceClient.tsx'), 'utf8');
+    expect(source).toContain('Nenhum lançamento ainda');
+    expect(source).toContain('não geram lançamento automaticamente');
+    // Erro de leitura não pode parecer "sem lançamentos".
+    expect(source).toContain('(items ?? []).length === 0 && !error');
+  });
+});

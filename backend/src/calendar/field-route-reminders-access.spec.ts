@@ -54,3 +54,22 @@ describe('acesso negado em rota/lembretes (spec 044)', () => {
     }
   });
 });
+
+describe('técnicos do slatec (spec 068)', () => {
+  const guard = new RolesGuard(new Reflector());
+  const handler = FieldRouteRemindersController.prototype.listTechnicians;
+
+  it.each([UserRole.SUPPORT, UserRole.SALES, UserRole.VIEWER])(
+    '%s negado direto na API (403), inclusive técnico do slatec',
+    (role) => {
+      expect(() => guard.canActivate(contextFor(handler, role))).toThrow(ForbiddenException);
+    },
+  );
+
+  it.each([UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER])(
+    'gestor %s acessa a lista de técnicos',
+    (role) => {
+      expect(guard.canActivate(contextFor(handler, role))).toBe(true);
+    },
+  );
+});
