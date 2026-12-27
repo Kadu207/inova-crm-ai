@@ -73,9 +73,7 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
       FROM pg_roles WHERE rolname = current_user
     `;
     if (rows[0]) {
-      assertRestrictedDbRole(rows[0], process.env.NODE_ENV, (message) =>
-        console.warn(message),
-      );
+      assertRestrictedDbRole(rows[0], process.env.NODE_ENV, (message) => console.warn(message));
     }
   }
 
@@ -87,13 +85,17 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
    * Run work inside one DB transaction with app.tenant_id set (RLS).
    * Prefer this for auth/public flows — does not rely on ALS.
    */
-  withTenant<T>(tenantId: string, fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  withTenant<T>(
+    tenantId: string,
+    fn: (tx: Prisma.TransactionClient) => Promise<T>,
+    options?: { maxWait?: number; timeout?: number },
+  ): Promise<T> {
     return baseClient().$transaction(async (tx) => {
       await tx.$executeRaw`
         SELECT set_config('app.tenant_id', ${tenantId}, true)
       `;
       return fn(tx);
-    });
+    }, options);
   }
 
   async setTenantIdOn(tx: Prisma.TransactionClient, tenantId: string): Promise<void> {
@@ -236,6 +238,9 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
   }
   get fieldReminderDelivery() {
     return this.client.fieldReminderDelivery;
+  }
+  get idempotencyRecord() {
+    return this.client.idempotencyRecord;
   }
 
   $transaction(...args: Parameters<PrismaClient['$transaction']>) {

@@ -26,6 +26,7 @@ import {
   UpdateServiceOrderExecutionDto,
 } from './dto/service-order.dto';
 import { ServiceOrdersService } from './service-orders.service';
+import { IdempotencyKey, unwrapIdempotent } from '../idempotency/idempotency-key.decorator';
 
 const COMMERCIAL = [UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES] as const;
 
@@ -111,12 +112,17 @@ export class ServiceOrdersController {
 
   @Post()
   @Roles(...COMMERCIAL)
-  create(
+  async create(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload,
     @Body() dto: CreateServiceOrderDto,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.serviceOrdersService.create(tenantId, user, dto);
+    return unwrapIdempotent(
+      response,
+      await this.serviceOrdersService.createIdempotent(tenantId, user, dto, idempotencyKey),
+    );
   }
 
   @Patch(':id')

@@ -597,6 +597,51 @@ divergente 422; outro tenant/ator independente; replay após rebaixamento
 negado; kill após commit replaya sem duplicar; lease+zumbi rejeitado;
 expiração por relógio controlado; RLS entre tenants em Postgres real.
 
+**Implementação (PR da fatia 1, sobre a main `5e4aafe24f72`):**
+- Núcleo `backend/src/idempotency`: tabela `idempotency_records` com RLS
+  `ENABLE`+`FORCE` + política `tenant_isolation` + grants mínimos na
+  mesma migration (`20261227010000_idempotency_records`, aditiva e
+  repetível). Escopo `tenant + actor_type + actor_id + operation_id +
+  chave` unique; fingerprint HMAC canonicalizado (pepper dedicado
+  `IDEMPOTENCY_FINGERPRINT_PEPPER` ou derivado do `JWT_SECRET`);
+  divergente = 422 sem executar. Claim + domínio + outbox na mesma
+  transação: concorrência arbitrada pelo INSERT unique, perdedor espera
+  o commit e replaya (20× paralela = 1 efeito, provado em Postgres
+  real); `in_progress` com lease vigente = 409 + `Retry-After`, lease
+  vencido = takeover com fencing por `owner_token`. TTL 7 dias
+  autenticado, 48h público; expirado executa de novo. Erro
+  determinístico faz rollback do claim (chave liberada, retry refalha
+  igual). Replay relê o recurso sob autorização atual (papel/ativo do
+  banco; rebaixado/desativado = 403), recurso sumido = 410, header
+  `Idempotency-Replayed: true`. Snapshot só com metadado sem PII
+  (cobrança/booking); nunca segredo/token.
+- Rotas ligadas: `POST /invoices/:id/payments`, `/pay`, `/reopen`,
+  `/charge`, `POST /payments` (billing, com fatura do tenant validada),
+  `POST /service-orders`, `POST /calendar/events`,
+  `POST /calendar/events/:id/confirm|reject`,
+  `POST /calendar/public/booking-requests` (público, TTL 48h, replay
+  genérico sem PII, Telegram só no executor). Pagamento parcial/quitar
+  com lock da fatura: corrida com chaves distintas ou sem chave nunca
+  excede o saldo. Evento de pagamento com fato determinístico
+  (`paymentId`); reabertura sem pagamento concluído não republica.
+  Booking/evento com lock advisory por WhatsApp+slot/técnico:
+  concorrente não duplica contato+lead+evento nem duplo agendamento.
+- **Rollout (limite honesto):** o frontend ainda não gera
+  `Idempotency-Key`; sem a chave a operação executa transacionalmente
+  (corrida fechada por lock), mas sem dedup de retry. Quando CRM,
+  slatec e página pública enviarem a chave por tentativa, ligar
+  `IDEMPOTENCY_REQUIRE_KEY=true` torna a ausência 400 fail-closed
+  (classe C). Até lá, "obrigatória" não está declarada pronta.
+- Provas: integração em Postgres real como `crm_app`
+  (`RUN_IDEMPOTENCY_INTEGRATION=1`): repetição sequencial e 20×
+  paralela, 422 divergente, outro ator/tenant independente, replay
+  negado após rebaixamento/desativação, parcial concorrente sem
+  exceder saldo, quitar em corrida, cobrança/reabertura sem republicar,
+  OS/evento/confirm/booking sem duplicar, RLS entre tenants e sem
+  contexto, lease/takeover e expiração por relógio controlado.
+  Kill após commit = replay sem duplicar por construção (claim e
+  efeito commitam juntos); não há janela de crash entre os dois.
+
 ### Fatia 2 — webhooks, jobs e notificações
 Event id obrigatório no n8n, lock+registro lgpd/sla/recebimentos, ledger de
 envio Telegram/WhatsApp/e-mail, webhook de saída pelo outbox.

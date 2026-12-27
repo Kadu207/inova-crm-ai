@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  GoneException,
   Injectable,
   NotFoundException,
   Optional,
@@ -34,6 +35,18 @@ import {
 } from './availability-config';
 import { computePublicAvailability, PublicAvailability } from './public-availability';
 import { BookingNotification, TelegramBookingNotifier } from './telegram-booking-notifier';
+import {
+  assertCurrentActorRole,
+  IdempotencyService,
+  IdempotentResult,
+  IDEMPOTENCY_TTL_PUBLIC_MS,
+} from '../idempotency/idempotency.service';
+
+/** Delegates usados pelos helpers, seja via PrismaService ou via tx. */
+type CalendarDb = Pick<
+  Prisma.TransactionClient,
+  'user' | 'conversation' | 'lead' | 'task' | 'calendarEvent'
+>;
 
 type Provider = 'google' | 'outlook';
 
@@ -114,11 +127,25 @@ export interface ListCalendarEventsFilters {
 
 @Injectable()
 export class CalendarService {
+  private readonly idempotency: IdempotencyService;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     @Optional() private readonly telegramNotifier?: TelegramBookingNotifier,
-  ) {}
+    @Optional() idempotency?: IdempotencyService,
+  ) {
+    this.idempotency = idempotency ?? new IdempotencyService(prisma);
+  }
+
+  private db(tx?: Prisma.TransactionClient): CalendarDb {
+    return (tx ?? this.prisma) as unknown as CalendarDb;
+  }
+
+  /** Serializa uma seção crítica por tenant+chave dentro da transação. */
+  private async advisoryLock(tx: Prisma.TransactionClient, scope: string): Promise<void> {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${scope}, 0))`;
+  }
 
   async list(
     tenantId: string,
@@ -419,7 +446,34 @@ export class CalendarService {
     tenantSlug: string,
     dto: PublicBookingRequestDto,
     now: Date = new Date(),
+    idempotencyKey?: string,
   ) {
+    return (await this.publicBookingRequestIdempotent(tenantSlug, dto, now, idempotencyKey)).result;
+  }
+
+  /**
+   * Booking público (spec 061 fatia 1, classe C pública): escopo
+   * tenant resolvido no servidor + superfície + chave, TTL 48h, replay
+   * genérico sem PII. Sem chave, locks advisory por WhatsApp+slot
+   * serializam a dedup/capacidade — concorrente não duplica
+   * contato+lead+evento+Telegram.
+   */
+  async publicBookingRequestIdempotent(
+    tenantSlug: string,
+    dto: PublicBookingRequestDto,
+    now: Date = new Date(),
+    idempotencyKey?: string,
+  ): Promise<
+    IdempotentResult<{
+      status: CalendarEventStatus;
+      startsAt: string;
+      endsAt: string;
+      bookingMode: string;
+      retentionExpiresAt: string | null;
+      deduplicated: boolean;
+      message: string;
+    }>
+  > {
     // Honeypot anti-spam: real visitors never fill the hidden field.
     if (dto.website?.trim()) throw new BadRequestException('Solicitação inválida.');
     // Privacy consent is mandatory and recorded on the lead (phase 2, PR 5).
@@ -464,238 +518,290 @@ export class CalendarService {
     // Set only when a NEW request is created (never on deduplication);
     // notified after the transaction commits, failure-isolated.
     let notification: BookingNotification | null = null;
-    const result = await this.prisma.withTenant(tenant.id, async (tx) => {
-      const config = await this.getAvailabilityConfig(tenant.id, tx);
-      const endsAt = new Date(startsAt.getTime() + config.durationMinutes * 60_000);
+    const outcome = await this.idempotency.execute({
+      tenantId: tenant.id,
+      actorType: 'public',
+      actorId: 'public-booking',
+      operationId: 'calendar.public-booking.create',
+      key: idempotencyKey,
+      fingerprintPayload: { tenantId: tenant.id, dto },
+      ttlMs: IDEMPOTENCY_TTL_PUBLIC_MS,
+      execute: async (tx) => {
+        await this.advisoryLock(tx, `${tenant.id}:booking-whatsapp:${whatsapp}`);
+        await this.advisoryLock(tx, `${tenant.id}:booking-slot:${startsAt.toISOString()}`);
+        const config = await this.getAvailabilityConfig(tenant.id, tx);
+        const endsAt = new Date(startsAt.getTime() + config.durationMinutes * 60_000);
 
-      // Deduplication first: same WhatsApp with a pending request (or the
-      // exact same slot already held) reuses it instead of creating
-      // another lead/event on top — same spirit as the widget lead fix.
-      const contact = await tx.contact.findFirst({
-        where: {
-          tenantId: tenant.id,
-          deletedAt: null,
-          OR: [{ whatsappExternalId: whatsapp }, { phone: whatsapp }],
-        },
-        select: { id: true, name: true },
-      });
-      if (contact) {
-        const pending = await tx.calendarEvent.findFirst({
+        // Deduplication first: same WhatsApp with a pending request (or the
+        // exact same slot already held) reuses it instead of creating
+        // another lead/event on top — same spirit as the widget lead fix.
+        const contact = await tx.contact.findFirst({
           where: {
             tenantId: tenant.id,
-            provider: 'crm',
-            lead: { contactId: contact.id },
-            OR: [
-              { status: CalendarEventStatus.REQUESTED, startsAt: { gt: now } },
-              { status: { in: OCCUPYING_STATUSES }, startsAt },
-            ],
+            deletedAt: null,
+            OR: [{ whatsappExternalId: whatsapp }, { phone: whatsapp }],
           },
-          orderBy: { startsAt: 'asc' },
-          select: {
-            id: true,
-            leadId: true,
-            status: true,
-            startsAt: true,
-            endsAt: true,
-            notes: true,
-            retentionExpiresAt: true,
-          },
+          select: { id: true, name: true },
         });
-        if (
-          pending &&
-          pending.status === CalendarEventStatus.REQUESTED &&
-          pending.retentionExpiresAt &&
-          pending.retentionExpiresAt <= now
-        ) {
-          // Retention lapsed: free the old request (lead preserved) and
-          // fall through to create a fresh one for the chosen slot.
-          await tx.calendarEvent.update({
-            where: { id: pending.id },
-            data: {
-              status: CalendarEventStatus.CANCELLED,
-              cancelledAt: now,
-              retentionExpiresAt: null,
-              notes: appendNote(pending.notes, expiredNote(now)),
+        if (contact) {
+          const pending = await tx.calendarEvent.findFirst({
+            where: {
+              tenantId: tenant.id,
+              provider: 'crm',
+              lead: { contactId: contact.id },
+              OR: [
+                { status: CalendarEventStatus.REQUESTED, startsAt: { gt: now } },
+                { status: { in: OCCUPYING_STATUSES }, startsAt },
+              ],
+            },
+            orderBy: { startsAt: 'asc' },
+            select: {
+              id: true,
+              leadId: true,
+              status: true,
+              startsAt: true,
+              endsAt: true,
+              notes: true,
+              retentionExpiresAt: true,
             },
           });
-          if (pending.leadId) {
-            const lead = await tx.lead.findFirst({
-              where: { id: pending.leadId, tenantId: tenant.id },
-              select: { notes: true, customFields: true },
+          if (
+            pending &&
+            pending.status === CalendarEventStatus.REQUESTED &&
+            pending.retentionExpiresAt &&
+            pending.retentionExpiresAt <= now
+          ) {
+            // Retention lapsed: free the old request (lead preserved) and
+            // fall through to create a fresh one for the chosen slot.
+            await tx.calendarEvent.update({
+              where: { id: pending.id },
+              data: {
+                status: CalendarEventStatus.CANCELLED,
+                cancelledAt: now,
+                retentionExpiresAt: null,
+                notes: appendNote(pending.notes, expiredNote(now)),
+              },
             });
-            if (lead) {
+            if (pending.leadId) {
+              const lead = await tx.lead.findFirst({
+                where: { id: pending.leadId, tenantId: tenant.id },
+                select: { notes: true, customFields: true },
+              });
+              if (lead) {
+                await tx.lead.update({
+                  where: { id: pending.leadId },
+                  data: {
+                    notes: appendNote(lead.notes, expiredNote(now)),
+                    customFields: bookingCustomFields(lead.customFields, 'expired') as never,
+                  },
+                });
+              }
+            }
+          } else if (pending) {
+            if (pending.leadId) {
+              const existingLead = await tx.lead.findFirst({
+                where: { id: pending.leadId, tenantId: tenant.id },
+                select: { customFields: true },
+              });
               await tx.lead.update({
                 where: { id: pending.leadId },
                 data: {
-                  notes: appendNote(lead.notes, expiredNote(now)),
-                  customFields: bookingCustomFields(lead.customFields, 'expired') as never,
+                  notes: publicRequestNotes({
+                    name,
+                    whatsapp,
+                    city,
+                    state,
+                    serviceType,
+                    description,
+                    startsAt: pending.startsAt,
+                    privacy,
+                  }),
+                  customFields: {
+                    ...(existingLead?.customFields as Record<string, unknown> | null),
+                    privacy,
+                  } as never,
                 },
               });
             }
+            const deduped = {
+              status: pending.status,
+              startsAt: pending.startsAt.toISOString(),
+              endsAt: pending.endsAt.toISOString(),
+              bookingMode: config.bookingMode,
+              retentionExpiresAt:
+                pending.retentionExpiresAt?.toISOString() ?? retentionFromNotes(pending.notes),
+              deduplicated: true,
+              message:
+                'Já existe uma solicitação pendente para este WhatsApp. Confirmamos pelo WhatsApp informado.',
+            };
+            return {
+              result: deduped,
+              status: 201,
+              resourceType: 'calendar-event',
+              resourceId: pending.id,
+              snapshot: { ...deduped },
+            };
           }
-        } else if (pending) {
-          if (pending.leadId) {
-            const existingLead = await tx.lead.findFirst({
-              where: { id: pending.leadId, tenantId: tenant.id },
-              select: { customFields: true },
-            });
-            await tx.lead.update({
-              where: { id: pending.leadId },
-              data: {
-                notes: publicRequestNotes({
-                  name,
-                  whatsapp,
-                  city,
-                  state,
-                  serviceType,
-                  description,
-                  startsAt: pending.startsAt,
-                  privacy,
-                }),
-                customFields: {
-                  ...(existingLead?.customFields as Record<string, unknown> | null),
-                  privacy,
-                } as never,
-              },
-            });
-          }
-          return {
-            status: pending.status,
-            startsAt: pending.startsAt.toISOString(),
-            endsAt: pending.endsAt.toISOString(),
-            bookingMode: config.bookingMode,
-            retentionExpiresAt:
-              pending.retentionExpiresAt?.toISOString() ?? retentionFromNotes(pending.notes),
-            deduplicated: true,
-            message:
-              'Já existe uma solicitação pendente para este WhatsApp. Confirmamos pelo WhatsApp informado.',
-          };
         }
-      }
 
-      // Revalidate the slot against the live public grid (window,
-      // min notice, horizon, occupation with travel buffer).
-      // Same fail-closed rule as publicAvailability: only configured
-      // participating technicians count as capacity.
-      const technicianIds = config.technicianIds;
-      const events = await tx.calendarEvent.findMany({
-        where: {
-          tenantId: tenant.id,
-          status: { in: OCCUPYING_STATUSES },
-          startsAt: { lt: new Date(endsAt.getTime() + 24 * 60 * 60_000) },
-          endsAt: { gt: new Date(startsAt.getTime() - 24 * 60 * 60_000) },
-          OR: [
-            { status: { not: CalendarEventStatus.REQUESTED } },
-            { retentionExpiresAt: null },
-            { retentionExpiresAt: { gt: now } },
-          ],
-        },
-        select: {
-          startsAt: true,
-          endsAt: true,
-          travelMinutes: true,
-          assignedToId: true,
-          provider: true,
-          serviceType: true,
-        },
-      });
-      const grid = computePublicAvailability(config, technicianIds, events, now);
-      const slotIso = startsAt.toISOString();
-      if (!grid.days.some((day) => day.slots.includes(slotIso))) {
-        throw new ConflictException(
-          'Este horário não está mais disponível. Escolha outro horário.',
-        );
-      }
-
-      const direct = config.bookingMode === 'DIRECT';
-      const status = direct ? CalendarEventStatus.CONFIRMED : CalendarEventStatus.REQUESTED;
-      // Retention holds the slot until Carlos confirms; never past the
-      // appointment itself. The expiration cron (PR 4) frees it after.
-      const retentionExpiresAt = direct
-        ? null
-        : new Date(
-            Math.min(now.getTime() + config.retentionHours * 60 * 60_000, startsAt.getTime()),
+        // Revalidate the slot against the live public grid (window,
+        // min notice, horizon, occupation with travel buffer).
+        // Same fail-closed rule as publicAvailability: only configured
+        // participating technicians count as capacity.
+        const technicianIds = config.technicianIds;
+        const events = await tx.calendarEvent.findMany({
+          where: {
+            tenantId: tenant.id,
+            status: { in: OCCUPYING_STATUSES },
+            startsAt: { lt: new Date(endsAt.getTime() + 24 * 60 * 60_000) },
+            endsAt: { gt: new Date(startsAt.getTime() - 24 * 60 * 60_000) },
+            OR: [
+              { status: { not: CalendarEventStatus.REQUESTED } },
+              { retentionExpiresAt: null },
+              { retentionExpiresAt: { gt: now } },
+            ],
+          },
+          select: {
+            startsAt: true,
+            endsAt: true,
+            travelMinutes: true,
+            assignedToId: true,
+            provider: true,
+            serviceType: true,
+          },
+        });
+        const grid = computePublicAvailability(config, technicianIds, events, now);
+        const slotIso = startsAt.toISOString();
+        if (!grid.days.some((day) => day.slots.includes(slotIso))) {
+          throw new ConflictException(
+            'Este horário não está mais disponível. Escolha outro horário.',
           );
+        }
 
-      const savedContact =
-        contact ??
-        (await tx.contact.create({
-          data: { tenantId: tenant.id, name, phone: whatsapp, whatsappExternalId: whatsapp },
-          select: { id: true, name: true },
-        }));
-      const notes = publicRequestNotes({
-        name,
-        whatsapp,
-        city,
-        state,
-        serviceType,
-        description,
-        startsAt,
-        retentionExpiresAt,
-        privacy,
-      });
-      const lead = await tx.lead.create({
-        data: {
-          tenantId: tenant.id,
-          contactId: savedContact.id,
-          title: `Solicitação de atendimento — ${name}`,
-          source: LeadSource.WEB,
-          notes,
-          customFields: {
-            origin: 'public-booking',
-            whatsapp,
-            city,
-            state,
-            serviceType,
-            description: description ?? null,
-            requestedStartsAt: slotIso,
-            retentionExpiresAt: retentionExpiresAt?.toISOString() ?? null,
-            privacy,
-          } as never,
-        },
-        select: { id: true },
-      });
-      const event = await tx.calendarEvent.create({
-        data: {
-          tenantId: tenant.id,
-          title: `Atendimento solicitado — ${name}`,
-          startsAt,
-          endsAt,
-          type: 'meeting',
-          status,
+        const direct = config.bookingMode === 'DIRECT';
+        const status = direct ? CalendarEventStatus.CONFIRMED : CalendarEventStatus.REQUESTED;
+        // Retention holds the slot until Carlos confirms; never past the
+        // appointment itself. The expiration cron (PR 4) frees it after.
+        const retentionExpiresAt = direct
+          ? null
+          : new Date(
+              Math.min(now.getTime() + config.retentionHours * 60 * 60_000, startsAt.getTime()),
+            );
+
+        const savedContact =
+          contact ??
+          (await tx.contact.create({
+            data: { tenantId: tenant.id, name, phone: whatsapp, whatsappExternalId: whatsapp },
+            select: { id: true, name: true },
+          }));
+        const notes = publicRequestNotes({
+          name,
+          whatsapp,
+          city,
+          state,
           serviceType,
-          travelMinutes: config.travelMinutes,
-          address: dto.address?.trim() || undefined,
-          notes,
-          leadId: lead.id,
+          description,
+          startsAt,
           retentionExpiresAt,
-          provider: 'crm',
-        },
-        select: { id: true, status: true, startsAt: true, endsAt: true },
-      });
+          privacy,
+        });
+        const lead = await tx.lead.create({
+          data: {
+            tenantId: tenant.id,
+            contactId: savedContact.id,
+            title: `Solicitação de atendimento — ${name}`,
+            source: LeadSource.WEB,
+            notes,
+            customFields: {
+              origin: 'public-booking',
+              whatsapp,
+              city,
+              state,
+              serviceType,
+              description: description ?? null,
+              requestedStartsAt: slotIso,
+              retentionExpiresAt: retentionExpiresAt?.toISOString() ?? null,
+              privacy,
+            } as never,
+          },
+          select: { id: true },
+        });
+        const event = await tx.calendarEvent.create({
+          data: {
+            tenantId: tenant.id,
+            title: `Atendimento solicitado — ${name}`,
+            startsAt,
+            endsAt,
+            type: 'meeting',
+            status,
+            serviceType,
+            travelMinutes: config.travelMinutes,
+            address: dto.address?.trim() || undefined,
+            notes,
+            leadId: lead.id,
+            retentionExpiresAt,
+            provider: 'crm',
+          },
+          select: { id: true, status: true, startsAt: true, endsAt: true },
+        });
 
-      notification = {
-        name,
-        whatsapp,
-        city,
-        state,
-        serviceLabel: SERVICE_LABEL[serviceType],
-        startsAt,
-        direct,
-      };
-      return {
-        status: event.status,
-        startsAt: event.startsAt.toISOString(),
-        endsAt: event.endsAt.toISOString(),
-        bookingMode: config.bookingMode,
-        retentionExpiresAt: retentionExpiresAt?.toISOString() ?? null,
-        deduplicated: false,
-        message: direct
-          ? 'Horário reservado. Confirmamos os detalhes pelo WhatsApp informado.'
-          : 'Solicitação recebida. Confirmamos pelo WhatsApp informado.',
-      };
+        notification = {
+          name,
+          whatsapp,
+          city,
+          state,
+          serviceLabel: SERVICE_LABEL[serviceType],
+          startsAt,
+          direct,
+        };
+        const created = {
+          status: event.status,
+          startsAt: event.startsAt.toISOString(),
+          endsAt: event.endsAt.toISOString(),
+          bookingMode: config.bookingMode,
+          retentionExpiresAt: retentionExpiresAt?.toISOString() ?? null,
+          deduplicated: false,
+          message: direct
+            ? 'Horário reservado. Confirmamos os detalhes pelo WhatsApp informado.'
+            : 'Solicitação recebida. Confirmamos pelo WhatsApp informado.',
+        };
+        return {
+          result: created,
+          status: 201,
+          resourceType: 'calendar-event',
+          resourceId: event.id,
+          snapshot: { ...created },
+        };
+      },
+      replay: async (tx, record) => {
+        const snapshot = record.response_snapshot as {
+          status: CalendarEventStatus;
+          startsAt: string;
+          endsAt: string;
+          bookingMode: string;
+          retentionExpiresAt: string | null;
+          message: string;
+        } | null;
+        if (snapshot) return { ...snapshot, deduplicated: true };
+        const event = record.resource_id
+          ? await tx.calendarEvent.findFirst({
+              where: { id: record.resource_id, tenantId: tenant.id },
+              select: { status: true, startsAt: true, endsAt: true, retentionExpiresAt: true },
+            })
+          : null;
+        if (!event) throw new GoneException('Solicitação não existe mais');
+        return {
+          status: event.status,
+          startsAt: event.startsAt.toISOString(),
+          endsAt: event.endsAt.toISOString(),
+          bookingMode: 'REQUEST',
+          retentionExpiresAt: event.retentionExpiresAt?.toISOString() ?? null,
+          deduplicated: true,
+          message: 'Solicitação já registrada. Confirmamos pelo WhatsApp informado.',
+        };
+      },
     });
-    if (notification && this.telegramNotifier) {
+    if (!outcome.replayed && notification && this.telegramNotifier) {
       // Best-effort: the booking already committed; a Telegram failure
       // (or a misbehaving notifier) must never fail the request.
       try {
@@ -704,7 +810,7 @@ export class CalendarService {
         // TelegramBookingNotifier already logs; swallow anything else.
       }
     }
-    return result;
+    return outcome;
   }
 
   /**
@@ -719,78 +825,210 @@ export class CalendarService {
     dto: ConfirmBookingRequestDto,
     actorUserId?: string,
     now: Date = new Date(),
+    idempotencyKey?: string,
   ) {
-    const existing = await this.prisma.calendarEvent.findFirst({ where: { id, tenantId } });
-    if (!existing) throw new NotFoundException(`Event ${id} not found`);
-    if (existing.status !== CalendarEventStatus.REQUESTED) {
-      throw new BadRequestException('Só uma solicitação pendente pode ser confirmada.');
-    }
-    if (existing.retentionExpiresAt && existing.retentionExpiresAt <= now) {
-      await this.expireBookingRequest(tenantId, existing, now);
+    return (
+      await this.confirmBookingRequestIdempotent(
+        tenantId,
+        id,
+        dto,
+        actorUserId,
+        now,
+        idempotencyKey,
+      )
+    ).result;
+  }
+
+  /**
+   * Confirmar solicitação (spec 061 fatia 1, classe B): lock da linha +
+   * update condicional em REQUESTED + lead na mesma transação. Retry com
+   * a mesma chave replaya; sem chave, segunda chamada barra no estado.
+   */
+  async confirmBookingRequestIdempotent(
+    tenantId: string,
+    id: string,
+    dto: ConfirmBookingRequestDto,
+    actorUserId?: string,
+    now: Date = new Date(),
+    idempotencyKey?: string,
+  ) {
+    // Retenção vencida expira fora da transação idempotente (o efeito de
+    // liberar o horário precisa commitar mesmo com o erro 409).
+    const pre = await runWithTenant(tenantId, async () =>
+      this.prisma.calendarEvent.findFirst({ where: { id, tenantId } }),
+    );
+    if (
+      pre &&
+      pre.status === CalendarEventStatus.REQUESTED &&
+      pre.retentionExpiresAt &&
+      pre.retentionExpiresAt <= now
+    ) {
+      await runWithTenant(tenantId, async () => this.expireBookingRequest(tenantId, pre, now));
       throw new ConflictException(
         'A retenção desta solicitação expirou e o horário foi liberado. ' +
           'O lead foi preservado; combine um novo horário com o cliente.',
       );
     }
-    await this.assertReferencesBelongToTenant(tenantId, { assignedToId: dto.assignedToId });
-    const travelMinutes = dto.travelMinutes ?? existing.travelMinutes;
-    await this.assertNoConflict(tenantId, {
-      assignedToId: dto.assignedToId,
-      startsAt: existing.startsAt,
-      endsAt: existing.endsAt,
-      travelMinutes,
-      excludeEventId: id,
-    });
-    const actorId = await this.resolveActorId(tenantId, actorUserId);
-    const updated = await this.prisma.calendarEvent.update({
-      where: { id },
-      data: {
-        status: CalendarEventStatus.CONFIRMED,
-        assignedToId: dto.assignedToId,
-        travelMinutes,
-        retentionExpiresAt: null,
-        cancelledAt: null,
-        notes: appendNote(existing.notes, `Solicitação confirmada em ${now.toISOString()}.`),
-        updatedById: actorId,
+    return this.idempotency.execute({
+      tenantId,
+      actorType: 'user',
+      actorId: actorUserId,
+      operationId: 'calendar.booking.confirm',
+      key: idempotencyKey,
+      fingerprintPayload: { eventId: id, dto },
+      execute: async (tx) => {
+        const existing = await this.lockEvent(tx, tenantId, id);
+        if (existing.status !== CalendarEventStatus.REQUESTED) {
+          throw new BadRequestException('Só uma solicitação pendente pode ser confirmada.');
+        }
+        if (existing.retentionExpiresAt && existing.retentionExpiresAt <= now) {
+          throw new ConflictException(
+            'A retenção desta solicitação expirou e o horário foi liberado. ' +
+              'O lead foi preservado; combine um novo horário com o cliente.',
+          );
+        }
+        await this.assertReferencesBelongToTenant(tenantId, { assignedToId: dto.assignedToId }, tx);
+        const travelMinutes = dto.travelMinutes ?? existing.travelMinutes;
+        await this.advisoryLock(tx, `${tenantId}:calendar-tech:${dto.assignedToId}`);
+        await this.assertNoConflict(
+          tenantId,
+          {
+            assignedToId: dto.assignedToId,
+            startsAt: existing.startsAt,
+            endsAt: existing.endsAt,
+            travelMinutes,
+            excludeEventId: id,
+          },
+          tx,
+        );
+        const actorId = await this.resolveActorId(tenantId, actorUserId, tx);
+        const updated = await tx.calendarEvent.updateMany({
+          where: { id, tenantId, status: CalendarEventStatus.REQUESTED },
+          data: {
+            status: CalendarEventStatus.CONFIRMED,
+            assignedToId: dto.assignedToId,
+            travelMinutes,
+            retentionExpiresAt: null,
+            cancelledAt: null,
+            notes: appendNote(existing.notes, `Solicitação confirmada em ${now.toISOString()}.`),
+            updatedById: actorId,
+          },
+        });
+        if (updated.count === 0) {
+          throw new BadRequestException('Só uma solicitação pendente pode ser confirmada.');
+        }
+        await this.markLeadBooking(tenantId, existing.leadId, 'confirmed', now, undefined, tx);
+        const event = await tx.calendarEvent.findFirst({ where: { id, tenantId } });
+        if (!event) throw new NotFoundException(`Event ${id} not found`);
+        return {
+          result: event,
+          status: 201,
+          resourceType: 'calendar-event',
+          resourceId: id,
+        };
       },
+      authorizeReplay: async (tx) => {
+        if (actorUserId) {
+          await assertCurrentActorRole(tx, tenantId, actorUserId, [
+            UserRole.ADMIN,
+            UserRole.MANAGER,
+            UserRole.SALES,
+          ]);
+        }
+      },
+      replay: async (tx) => this.replayEvent(tx, tenantId, id),
     });
-    await this.markLeadBooking(tenantId, existing.leadId, 'confirmed', now);
-    return updated;
   }
 
-  /**
-   * Reject a pending public request (phase 2, PR 4): the slot is freed
-   * (CANCELLED, history preserved) and the lead stays for follow-up.
-   */
   async rejectBookingRequest(
     tenantId: string,
     id: string,
     dto: RejectBookingRequestDto,
     actorUserId?: string,
     now: Date = new Date(),
+    idempotencyKey?: string,
   ) {
-    const existing = await this.prisma.calendarEvent.findFirst({ where: { id, tenantId } });
-    if (!existing) throw new NotFoundException(`Event ${id} not found`);
-    if (existing.status !== CalendarEventStatus.REQUESTED) {
-      throw new BadRequestException('Só uma solicitação pendente pode ser recusada.');
-    }
-    const actorId = await this.resolveActorId(tenantId, actorUserId);
-    const reason = dto.reason?.trim();
-    const updated = await this.prisma.calendarEvent.update({
-      where: { id },
-      data: {
-        status: CalendarEventStatus.CANCELLED,
-        cancelledAt: now,
-        retentionExpiresAt: null,
-        notes: appendNote(
-          existing.notes,
-          `Solicitação recusada em ${now.toISOString()}.${reason ? ` Motivo: ${reason}` : ''}`,
-        ),
-        updatedById: actorId,
+    return (
+      await this.rejectBookingRequestIdempotent(tenantId, id, dto, actorUserId, now, idempotencyKey)
+    ).result;
+  }
+
+  /** Recusar solicitação (classe B): idem confirmar, liberando o horário. */
+  async rejectBookingRequestIdempotent(
+    tenantId: string,
+    id: string,
+    dto: RejectBookingRequestDto,
+    actorUserId?: string,
+    now: Date = new Date(),
+    idempotencyKey?: string,
+  ) {
+    return this.idempotency.execute({
+      tenantId,
+      actorType: 'user',
+      actorId: actorUserId,
+      operationId: 'calendar.booking.reject',
+      key: idempotencyKey,
+      fingerprintPayload: { eventId: id, dto },
+      execute: async (tx) => {
+        const existing = await this.lockEvent(tx, tenantId, id);
+        if (existing.status !== CalendarEventStatus.REQUESTED) {
+          throw new BadRequestException('Só uma solicitação pendente pode ser recusada.');
+        }
+        const actorId = await this.resolveActorId(tenantId, actorUserId, tx);
+        const reason = dto.reason?.trim();
+        const updated = await tx.calendarEvent.updateMany({
+          where: { id, tenantId, status: CalendarEventStatus.REQUESTED },
+          data: {
+            status: CalendarEventStatus.CANCELLED,
+            cancelledAt: now,
+            retentionExpiresAt: null,
+            notes: appendNote(
+              existing.notes,
+              `Solicitação recusada em ${now.toISOString()}.${reason ? ` Motivo: ${reason}` : ''}`,
+            ),
+            updatedById: actorId,
+          },
+        });
+        if (updated.count === 0) {
+          throw new BadRequestException('Só uma solicitação pendente pode ser recusada.');
+        }
+        await this.markLeadBooking(tenantId, existing.leadId, 'rejected', now, reason, tx);
+        const event = await tx.calendarEvent.findFirst({ where: { id, tenantId } });
+        if (!event) throw new NotFoundException(`Event ${id} not found`);
+        return {
+          result: event,
+          status: 201,
+          resourceType: 'calendar-event',
+          resourceId: id,
+        };
       },
+      authorizeReplay: async (tx) => {
+        if (actorUserId) {
+          await assertCurrentActorRole(tx, tenantId, actorUserId, [
+            UserRole.ADMIN,
+            UserRole.MANAGER,
+            UserRole.SALES,
+          ]);
+        }
+      },
+      replay: async (tx) => this.replayEvent(tx, tenantId, id),
     });
-    await this.markLeadBooking(tenantId, existing.leadId, 'rejected', now, reason);
-    return updated;
+  }
+
+  private async lockEvent(tx: Prisma.TransactionClient, tenantId: string, id: string) {
+    const locked = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM calendar_events WHERE id = ${id} AND tenant_id = ${tenantId} FOR UPDATE
+    `;
+    if (locked.length === 0) throw new NotFoundException(`Event ${id} not found`);
+    const event = await tx.calendarEvent.findFirst({ where: { id, tenantId } });
+    if (!event) throw new NotFoundException(`Event ${id} not found`);
+    return event;
+  }
+
+  private async replayEvent(tx: Prisma.TransactionClient, tenantId: string, id: string) {
+    const event = await tx.calendarEvent.findFirst({ where: { id, tenantId } });
+    if (!event) throw new GoneException('Evento não existe mais');
+    return event;
   }
 
   /**
@@ -849,9 +1087,11 @@ export class CalendarService {
     outcome: 'confirmed' | 'rejected' | 'expired',
     now: Date,
     reason?: string,
+    tx?: Prisma.TransactionClient,
   ) {
     if (!leadId) return;
-    const lead = await this.prisma.lead.findFirst({
+    const db = this.db(tx);
+    const lead = await db.lead.findFirst({
       where: { id: leadId, tenantId },
       select: { notes: true, customFields: true },
     });
@@ -862,7 +1102,7 @@ export class CalendarService {
         : outcome === 'rejected'
           ? `Solicitação recusada em ${now.toISOString()}.${reason ? ` Motivo: ${reason}` : ''}`
           : expiredNote(now);
-    await this.prisma.lead.update({
+    await db.lead.update({
       where: { id: leadId },
       data: {
         notes: appendNote(lead.notes, line),
@@ -871,44 +1111,92 @@ export class CalendarService {
     });
   }
 
-  async create(tenantId: string, dto: CreateCalendarEventDto, actorUserId?: string) {
+  async create(
+    tenantId: string,
+    dto: CreateCalendarEventDto,
+    actorUserId?: string,
+    idempotencyKey?: string,
+  ) {
+    return (await this.createIdempotent(tenantId, dto, actorUserId, idempotencyKey)).result;
+  }
+
+  /**
+   * Criar evento (spec 061 fatia 1, classe C): chave por tentativa e
+   * lock advisory por técnico — check de conflito e insert na mesma
+   * transação serializada, sem corrida de duplo agendamento.
+   */
+  async createIdempotent(
+    tenantId: string,
+    dto: CreateCalendarEventDto,
+    actorUserId?: string,
+    idempotencyKey?: string,
+  ) {
     const startsAt = new Date(dto.startsAt);
     const endsAt = new Date(dto.endsAt);
     this.assertValidRange(startsAt, endsAt);
-    await this.assertReferencesBelongToTenant(tenantId, dto);
-    const status = dto.status ?? CalendarEventStatus.CONFIRMED;
-    const travelMinutes = dto.travelMinutes ?? 0;
-    if (dto.assignedToId && OCCUPYING_STATUSES.includes(status)) {
-      await this.assertNoConflict(tenantId, {
-        assignedToId: dto.assignedToId,
-        startsAt,
-        endsAt,
-        travelMinutes,
-      });
-    }
-    const actorId = await this.resolveActorId(tenantId, actorUserId);
-    return this.prisma.calendarEvent.create({
-      data: {
-        tenantId,
-        title: dto.title.trim(),
-        startsAt,
-        endsAt,
-        allDay: dto.allDay ?? false,
-        type: dto.type ?? 'meeting',
-        status,
-        serviceType: dto.serviceType,
-        priority: dto.priority,
-        address: dto.address?.trim() || undefined,
-        travelMinutes,
-        notes: dto.notes,
-        assignedToId: dto.assignedToId,
-        conversationId: dto.conversationId,
-        leadId: dto.leadId,
-        taskId: dto.taskId,
-        provider: 'crm',
-        createdById: actorId,
-        updatedById: actorId,
-        cancelledAt: status === CalendarEventStatus.CANCELLED ? new Date() : undefined,
+    return this.idempotency.execute({
+      tenantId,
+      actorType: 'user',
+      actorId: actorUserId,
+      operationId: 'calendar.event.create',
+      key: idempotencyKey,
+      fingerprintPayload: { dto },
+      execute: async (tx) => {
+        await this.assertReferencesBelongToTenant(tenantId, dto, tx);
+        const status = dto.status ?? CalendarEventStatus.CONFIRMED;
+        const travelMinutes = dto.travelMinutes ?? 0;
+        if (dto.assignedToId && OCCUPYING_STATUSES.includes(status)) {
+          await this.advisoryLock(tx, `${tenantId}:calendar-tech:${dto.assignedToId}`);
+          await this.assertNoConflict(
+            tenantId,
+            { assignedToId: dto.assignedToId, startsAt, endsAt, travelMinutes },
+            tx,
+          );
+        }
+        const actorId = await this.resolveActorId(tenantId, actorUserId, tx);
+        const event = await tx.calendarEvent.create({
+          data: {
+            tenantId,
+            title: dto.title.trim(),
+            startsAt,
+            endsAt,
+            allDay: dto.allDay ?? false,
+            type: dto.type ?? 'meeting',
+            status,
+            serviceType: dto.serviceType,
+            priority: dto.priority,
+            address: dto.address?.trim() || undefined,
+            travelMinutes,
+            notes: dto.notes,
+            assignedToId: dto.assignedToId,
+            conversationId: dto.conversationId,
+            leadId: dto.leadId,
+            taskId: dto.taskId,
+            provider: 'crm',
+            createdById: actorId,
+            updatedById: actorId,
+            cancelledAt: status === CalendarEventStatus.CANCELLED ? new Date() : undefined,
+          },
+        });
+        return {
+          result: event,
+          status: 201,
+          resourceType: 'calendar-event',
+          resourceId: event.id,
+        };
+      },
+      authorizeReplay: async (tx) => {
+        if (actorUserId) {
+          await assertCurrentActorRole(tx, tenantId, actorUserId, [
+            UserRole.ADMIN,
+            UserRole.MANAGER,
+            UserRole.SALES,
+          ]);
+        }
+      },
+      replay: async (tx, record) => {
+        if (!record.resource_id) throw new GoneException('Evento não existe mais');
+        return this.replayEvent(tx, tenantId, record.resource_id);
       },
     });
   }
@@ -1012,16 +1300,18 @@ export class CalendarService {
       leadId?: string | null;
       taskId?: string | null;
     },
+    tx?: Prisma.TransactionClient,
   ) {
+    const db = this.db(tx);
     if (refs.assignedToId) {
-      const user = await this.prisma.user.findFirst({
+      const user = await db.user.findFirst({
         where: { id: refs.assignedToId, tenantId },
         select: { id: true },
       });
       if (!user) throw new BadRequestException('assignedToId does not belong to this tenant');
     }
     if (refs.conversationId) {
-      const conversation = await this.prisma.conversation.findFirst({
+      const conversation = await db.conversation.findFirst({
         where: { id: refs.conversationId, tenantId },
         select: { id: true },
       });
@@ -1030,14 +1320,14 @@ export class CalendarService {
       }
     }
     if (refs.leadId) {
-      const lead = await this.prisma.lead.findFirst({
+      const lead = await db.lead.findFirst({
         where: { id: refs.leadId, tenantId, deletedAt: null },
         select: { id: true },
       });
       if (!lead) throw new BadRequestException('leadId does not belong to this tenant');
     }
     if (refs.taskId) {
-      const task = await this.prisma.task.findFirst({
+      const task = await db.task.findFirst({
         where: { id: refs.taskId, tenantId, deletedAt: null },
         select: { id: true },
       });
@@ -1062,12 +1352,13 @@ export class CalendarService {
       travelMinutes: number;
       excludeEventId?: string;
     },
+    tx?: Prisma.TransactionClient,
   ) {
     const occupiedFrom = new Date(candidate.startsAt.getTime() - candidate.travelMinutes * 60_000);
     // Broad window: any event that could overlap once its own travel
     // buffer (max 1440 minutes) is applied.
     const searchFrom = new Date(occupiedFrom.getTime() - 1440 * 60_000);
-    const others = await this.prisma.calendarEvent.findMany({
+    const others = await this.db(tx).calendarEvent.findMany({
       where: {
         tenantId,
         assignedToId: candidate.assignedToId,
@@ -1096,9 +1387,10 @@ export class CalendarService {
   private async resolveActorId(
     tenantId: string,
     actorUserId?: string,
+    tx?: Prisma.TransactionClient,
   ): Promise<string | undefined> {
     if (!actorUserId) return undefined;
-    const user = await this.prisma.user.findFirst({
+    const user = await this.db(tx).user.findFirst({
       where: { id: actorUserId, tenantId },
       select: { id: true },
     });

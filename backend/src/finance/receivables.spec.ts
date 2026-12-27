@@ -35,7 +35,17 @@ function setup(invoice: any) {
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
   };
-  const events = { publish: jest.fn().mockResolvedValue(undefined) };
+  // Spec 061 fatia 1: pagamento/reabertura/cobrança rodam na transação
+  // do núcleo (withTenant) com lock da fatura e outbox na mesma tx.
+  prisma.$queryRaw = jest.fn().mockResolvedValue([{ id: invoice.id }]);
+  prisma.withTenant = jest.fn((_tenantId: string, fn: (tx: unknown) => Promise<unknown>) =>
+    fn(prisma),
+  );
+  const events = {
+    publish: jest.fn().mockResolvedValue(undefined),
+    publishInTx: jest.fn().mockResolvedValue({ eventId: 'ev-1', duplicate: false }),
+    dispatchAfterCommit: jest.fn().mockResolvedValue(undefined),
+  };
   const notifier = { notify: jest.fn().mockResolvedValue(true) };
   return {
     service: new FinanceService(prisma as any, events as any, notifier as any),

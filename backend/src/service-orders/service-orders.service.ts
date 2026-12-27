@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  GoneException,
   Injectable,
   NotFoundException,
   Optional,
@@ -42,6 +43,11 @@ import {
 } from './service-order-presenter';
 import { buildServiceOrderPdf } from '../common/document-pdf';
 import { StorageService } from '../storage/storage.service';
+import {
+  assertCurrentActorRole,
+  IdempotencyService,
+  IdempotentResult,
+} from '../idempotency/idempotency.service';
 import { detectPhotoKind, MAX_PHOTO_BYTES } from '../common/photo-validation';
 import { randomUUID } from 'node:crypto';
 
@@ -76,10 +82,15 @@ const EXECUTION_TRANSITIONS: Record<string, ServiceOrderStatus[]> = {
  */
 @Injectable()
 export class ServiceOrdersService {
+  private readonly idempotency: IdempotencyService;
+
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly storage?: StorageService,
-  ) {}
+    @Optional() idempotency?: IdempotencyService,
+  ) {
+    this.idempotency = idempotency ?? new IdempotencyService(prisma);
+  }
 
   async findAll(
     tenantId: string,
@@ -111,66 +122,116 @@ export class ServiceOrdersService {
     tenantId: string,
     actor: Actor,
     dto: CreateServiceOrderDto,
+    idempotencyKey?: string,
   ): Promise<Record<string, unknown>> {
+    return (await this.createIdempotent(tenantId, actor, dto, idempotencyKey)).result;
+  }
+
+  /**
+   * Criar OS (spec 061 fatia 1, classe C): chave por tentativa; retry
+   * replaya a OS criada (relida e reapresentada p/ o ator atual), sem
+   * consumir número novo nem duplicar itens/auditoria.
+   */
+  async createIdempotent(
+    tenantId: string,
+    actor: Actor,
+    dto: CreateServiceOrderDto,
+    idempotencyKey?: string,
+  ): Promise<IdempotentResult<Record<string, unknown>>> {
     assertCommercial(actor);
+    return this.idempotency.execute({
+      tenantId,
+      actorType: 'user',
+      actorId: actor.sub,
+      operationId: 'service-order.create',
+      key: idempotencyKey,
+      fingerprintPayload: { dto },
+      execute: async (tx) => {
+        const created = await this.createInTx(tx, tenantId, actor, dto);
+        return {
+          result: presentServiceOrder(created, actor),
+          status: 201,
+          resourceType: 'service-order',
+          resourceId: created.id,
+        };
+      },
+      authorizeReplay: async (tx) => {
+        assertCommercial(actor);
+        await assertCurrentActorRole(tx, tenantId, actor.sub, [
+          UserRole.ADMIN,
+          UserRole.MANAGER,
+          UserRole.SALES,
+        ]);
+      },
+      replay: async (tx, record) => {
+        const order = record.resource_id
+          ? await tx.serviceOrder.findFirst({
+              where: { id: record.resource_id, tenantId },
+              include: ORDER_INCLUDE,
+            })
+          : null;
+        if (!order) throw new GoneException('Ordem de serviço não existe mais');
+        return presentServiceOrder(order, actor);
+      },
+    });
+  }
+
+  private async createInTx(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    actor: Actor,
+    dto: CreateServiceOrderDto,
+  ) {
     const areas = assertValidAreas(dto.areas);
     const items = dto.items ?? [];
     const totals = computeServiceOrderTotals(items, dto);
-    const created = await this.prisma.withTenant(tenantId, async (tx) => {
-      await this.assertLinks(tx, tenantId, dto);
-      const number = await nextDocumentNumber(
-        tx,
+    await this.assertLinks(tx, tenantId, dto);
+    const number = await nextDocumentNumber(tx, tenantId, DocumentSequenceKind.SERVICE_ORDER, 'OS');
+    const order = await tx.serviceOrder.create({
+      data: {
         tenantId,
-        DocumentSequenceKind.SERVICE_ORDER,
-        'OS',
-      );
-      const order = await tx.serviceOrder.create({
-        data: {
-          tenantId,
-          number,
-          title: dto.title,
-          leadId: dto.leadId,
-          companyId: dto.companyId,
-          contactId: dto.contactId,
-          calendarEventId: dto.calendarEventId,
-          assignedToId: dto.assignedToId,
-          ...normalizeClientAddress(dto),
-          status: dto.scheduledFor ? ServiceOrderStatus.SCHEDULED : ServiceOrderStatus.OPEN,
-          type: dto.type,
-          priority: dto.priority,
-          location: dto.location,
-          areas,
-          problem: dto.problem,
-          diagnosis: dto.diagnosis,
-          observations: dto.observations,
-          checklist: EMPTY_CHECKLIST,
-          scheduledFor: dto.scheduledFor ? new Date(dto.scheduledFor) : undefined,
-          laborTotal: totals.laborTotal,
-          materialsTotal: totals.materialsTotal,
-          travelValue: totals.travelValue,
-          subtotal: totals.subtotal,
-          discountPercent: totals.discountPercent,
-          discountValue: totals.discountValue,
-          totalValue: totals.totalValue,
-          totalCost: totals.totalCost,
-          paymentMethod: dto.paymentMethod,
-          pixKey: dto.pixKey,
-          pixBeneficiary: dto.pixBeneficiary,
-          dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
-          warrantyDays: dto.warrantyDays,
-          warrantyTerms: dto.warrantyTerms,
-          createdById: actor.sub,
-          updatedById: actor.sub,
-          items: { create: this.itemRows(tenantId, items, totals.lineTotals) },
-        },
-        include: ORDER_INCLUDE,
-      });
-      await auditDocumentEvent(tx, tenantId, actor.sub, 'ServiceOrder', order.id, 'created', {
         number,
-      });
-      return order;
+        title: dto.title,
+        leadId: dto.leadId,
+        companyId: dto.companyId,
+        contactId: dto.contactId,
+        calendarEventId: dto.calendarEventId,
+        assignedToId: dto.assignedToId,
+        ...normalizeClientAddress(dto),
+        status: dto.scheduledFor ? ServiceOrderStatus.SCHEDULED : ServiceOrderStatus.OPEN,
+        type: dto.type,
+        priority: dto.priority,
+        location: dto.location,
+        areas,
+        problem: dto.problem,
+        diagnosis: dto.diagnosis,
+        observations: dto.observations,
+        checklist: EMPTY_CHECKLIST,
+        scheduledFor: dto.scheduledFor ? new Date(dto.scheduledFor) : undefined,
+        laborTotal: totals.laborTotal,
+        materialsTotal: totals.materialsTotal,
+        travelValue: totals.travelValue,
+        subtotal: totals.subtotal,
+        discountPercent: totals.discountPercent,
+        discountValue: totals.discountValue,
+        totalValue: totals.totalValue,
+        totalCost: totals.totalCost,
+        paymentMethod: dto.paymentMethod,
+        pixKey: dto.pixKey,
+        pixBeneficiary: dto.pixBeneficiary,
+        dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
+        warrantyDays: dto.warrantyDays,
+        warrantyTerms: dto.warrantyTerms,
+        createdById: actor.sub,
+        updatedById: actor.sub,
+        items: { create: this.itemRows(tenantId, items, totals.lineTotals) },
+      },
+      include: ORDER_INCLUDE,
     });
-    return presentServiceOrder(created, actor);
+    await auditDocumentEvent(tx, tenantId, actor.sub, 'ServiceOrder', order.id, 'created', {
+      number,
+    });
+    return order;
   }
 
   /** Edição comercial (gestor/comercial/diretor), com trava de valor aprovado. */
