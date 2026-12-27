@@ -116,6 +116,46 @@ check(!read('ai-services/requirements.txt').includes('pytest'),
 const dockerignore = read('.dockerignore');
 check(dockerignore.includes('.env'), '.dockerignore da raiz nao exclui .env');
 
+// Spec 066: REASSIGN OWNED BY do superuser bootstrap sempre falha (ele e
+// dono dos objetos do catalogo; provado em 2026-12-26). Transferencia de
+// posse e objeto a objeto, fora dos schemas de sistema e de membros de
+// extensao, com verificacao fail-closed no fim. DROP OWNED idem proibido.
+for (const nome of fs.readdirSync(scriptsDir).filter((n) => /\.(sh|ps1)$/.test(n))) {
+  const rel = `infrastructure/scripts/${nome}`;
+  const executavel = read(rel).split('\n')
+    .filter((linha) => !linha.trimStart().startsWith('#')).join('\n');
+  check(!/\b(REASSIGN|DROP)\s+OWNED\b/i.test(executavel),
+    `${rel} usa REASSIGN/DROP OWNED (falha no bootstrap; transfira objeto a objeto, spec 066)`);
+}
+const n8nRole = read('infrastructure/scripts/setup-n8n-db-role.sh');
+for (const marcador of [
+  "nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')",
+  "relkind IN ('r', 'p', 'v', 'm', 'f')",
+  'pg_get_function_identity_arguments',
+  "deptype = 'e'",
+  'objetos restantes do dono',
+]) {
+  check(n8nRole.includes(marcador),
+    `setup-n8n-db-role.sh sem marcador da transferencia objeto a objeto: ${marcador} (spec 066)`);
+}
+
+// Spec 066: class-validator >=0.15 tem peer incompativel com o Nest 10,
+// aninha em backend/node_modules e derruba o boot (deploy 1abfbb576531).
+// Dependabot nao pode propor >=0.15 ate a spec do Nest compativel; patch
+// 0.14.x continua liberado.
+const dependabot = read('.github/dependabot.yml');
+const blocoNpm = dependabot.split(/-\s+package-ecosystem:/)
+  .find((bloco) => bloco.trimStart().startsWith('npm')) ?? '';
+check(/dependency-name:\s*"?class-validator"?/.test(blocoNpm),
+  'dependabot.yml sem ignore de class-validator no update npm (spec 066)');
+check(/versions:\s*\[\s*">=0\.15\.0"\s*\]/.test(blocoNpm),
+  'dependabot.yml: ignore de class-validator precisa ser versions [">=0.15.0"] (spec 066)');
+check(!/versions:\s*\[[^\]]*">=0\.14/.test(blocoNpm),
+  'dependabot.yml bloqueia class-validator 0.14.x (patch deve continuar, spec 066)');
+const backendPkg = JSON.parse(read('backend/package.json'));
+check(/0\.14\./.test(backendPkg.dependencies?.['class-validator'] ?? ''),
+  'backend/package.json: class-validator fora de 0.14.x com Nest 10 (spec 066)');
+
 if (failures.length) {
   console.error('INFRA_HARDENING_FAIL');
   for (const f of failures) console.error(` - ${f}`);

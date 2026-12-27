@@ -8,6 +8,12 @@ updates:
     groups:
       npm-minor-patch:
         update-types: [minor, patch]
+    # Spec 066: class-validator >=0.15 tem peer incompativel com o Nest 10
+    # (aninha em backend/node_modules e derruba o boot; deploy 1abfbb576531).
+    # Patch 0.14.x continua liberado. Remover na spec do Nest compativel.
+    ignore:
+      - dependency-name: class-validator
+        versions: [">=0.15.0"]
     open-pull-requests-limit: 5
   - package-ecosystem: github-actions
     directory: /
