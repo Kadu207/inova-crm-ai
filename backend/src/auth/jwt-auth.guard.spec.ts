@@ -208,6 +208,38 @@ describe('JwtAuthGuard', () => {
     ).toThrow(UnauthorizedException);
   });
 
+  // Spec 063: conversation_updated traz id da conversa no topo, sem conversation.id
+  const signedSyncReq = (bodyConversationId: unknown) => {
+    const raw = JSON.stringify({ event: 'conversation_updated', id: 416, account_id: 1 });
+    const ts = String(Math.floor(Date.now() / 1000));
+    const sig =
+      'sha256=' +
+      createHmac('sha256', 'sync-secret-test').update(`${ts}.`).update(raw).digest('hex');
+    return {
+      method: 'POST',
+      url: '/api/v1/conversations/sync',
+      tenantId: 'tenant-1',
+      body: { event: 'conversation_updated', accountId: 1, conversationId: bodyConversationId },
+      headers: {
+        authorization: 'Bearer test-n8n-token-0123456789abcdef0123456789',
+        'x-chatwoot-signature': sig,
+        'x-chatwoot-timestamp': ts,
+        'x-chatwoot-raw-body-base64': Buffer.from(raw).toString('base64'),
+      },
+    };
+  };
+
+  it('accepts conversation_updated with top-level id and null conversationId (spec 063)', () => {
+    expect(guard.canActivate(createContext(signedSyncReq(null)))).toBe(true);
+    expect(guard.canActivate(createContext(signedSyncReq(416)))).toBe(true);
+  });
+
+  it('denies conversation_updated with mismatched conversationId (spec 063)', () => {
+    expect(() => guard.canActivate(createContext(signedSyncReq(999)))).toThrow(
+      UnauthorizedException,
+    );
+  });
+
   it('requires signature when CHATWOOT_HMAC_REQUIRED=true', () => {
     config.get.mockImplementation((key: string, def?: string) => {
       if (key === 'N8N_API_TOKEN') return 'test-n8n-token-0123456789abcdef0123456789';

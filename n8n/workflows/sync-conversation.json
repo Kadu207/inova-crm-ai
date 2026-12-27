@@ -54,7 +54,7 @@
             {
               "id": "conv",
               "name": "conversationId",
-              "value": "={{ $json.body?.conversation?.id || $json.conversation?.id }}",
+              "value": "={{ $json.body?.conversation?.id || $json.conversation?.id || $json.body?.id || $json.id }}",
               "type": "number"
             },
             {
@@ -159,7 +159,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ source: 'chatwoot', event: $json.event, accountId: $json.accountId, conversationId: $json.conversationId, status: $json.conversationStatus, assigneeId: $json.assigneeId, name: $json.contactName, phone: $json.contactPhone, email: $json.contactEmail, whatsappExternalId: $json.whatsappExternalId || undefined, senderIdentifier: $json.senderIdentifier || undefined, channel: $json.channel || undefined, telegramUsername: $json.telegramUsername || undefined }) }}",
+        "jsonBody": "={{ JSON.stringify({ source: 'chatwoot', event: $json.event, accountId: $json.accountId, conversationId: $json.conversationId || undefined, status: $json.conversationStatus, assigneeId: $json.assigneeId, name: $json.contactName, phone: $json.contactPhone, email: $json.contactEmail, whatsappExternalId: $json.whatsappExternalId || undefined, senderIdentifier: $json.senderIdentifier || undefined, channel: $json.channel || undefined, telegramUsername: $json.telegramUsername || undefined }) }}",
         "options": {},
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth"
