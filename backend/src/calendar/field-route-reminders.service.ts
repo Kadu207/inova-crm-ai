@@ -142,6 +142,26 @@ export class FieldRouteRemindersService {
     });
   }
 
+  /**
+   * Spec 068: técnicos selecionáveis no slatec (lembrete), vindos do banco —
+   * nunca derivados dos atendimentos da janela (sem atendimento, a lista
+   * ficava vazia mesmo com técnico ativo). Só gestor; papel conferido no
+   * banco. Elegível = ativo e executa em campo (mesma regra do lembrete).
+   */
+  async listFieldTechnicians(tenantId: string, user: JwtPayload) {
+    return this.prisma.withTenant(tenantId, async (tx) => {
+      const actor = await this.resolveActor(tx, tenantId, user);
+      if (!MANAGER_ROLES.includes(actor.role)) {
+        throw new ForbiddenException('Somente gestor/admin lista os técnicos do slatec');
+      }
+      return tx.user.findMany({
+        where: { tenantId, isActive: true, role: { in: FIELD_WRITER_ROLES } },
+        select: { id: true, name: true, role: true },
+        orderBy: { name: 'asc' },
+      });
+    });
+  }
+
   /** Gestor lista todas as configs do tenant; técnico só a própria. */
   async listReminderConfigs(tenantId: string, user: JwtPayload) {
     return this.prisma.withTenant(tenantId, async (tx) => {
@@ -218,6 +238,7 @@ export class FieldRouteRemindersService {
           entityId: config.id,
           // Chat id nunca vai para a auditoria — só se está configurado.
           metadata: {
+            source: 'slatec',
             technicianId: targetUserId,
             enabled: data.enabled,
             leadMinutes: data.leadMinutes,
@@ -410,6 +431,7 @@ export class FieldRouteRemindersService {
           entityType: 'field_reminder_delivery',
           entityId: delivery.id,
           metadata: {
+            source: 'slatec',
             calendarEventId: event.id,
             technicianId: config.userId,
             leadMinutes: config.leadMinutes,

@@ -240,7 +240,7 @@ export class AiAgentsService {
         action,
         entityType: 'ai_agent_run',
         entityId,
-        metadata: metadata as Prisma.InputJsonValue,
+        metadata: { source: 'crm', ...metadata } as Prisma.InputJsonValue,
       },
     });
   }

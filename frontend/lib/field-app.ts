@@ -225,6 +225,9 @@ export type FieldDayRoute = {
   routeUrl: string | null;
 };
 
+/** Spec 068 — técnico selecionável no slatec (lista e regra vêm do backend). */
+export type FieldTechnician = { id: string; name: string; role: string };
+
 /** Spec 044 — config do lembrete Telegram (só gestor altera; backend valida). */
 export type FieldReminderConfig = {
   id: string;

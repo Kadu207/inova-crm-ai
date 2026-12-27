@@ -121,17 +121,38 @@ export class AuditService {
     };
   }
 
-  log(entry: AuditEntryInput) {
-    return this.prisma.auditLog.create({
-      data: {
-        tenantId: entry.tenantId,
-        userId: entry.userId,
-        action: entry.action,
-        entityType: entry.entityType,
-        entityId: entry.entityId,
-        metadata: sanitizeAuditMetadata(entry.metadata) as Prisma.InputJsonValue | undefined,
-        ipAddress: entry.ipAddress,
-      },
-    });
+  /**
+   * Spec 068: ator de serviço (token n8n/api, sub sem linha em `users`) não
+   * pode sumir da auditoria. A FK de user_id rejeita a 1ª gravação sem
+   * inserir nada; grava-se uma vez com userId nulo e o ator na metadata.
+   * Qualquer outra falha propaga (quem chama decide; interceptor só avisa).
+   */
+  async log(entry: AuditEntryInput) {
+    const data = {
+      tenantId: entry.tenantId,
+      userId: entry.userId,
+      action: entry.action,
+      entityType: entry.entityType,
+      entityId: entry.entityId,
+      metadata: sanitizeAuditMetadata(entry.metadata) as Prisma.InputJsonValue | undefined,
+      ipAddress: entry.ipAddress,
+    };
+    try {
+      return await this.prisma.auditLog.create({ data });
+    } catch (error) {
+      const code = (error as { code?: unknown } | null)?.code;
+      if (code !== 'P2003' || !entry.userId) throw error;
+      return this.prisma.auditLog.create({
+        data: {
+          ...data,
+          userId: undefined,
+          metadata: sanitizeAuditMetadata({
+            ...entry.metadata,
+            actorId: entry.userId,
+            actorKind: 'service',
+          }) as Prisma.InputJsonValue,
+        },
+      });
+    }
   }
 }

@@ -31,6 +31,7 @@ import {
   type FieldChecklistItem,
   type FieldDayRoute,
   type FieldReminderConfig,
+  type FieldTechnician,
   type FieldPhoto,
   type FieldPhotoKind,
   type FieldLayout,
@@ -103,6 +104,8 @@ export function FieldAppClient() {
   // Spec 044: rota do dia + lembretes (regra no backend; aqui só apresenta).
   const [dayRoute, setDayRoute] = useState<FieldDayRoute | null>(null);
   const [reminderConfigs, setReminderConfigs] = useState<FieldReminderConfig[]>([]);
+  const [technicians, setTechnicians] = useState<FieldTechnician[]>([]);
+  const [techniciansError, setTechniciansError] = useState<string | null>(null);
   const [reminderTechId, setReminderTechId] = useState<string>('');
   const [reminderEnabled, setReminderEnabled] = useState(false);
   const [reminderLead, setReminderLead] = useState(60);
@@ -163,7 +166,19 @@ export function FieldAppClient() {
     if (route.ok) setDayRoute(route.data);
     const configs = await apiFetch<FieldReminderConfig[]>('/calendar/field/reminders/configs');
     if (configs.ok) setReminderConfigs(configs.data);
-  }, [today]);
+    // Spec 068: seletor de técnico vem do backend (ativos de campo do
+    // tenant), nunca dos atendimentos da janela — sem atendimento na
+    // semana o seletor ficava vazio nos layouts A e B.
+    if (isManager) {
+      const techs = await apiFetch<FieldTechnician[]>('/calendar/field/technicians');
+      if (techs.ok) {
+        setTechnicians(techs.data);
+        setTechniciansError(null);
+      } else {
+        setTechniciansError(`Não foi possível carregar os técnicos: ${techs.error.message}`);
+      }
+    }
+  }, [today, isManager]);
 
   const loadDetail = useCallback(async (id: string) => {
     const result = await apiFetch<ExecutionDetail>(`/calendar/events/${id}/field`);
@@ -454,13 +469,6 @@ export function FieldAppClient() {
     }
   }
 
-  const technicians = Array.from(
-    new Map(
-      appointments
-        .filter((item) => item.assignedTo)
-        .map((item) => [item.assignedTo!.id, item.assignedTo!]),
-    ).values(),
-  );
   const ownReminder = reminderConfigs[0] ?? null;
   const selectedStop = dayRoute?.stops.find((stop) => stop.id === detail?.event.id) ?? null;
 
@@ -495,6 +503,7 @@ export function FieldAppClient() {
   const reminderPanel = isManager ? (
     <section className="space-y-3">
       <h3 className="font-semibold">Lembrete Telegram do técnico (gestor)</h3>
+      {techniciansError ? <p className="text-sm text-red-500">{techniciansError}</p> : null}
       <p className="text-sm opacity-80">
         Aviso pelo bot da Inova antes do atendimento. O técnico precisa ter conversado com o bot;
         informe o id numérico do chat dele.

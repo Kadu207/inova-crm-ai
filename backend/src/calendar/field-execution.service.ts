@@ -280,7 +280,7 @@ export class FieldExecutionService {
           action: AuditAction.UPDATE,
           entityType: 'field_execution',
           entityId: execution.id,
-          metadata: { calendarEventId: eventId, from: event.status, to: dto.to },
+          metadata: { source: 'slatec', calendarEventId: eventId, from: event.status, to: dto.to },
         },
       });
       if (dto.idempotencyKey && payloadHash) {
@@ -494,7 +494,7 @@ export class FieldExecutionService {
           action: AuditAction.CREATE,
           entityType: 'field_photo',
           entityId: photo.id,
-          metadata: { calendarEventId: eventId, kind: dto.kind },
+          metadata: { source: 'slatec', calendarEventId: eventId, kind: dto.kind },
         },
       });
       return presentPhoto(eventId, photo);
@@ -578,7 +578,7 @@ export class FieldExecutionService {
           action: AuditAction.UPDATE,
           entityType: 'field_execution',
           entityId: execution.id,
-          metadata: { calendarEventId: eventId, signature: 'drawn' },
+          metadata: { source: 'slatec', calendarEventId: eventId, signature: 'drawn' },
         },
       });
       return presentExecution(updated);
