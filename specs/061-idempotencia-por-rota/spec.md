@@ -632,6 +632,33 @@ expiração por relógio controlado; RLS entre tenants em Postgres real.
   slatec e página pública enviarem a chave por tentativa, ligar
   `IDEMPOTENCY_REQUIRE_KEY=true` torna a ausência 400 fail-closed
   (classe C). Até lá, "obrigatória" não está declarada pronta.
+- **Frontend (chave por tentativa, PR sobre a main `d5df4dbdab8a`):**
+  o cliente HTTP único (`frontend/lib/api.ts`, usado por CRM, slatec e
+  página pública `/agendar`) anexa `Idempotency-Key` UUID v4 em todas
+  as rotas da fatia 1 — `POST /invoices/:id/payments|pay|reopen|charge`,
+  `POST /payments`, `POST /service-orders`, `POST /calendar/events`,
+  `POST /calendar/events/:id/confirm|reject` e
+  `POST /calendar/public/booking-requests` — sem regra nova no
+  frontend (`frontend/lib/idempotency.ts` só gera/repete a chave).
+  A chave nasce da intenção (rota + payload canonicalizado): clique
+  duplo simultâneo vira uma requisição só, retry após falha reutiliza
+  a mesma chave, payload editado ou ação após sucesso ganha chave
+  nova, e tentativa abandonada expira em 15 min para não bloquear
+  ação intencional posterior (ex.: cobrar de novo). A tentativa
+  persiste no `sessionStorage` da aba só como hash da assinatura
+  (sem payload/PII), sobrevivendo a reload na mesma aba. Limites:
+  outra aba/aparelho gera chave própria (quem segura é o lock/guarda
+  do backend), retry após a janela de 15 min é intenção nova, e
+  `POST /payments` ainda não tem tela — a rota já está coberta no
+  cliente para quando tiver. `IDEMPOTENCY_REQUIRE_KEY` **não** foi
+  ligado neste PR: ligar é passo separado, após deploy deste frontend
+  e conferência em produção de que as três superfícies enviam a
+  chave. Provas: `frontend/lib/idempotency.test.ts` (rotas, UUID,
+  retry/edição/sucesso/expiração/persistência sem PII) e
+  `frontend/lib/api.test.ts` (header nas rotas, booking público e
+  `POST /payments`, retry com a mesma chave, chave nova após
+  sucesso/edição, clique duplo = 1 requisição, rota fora da fatia 1
+  sem chave).
 - Provas: integração em Postgres real como `crm_app`
   (`RUN_IDEMPOTENCY_INTEGRATION=1`): repetição sequencial e 20×
   paralela, 422 divergente, outro ator/tenant independente, replay

@@ -6,6 +6,7 @@ import {
   getTenantId,
   setSession,
 } from '@/lib/auth';
+import { attemptRegistry, attemptSignature, isIdempotentAttemptRoute } from '@/lib/idempotency';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://127.0.0.1:9401';
 
@@ -23,6 +24,12 @@ type RequestOptions = {
   tenantId?: string;
   auth?: boolean;
   _retried?: boolean;
+  /**
+   * Chave da tentativa (spec 061). Nas rotas da fatia 1 o cliente gera e
+   * reutiliza automaticamente no retry/clique duplo; informe só quando o
+   * formulário já tiver a chave da própria intenção.
+   */
+  idempotencyKey?: string;
 };
 
 function normalizePath(path: string): string {
@@ -66,10 +73,42 @@ async function refreshSession(): Promise<boolean> {
   return refreshInFlight;
 }
 
+const attemptsInFlight = new Map<string, Promise<ApiResult<unknown>>>();
+
+/**
+ * Cliente HTTP único de CRM, slatec e página pública. Nas rotas da
+ * fatia 1 (spec 061) anexa `Idempotency-Key` por tentativa: clique
+ * duplo simultâneo vira uma requisição só, retry após falha reutiliza
+ * a mesma chave e, após sucesso ou edição do payload, a próxima ação
+ * ganha chave nova. Regra/permissão continuam só no backend.
+ */
 export async function apiFetch<T>(
   path: string,
   options: RequestOptions = {},
 ): Promise<ApiResult<T>> {
+  const method = options.method ?? 'GET';
+  if (options.idempotencyKey || !isIdempotentAttemptRoute(method, path)) {
+    return performFetch<T>(path, options);
+  }
+  const signature = attemptSignature(method, path, options.body);
+  const inFlight = attemptsInFlight.get(signature);
+  if (inFlight) return inFlight as Promise<ApiResult<T>>;
+  const idempotencyKey = attemptRegistry.keyFor(signature);
+  const promise = performFetch<T>(path, { ...options, idempotencyKey }).then((result) => {
+    if (result.ok) attemptRegistry.complete(signature);
+    return result;
+  });
+  attemptsInFlight.set(signature, promise as Promise<ApiResult<unknown>>);
+  try {
+    return await promise;
+  } finally {
+    if (attemptsInFlight.get(signature) === (promise as Promise<ApiResult<unknown>>)) {
+      attemptsInFlight.delete(signature);
+    }
+  }
+}
+
+async function performFetch<T>(path: string, options: RequestOptions = {}): Promise<ApiResult<T>> {
   const { method = 'GET', body, token, tenantId, auth = true, _retried = false } = options;
 
   try {
@@ -79,6 +118,10 @@ export async function apiFetch<T>(
 
     if (body !== undefined) {
       headers['Content-Type'] = 'application/json';
+    }
+
+    if (options.idempotencyKey) {
+      headers['Idempotency-Key'] = options.idempotencyKey;
     }
 
     const bearer = token ?? (auth ? getAccessToken() : null);
@@ -99,7 +142,7 @@ export async function apiFetch<T>(
     });
 
     if (response.status === 401 && auth && !token && !_retried && (await refreshSession())) {
-      return apiFetch<T>(path, { ...options, _retried: true });
+      return performFetch<T>(path, { ...options, _retried: true });
     }
 
     if (!response.ok) {
