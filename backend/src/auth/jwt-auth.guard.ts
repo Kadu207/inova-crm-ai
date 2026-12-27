@@ -18,6 +18,12 @@ import { IS_PUBLIC_KEY, JwtPayload, PLATFORM_API_KEY, TENANT_HEADER } from '../c
  * Neither token is a general-purpose ADMIN credential.
  */
 const N8N_ALLOWED_ROUTES = new Set(['POST /leads/inbound', 'POST /conversations/sync']);
+// Spec 061 fatia 0: claim/release de plataforma exige tenant no contexto da
+// credencial (x-tenant-id resolvido pelo middleware), nunca do corpo.
+const PLATFORM_IDEMPOTENCY_ROUTES = new Set([
+  'POST /platform/idempotency/claim',
+  'POST /platform/idempotency/release',
+]);
 // Spec 059 (c): token cron do n8n, escopo mínimo — nunca API_TOKEN platform.
 const N8N_CRON_ALLOWED_ROUTES = new Set([
   'POST /lgpd/purge',
@@ -75,6 +81,24 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
     if (bearer && tokenMatches(bearer, this.config.get<string>('API_TOKEN', ''))) {
       if (!isPlatformApi) {
         throw new ForbiddenException('API_TOKEN is scoped to platform routes only');
+      }
+      const rawPath = (request.originalUrl ?? request.url ?? '').split('?')[0];
+      const path = rawPath.replace(/^\/api\/v1/, '');
+      const route = `${(request.method ?? '').toUpperCase()} ${path}`;
+      if (PLATFORM_IDEMPOTENCY_ROUTES.has(route)) {
+        // Tenant da credencial: contexto resolvido pelo TenantMiddleware
+        // (slug -> id). Sem contexto, fail-closed; o corpo não supre.
+        const tenantId = request.tenantId;
+        if (!tenantId) {
+          throw new ForbiddenException('tenant context required for platform idempotency');
+        }
+        request.user = {
+          sub: 'api-token',
+          email: 'api-token@system',
+          tenantId,
+          role: UserRole.SUPER_ADMIN,
+        };
+        return true;
       }
       request.user = {
         sub: 'api-token',

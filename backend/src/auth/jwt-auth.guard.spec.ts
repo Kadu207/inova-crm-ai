@@ -254,4 +254,44 @@ describe('JwtAuthGuard', () => {
     };
     expect(() => guard.canActivate(createContext(req))).toThrow(UnauthorizedException);
   });
+
+  // Spec 061 fatia 0: claim/release exige tenant da credencial
+  it('denies API_TOKEN claim without tenant context (body does not supply it)', () => {
+    jest.spyOn(reflector, 'getAllAndOverride').mockImplementation((key) => {
+      if (key === IS_PUBLIC_KEY) return false;
+      if (key === PLATFORM_API_KEY) return true;
+      return undefined;
+    });
+    const req = {
+      method: 'POST',
+      url: '/api/v1/platform/idempotency/claim',
+      headers: { authorization: 'Bearer test-api-token-0123456789abcdef0123456789' },
+      body: { tenantId: 'tenant-1', idempotencyKey: 'k1' },
+    };
+    expect(() => guard.canActivate(createContext(req))).toThrow(ForbiddenException);
+  });
+
+  it('binds credential tenant to principal on claim/release', () => {
+    jest.spyOn(reflector, 'getAllAndOverride').mockImplementation((key) => {
+      if (key === IS_PUBLIC_KEY) return false;
+      if (key === PLATFORM_API_KEY) return true;
+      return undefined;
+    });
+    for (const url of [
+      '/api/v1/platform/idempotency/claim',
+      '/api/v1/platform/idempotency/release',
+    ]) {
+      const req: Record<string, unknown> = {
+        method: 'POST',
+        url,
+        tenantId: 'tenant-1',
+        headers: {
+          authorization: 'Bearer test-api-token-0123456789abcdef0123456789',
+          'x-tenant-id': 'tenant-1',
+        },
+      };
+      expect(guard.canActivate(createContext(req))).toBe(true);
+      expect(req.user).toMatchObject({ sub: 'api-token', tenantId: 'tenant-1' });
+    }
+  });
 });

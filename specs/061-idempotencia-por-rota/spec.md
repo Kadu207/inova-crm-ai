@@ -546,6 +546,45 @@ simultâneos sem duplicar publicação/webhook.
 **Pronto:** testes de repetição/concorrência acima verdes; acesso negado
 direto na API provado.
 
+**Implementação (PR da fatia 0, sobre a main `4cd72fade7e5`):**
+- Claim/release: tenant vem do contexto da credencial (`x-tenant-id`
+  resolvido pelo `TenantMiddleware`, amarrado ao principal pelo
+  `JwtAuthGuard`, existência provada no banco no controller). Corpo com
+  `tenantId` divergente = 403; sem contexto = 403 (fail-closed); o campo
+  legado no corpo é aceito só para rollout e nunca é fonte do tenant.
+  Limite provado: o `API_TOKEN` atual é de plataforma, sem tenant
+  embutido — quem detém o token ainda escolhe o header. Credencial
+  escopada por tenant (token por tenant com hash no banco) fica como
+  decisão para a fatia 1/2; sem ela, "tenant da credencial" é o contexto
+  autenticado, não um vínculo criptográfico token↔tenant.
+- Fencing: claim grava `ownerToken` aleatório (valor no Redis) e devolve
+  só a quem claimou; release é compare-and-delete atômico (Lua) e exige
+  o token — outro dono = 403 e nada apaga; repetir release = no-op
+  (`already-released`). Chave legada pré-fatia-0 (valor `1`, sem dono)
+  não é liberável por ninguém até expirar (TTL 7 dias): deploy de API e
+  workers juntos, idealmente com fila drenada.
+- Outbox: `event_id` determinístico (`sha256(tenant:tipo:fato)`) para
+  fatos únicos por construção (criações, qualified/converted/deleted,
+  won/lost, invoice.created/approved, message.received, run
+  created/decided, sla.breached com `stageEnteredAt`); publish repetido
+  do mesmo fato cai no unique, não cria linha nem dispara webhook de
+  novo, e o envelope/webhook carregam `eventId`/`X-Inova-Event-Id`
+  estáveis. Chamador pode passar `options.idempotencyKey` explícita.
+  Limite provado: evento repetível sem versão do fato (`lead.updated`,
+  `opportunity.stage.changed`, `conversation.resolved`,
+  `invoice.reopened/charge_generated/receivable_alert`,
+  `ai.assist.requested`) não deriva — payload idêntico pode ser fato
+  novo legítimo; segue aleatório até ganhar versão do fato (fatia 1/2).
+- Flush: claim atômico da linha (`UPDATE ... WHERE published_at IS
+  NULL`) antes de publicar; dois flushers simultâneos publicam uma vez
+  só, e falha de publicação devolve a linha a pendente. Limite: crash
+  entre claim e publish marca como publicado sem publicar (janela
+  pequena, sem lease) — lease/ledger de envio é fatia 2.
+- Provas: HTTP direto no controller (sem credencial 401, JWT humano 401,
+  sem tenant 403, corpo divergente 403, tenant inexistente 403, release
+  de outro dono 403), fencing no Redis/memória e nos workers, publish
+  repetido/simultâneo e flush concorrente no `EventsService`.
+
 ### Fatia 1 — núcleo + financeiro/OS/agendamento (piloto provando o desenho)
 Tabela `idempotency_records` com RLS na migration; rotas:
 `POST /invoices/:id/payments`, `/pay`, `/reopen`, `/charge`, `POST /payments`,

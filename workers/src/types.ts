@@ -2,6 +2,8 @@
  * Domain event envelope — must match docs/events/catalog-v0.md
  */
 export interface DomainEventEnvelope {
+  /** Spec 061 fatia 0: id estável do fato (= idempotencyKey). */
+  eventId?: string;
   eventType: string;
   tenantId: string;
   correlationId: string;

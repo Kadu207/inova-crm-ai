@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleInit, OnModuleDestroy, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as amqp from 'amqplib';
+import { createHash } from 'node:crypto';
 import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { generateCorrelationId, generateIdempotencyKey } from '../common/utils';
@@ -8,12 +9,81 @@ import { WebhookSubscriptionsService } from '../webhook-subscriptions/webhook-su
 import { runWithTenant } from '../tenancy/tenant-context';
 
 interface DomainEventEnvelope {
+  eventId: string;
   eventType: string;
   tenantId: string;
   correlationId: string;
   idempotencyKey: string;
   timestamp: string;
   payload: Record<string, unknown>;
+}
+
+export interface PublishOptions {
+  /**
+   * Identidade do fato fornecida pelo chamador (ex.: `lead.updated:<id>:v7`).
+   * Manda sobre a derivação automática; retry com a mesma chave deduplica.
+   */
+  idempotencyKey?: string;
+}
+
+export interface PublishResult {
+  eventId: string;
+  duplicate: boolean;
+}
+
+/**
+ * Spec 061 fatia 0 — fatos únicos por construção: o event_id deriva
+ * deterministicamente de tenant + tipo + identidade do fato no payload,
+ * então retry do chamador cai no unique(tenant, idempotencyKey) do outbox
+ * em vez de criar linha/webhook novos.
+ *
+ * Eventos repetíveis sem versão do fato (lead.updated,
+ * opportunity.stage.changed, conversation.resolved, invoice.reopened,
+ * invoice.charge_generated, invoice.receivable_alert, ai.assist.requested)
+ * NÃO derivam: payload idêntico pode ser fato novo legítimo (ex.: estágio
+ * A->B, B->A, A->B). Eles seguem com chave aleatória até ganharem versão
+ * do fato na fatia 1/2, ou o chamador passar `options.idempotencyKey`.
+ */
+const DETERMINISTIC_FACT_FIELDS: Record<string, string[]> = {
+  'lead.created': ['leadId'],
+  'lead.qualified': ['leadId'],
+  'lead.converted': ['leadId'],
+  'lead.deleted': ['leadId'],
+  'opportunity.created': ['opportunityId'],
+  'opportunity.won': ['opportunityId'],
+  'opportunity.lost': ['opportunityId'],
+  'opportunity.deleted': ['opportunityId'],
+  'opportunity.sla.breached': ['opportunityId', 'stageEnteredAt'],
+  'conversation.created': ['conversationId'],
+  'conversation.message.received': ['messageId'],
+  'invoice.created': ['invoiceId'],
+  'invoice.approved': ['invoiceId'],
+  'ai.suggestion.created': ['suggestionId'],
+  'ai.agent.run.created': ['runId'],
+  'ai.agent.run.decided': ['runId', 'decision'],
+};
+
+export function deriveDeterministicEventId(
+  tenantId: string,
+  eventType: string,
+  payload: Record<string, unknown>,
+): string | null {
+  const fields = DETERMINISTIC_FACT_FIELDS[eventType];
+  if (!fields) return null;
+  const parts: string[] = [];
+  for (const field of fields) {
+    const value = payload[field];
+    if (value === undefined || value === null || value === '') return null;
+    parts.push(String(value));
+  }
+  const hash = createHash('sha256')
+    .update(`${tenantId}:${eventType}:${parts.join(':')}`)
+    .digest('hex');
+  return `${eventType}:${hash}`;
+}
+
+function isUniqueViolation(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 'P2002';
 }
 
 @Injectable()
@@ -66,24 +136,38 @@ export class EventsService implements OnModuleInit, OnModuleDestroy {
     tenantId: string,
     eventType: string,
     payload: Record<string, unknown>,
-  ): Promise<void> {
+    options: PublishOptions = {},
+  ): Promise<PublishResult> {
     const correlationId = generateCorrelationId();
-    const idempotencyKey = generateIdempotencyKey(eventType);
+    const idempotencyKey =
+      options.idempotencyKey ??
+      deriveDeterministicEventId(tenantId, eventType, payload) ??
+      generateIdempotencyKey(eventType);
+    const eventId = idempotencyKey;
 
-    await this.prisma.outboxEvent.create({
-      data: {
-        tenantId,
-        eventType,
-        correlationId,
-        idempotencyKey,
-        payload: payload as Prisma.InputJsonValue,
-      },
-    });
+    let duplicate = false;
+    try {
+      await this.prisma.outboxEvent.create({
+        data: {
+          tenantId,
+          eventType,
+          correlationId,
+          idempotencyKey,
+          payload: payload as Prisma.InputJsonValue,
+        },
+      });
+    } catch (err) {
+      if (!isUniqueViolation(err)) throw err;
+      // Mesmo fato já registrado: retry do chamador não duplica linha
+      // nem webhook. O flush abaixo ainda entrega se estiver pendente.
+      duplicate = true;
+    }
 
     await this.flushOutbox();
 
-    if (this.webhooks) {
+    if (this.webhooks && !duplicate) {
       const envelope: DomainEventEnvelope = {
+        eventId,
         eventType,
         tenantId,
         correlationId,
@@ -99,6 +183,8 @@ export class EventsService implements OnModuleInit, OnModuleDestroy {
           );
         });
     }
+
+    return { eventId, duplicate };
   }
 
   async flushOutbox(): Promise<void> {
@@ -117,7 +203,20 @@ export class EventsService implements OnModuleInit, OnModuleDestroy {
         });
 
         for (const event of pending) {
+          // Claim atômico antes de publicar: UPDATE condicional
+          // (publishedAt IS NULL) — dois flushers simultâneos, só o
+          // vencedor publica; o perdedor vê count=0 e pula a linha.
+          const claimedAt = new Date();
+          const claim = await this.prisma.outboxEvent.updateMany({
+            where: { id: event.id, publishedAt: null },
+            data: { publishedAt: claimedAt },
+          });
+          if (claim.count === 0) {
+            continue;
+          }
+
           const envelope: DomainEventEnvelope = {
+            eventId: event.idempotencyKey,
             eventType: event.eventType,
             tenantId: event.tenantId,
             correlationId: event.correlationId,
@@ -131,14 +230,21 @@ export class EventsService implements OnModuleInit, OnModuleDestroy {
               this.exchange,
               event.eventType,
               Buffer.from(JSON.stringify(envelope)),
-              { persistent: true, contentType: 'application/json' },
+              {
+                persistent: true,
+                contentType: 'application/json',
+                messageId: event.idempotencyKey,
+              },
             );
-            await this.prisma.outboxEvent.update({
-              where: { id: event.id },
-              data: { publishedAt: new Date() },
-            });
           } catch (err) {
             this.logger.error(`Failed to publish event ${event.id}`, err);
+            // Devolve para pendente só se o claim ainda é nosso.
+            await this.prisma.outboxEvent
+              .updateMany({
+                where: { id: event.id, publishedAt: claimedAt },
+                data: { publishedAt: null },
+              })
+              .catch(() => undefined);
           }
         }
       });
