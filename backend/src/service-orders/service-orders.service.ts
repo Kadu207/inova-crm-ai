@@ -45,11 +45,12 @@ import { buildServiceOrderPdf } from '../common/document-pdf';
 import { StorageService } from '../storage/storage.service';
 import {
   assertCurrentActorRole,
+  IdempotencyAttempt,
   IdempotencyService,
   IdempotentResult,
 } from '../idempotency/idempotency.service';
 import { detectPhotoKind, MAX_PHOTO_BYTES } from '../common/photo-validation';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 export { detectPhotoKind, MAX_PHOTO_BYTES };
 
@@ -286,7 +287,9 @@ export class ServiceOrdersService {
     const updated = await this.prisma.withTenant(tenantId, async (tx) => {
       await this.assertLinks(tx, tenantId, dto);
       if (dto.items) {
-        await tx.serviceOrderItem.deleteMany({ where: { tenantId, serviceOrderId: id } });
+        await tx.serviceOrderItem.deleteMany({
+          where: { tenantId, serviceOrderId: id },
+        });
       }
       const order = await tx.serviceOrder.update({
         where: { id },
@@ -322,7 +325,11 @@ export class ServiceOrdersService {
           warrantyTerms: dto.warrantyTerms,
           updatedById: actor.sub,
           ...(dto.items
-            ? { items: { create: this.itemRows(tenantId, items, totals.lineTotals) } }
+            ? {
+                items: {
+                  create: this.itemRows(tenantId, items, totals.lineTotals),
+                },
+              }
             : {}),
         },
         include: ORDER_INCLUDE,
@@ -405,7 +412,23 @@ export class ServiceOrdersService {
     actor: Actor,
     id: string,
     dto: CreateServiceOrderEntryDto,
+    attempt: IdempotencyAttempt = {},
   ): Promise<Record<string, unknown>> {
+    return (await this.addEntryIdempotent(tenantId, actor, id, dto, attempt)).result;
+  }
+
+  /**
+   * Spec 061 fatia 3 (classe E/C): apontamento é append-only; a chave por
+   * tentativa impede o mesmo lançamento duplicado em retry/fila offline,
+   * sem bloquear apontamento novo intencional (chave nova).
+   */
+  async addEntryIdempotent(
+    tenantId: string,
+    actor: Actor,
+    id: string,
+    dto: CreateServiceOrderEntryDto,
+    attempt: IdempotencyAttempt = {},
+  ): Promise<IdempotentResult<Record<string, unknown>>> {
     const current = await this.getVisibleOrThrow(tenantId, actor, id);
     this.assertCanExecute(actor, current);
     if (dto.arrivedAt && dto.leftAt && new Date(dto.leftAt) < new Date(dto.arrivedAt)) {
@@ -415,31 +438,65 @@ export class ServiceOrdersService {
     // podem registrar em nome do técnico (com validação de tenant).
     const technicianId =
       actor.role === UserRole.SUPPORT ? actor.sub : (dto.technicianId ?? actor.sub);
-    const updated = await this.prisma.withTenant(tenantId, async (tx) => {
-      await assertTenantLink(
-        (args) => tx.user.findFirst(args),
-        tenantId,
-        'technicianId',
-        technicianId,
-      );
-      await tx.serviceOrderEntry.create({
-        data: {
+    return this.idempotency.execute({
+      tenantId,
+      actorType: 'user',
+      actorId: attempt.actorId ?? actor.sub,
+      operationId: 'service-order.entry.create',
+      key: attempt.idempotencyKey,
+      fingerprintPayload: { serviceOrderId: id, dto },
+      execute: async (tx) => {
+        await assertTenantLink(
+          (args) => tx.user.findFirst(args),
           tenantId,
-          serviceOrderId: id,
+          'technicianId',
           technicianId,
-          entryDate: dto.entryDate ? new Date(dto.entryDate) : new Date(),
-          arrivedAt: dto.arrivedAt ? new Date(dto.arrivedAt) : undefined,
-          leftAt: dto.leftAt ? new Date(dto.leftAt) : undefined,
-          status: dto.status,
-          notes: dto.notes,
-        },
-      });
-      return tx.serviceOrder.findFirstOrThrow({
-        where: { id, tenantId },
-        include: ORDER_INCLUDE,
-      });
+        );
+        const entry = await tx.serviceOrderEntry.create({
+          data: {
+            tenantId,
+            serviceOrderId: id,
+            technicianId,
+            entryDate: dto.entryDate ? new Date(dto.entryDate) : new Date(),
+            arrivedAt: dto.arrivedAt ? new Date(dto.arrivedAt) : undefined,
+            leftAt: dto.leftAt ? new Date(dto.leftAt) : undefined,
+            status: dto.status,
+            notes: dto.notes,
+          },
+        });
+        const updated = await tx.serviceOrder.findFirstOrThrow({
+          where: { id, tenantId },
+          include: ORDER_INCLUDE,
+        });
+        return {
+          result: presentServiceOrder(updated, actor),
+          status: 201,
+          resourceType: 'service-order-entry',
+          resourceId: entry.id,
+        };
+      },
+      authorizeReplay: async (tx) => {
+        await assertCurrentActorRole(tx, tenantId, actor.sub, [
+          UserRole.ADMIN,
+          UserRole.MANAGER,
+          UserRole.SUPPORT,
+        ]);
+      },
+      replay: async (tx, record) => {
+        const entry = record.resource_id
+          ? await tx.serviceOrderEntry.findFirst({
+              where: { id: record.resource_id, tenantId, serviceOrderId: id },
+            })
+          : null;
+        if (!entry) throw new GoneException('Apontamento desta tentativa não existe mais');
+        const order = await tx.serviceOrder.findFirst({
+          where: { id, tenantId },
+          include: ORDER_INCLUDE,
+        });
+        if (!order) throw new GoneException('Ordem de serviço não existe mais');
+        return presentServiceOrder(order, actor);
+      },
     });
-    return presentServiceOrder(updated, actor);
   }
 
   /** Gera o link de aceite do cliente para OS concluída (token cru uma vez). */
@@ -492,7 +549,11 @@ export class ServiceOrdersService {
       select: { id: true, name: true, role: true },
       orderBy: { name: 'asc' },
     });
-    return users.map((user) => ({ id: user.id, name: user.name, role: user.role }));
+    return users.map((user) => ({
+      id: user.id,
+      name: user.name,
+      role: user.role,
+    }));
   }
 
   /** PDF do cliente (layout v2), sem custo/margem para qualquer papel. */
@@ -518,6 +579,7 @@ export class ServiceOrdersService {
     actor: Actor,
     id: string,
     file: { buffer: Buffer; mimetype: string; size: number } | undefined,
+    attempt: IdempotencyAttempt = {},
   ): Promise<Record<string, unknown>> {
     const current = await this.getVisibleOrThrow(tenantId, actor, id);
     this.assertCanExecute(actor, current);
@@ -537,7 +599,12 @@ export class ServiceOrdersService {
     if ((current.photoUrls?.length ?? 0) >= 50) {
       throw new BadRequestException('Limite de 50 fotos por OS atingido');
     }
-    const filename = `${randomUUID()}.${kind.extension}`;
+    // Spec 061 fatia 3: com chave, o filename é determinístico da
+    // tentativa — retry sobrescreve o mesmo objeto e não anexa a foto
+    // duas vezes. Sem chave, comportamento anterior (UUID novo).
+    const filename = attempt.idempotencyKey
+      ? `${createHash('sha256').update(`${tenantId}:${id}:${attempt.idempotencyKey}`).digest('hex').slice(0, 32)}.${kind.extension}`
+      : `${randomUUID()}.${kind.extension}`;
     await this.storage.putObject(
       `${tenantId}/service-orders/${id}/${filename}`,
       file.buffer,
@@ -545,10 +612,16 @@ export class ServiceOrdersService {
     );
     const photoPath = `/service-orders/${id}/photos/${filename}`;
     const updated = await this.prisma.withTenant(tenantId, async (tx) => {
+      await tx.$queryRaw`SELECT id FROM service_orders WHERE id = ${id} AND tenant_id = ${tenantId} FOR UPDATE`;
+      const fresh = await tx.serviceOrder.findFirstOrThrow({
+        where: { id, tenantId },
+        include: ORDER_INCLUDE,
+      });
+      if ((fresh.photoUrls ?? []).includes(photoPath)) return fresh;
       const order = await tx.serviceOrder.update({
         where: { id },
         data: {
-          photoUrls: [...(current.photoUrls ?? []), photoPath],
+          photoUrls: [...(fresh.photoUrls ?? []), photoPath],
           updatedById: actor.sub,
         },
         include: ORDER_INCLUDE,
@@ -568,7 +641,7 @@ export class ServiceOrdersService {
     filename: string,
   ): Promise<{ buffer: Buffer; contentType: string }> {
     const current = await this.getVisibleOrThrow(tenantId, actor, id);
-    if (!/^[a-f0-9-]{36}\.(jpg|png|webp)$/.test(filename)) {
+    if (!/^([a-f0-9-]{36}|[a-f0-9]{32})\.(jpg|png|webp)$/.test(filename)) {
       throw new NotFoundException('Foto não encontrada');
     }
     const photoPath = `/service-orders/${id}/photos/${filename}`;

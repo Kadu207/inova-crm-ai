@@ -355,6 +355,7 @@ model Tenant {
   idempotencyRecords      IdempotencyRecord[]
   webhookInboundEvents    WebhookInboundEvent[]
   webhookDeliveries       WebhookDelivery[]
+  notificationDeliveries  NotificationDelivery[]
 
   @@map("tenants")
 }
@@ -1706,4 +1707,34 @@ model WebhookDelivery {
   @@index([tenantId])
   @@index([state])
   @@map("webhook_deliveries")
+}
+
+// ─── Spec 061 fatia 2b — ledger de notificação ──────────────────────────────
+
+/// Ledger de envio por destino (Telegram; WhatsApp/e-mail reusam):
+/// unique(tenant, channel, dedup_key). Claim antes do envio, com lease e
+/// fencing. sent nunca reenvia; unknown (timeout ambíguo) nunca reenvia
+/// automaticamente; failed pode ser reenviado pelo sweep com o mesmo texto.
+model NotificationDelivery {
+  id             String    @id @default(cuid())
+  tenantId       String    @map("tenant_id")
+  channel        String    @default("telegram")
+  kind           String
+  dedupKey       String    @map("dedup_key")
+  text           String
+  state          String    @default("pending")
+  attempts       Int       @default(1)
+  claimToken     String?   @map("claim_token")
+  leaseExpiresAt DateTime? @map("lease_expires_at")
+  lastError      String?   @map("last_error")
+  sentAt         DateTime? @map("sent_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, channel, dedupKey], map: "notification_deliveries_scope_key")
+  @@index([tenantId])
+  @@index([tenantId, state, createdAt])
+  @@map("notification_deliveries")
 }

@@ -1,10 +1,14 @@
-import { Controller, Get, Post, Patch, Body, Param } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Body, Param, Res } from '@nestjs/common';
+import { IdempotencyKey, unwrapIdempotent } from '../idempotency/idempotency-key.decorator';
+import type { Response } from 'express';
+
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { UserRole } from '../generated/prisma/client';
 import { ContractsService } from './contracts.service';
 import { CreateContractDto, UpdateContractDto } from './dto/contract.dto';
-import { TenantId } from '../common/decorators/tenant.decorator';
-import { Roles } from '../common/constants';
+import { CurrentUser, TenantId } from '../common/decorators/tenant.decorator';
+import { JwtPayload, Roles } from '../common/constants';
+import { resolveActorId } from '../common/audit-fields';
 
 @ApiTags('contracts')
 @ApiBearerAuth()
@@ -25,8 +29,20 @@ export class ContractsController {
 
   @Post()
   @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES)
-  create(@TenantId() tenantId: string, @Body() dto: CreateContractDto) {
-    return this.contractsService.create(tenantId, dto);
+  async create(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload | undefined,
+    @Body() dto: CreateContractDto,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    return unwrapIdempotent(
+      response,
+      await this.contractsService.createIdempotent(tenantId, dto, {
+        actorId: resolveActorId(user?.sub),
+        idempotencyKey,
+      }),
+    );
   }
 
   @Patch(':id')

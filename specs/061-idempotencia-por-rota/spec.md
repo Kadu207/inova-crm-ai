@@ -693,29 +693,83 @@ schema Prisma, alinhado à migration existente).
 negado (assinatura inválida sem claim, RLS entre tenants e sem contexto
 em Postgres real) verdes.
 
-**Fatia 2b (restante documentado, não nesta entrega):** event id
-obrigatório no n8n (exige atualizar os workflows antes, senão quebra
-integração atual; hoje ausente = compat sem dedup); Chatwoot sem ID do
-provedor no payload segue sem dedup (conteúdo igual pode ser mensagem
-nova); ledger de envio Telegram/WhatsApp/e-mail (agendamento, SLA,
-segurança — hoje envio direto; crash entre commit e envio pode perder
-ou, no retry manual, duplicar); webhook de saída dirigido pelo flush do
-outbox (hoje dispatch pós-commit + ledger; falha definitiva não tem
-retry agendado); lock+registro de execução lgpd/sla (locks Redis já
-existem; falta registro durável da rodada); dedup do caminho novo
-Chatwoot (`/leads/inbound`, `/conversations/sync`) sob corrida
-find-then-create e nota/evento republicados no replay.
-**Pronto (2b):** entrega duplicada (mesmo event id e mesmo fato com id
-novo) não duplica lead/conversa; timeout ambíguo vira `unknown` sem
-reenvio de cobrança; retry de cron não realerta (recebimentos já na 2a).
+**Fatia 2b (esta entrega, sobre main `abd1ea5`):** ledger de
+notificações Telegram `notification_deliveries` com RLS desde o
+nascimento (mesma migration, `ENABLE+FORCE`, policy por
+`app.tenant_id`, unique tenant+canal+chave): claim antes do envio com
+lease/fencing, `sent` nunca reenvia, `unknown` (timeout ambíguo ou
+claim expirado sem conclusão) nunca reenvia automaticamente, `failed`
+reenvia no sweep até 5 tentativas; ligados booking público (chave por
+evento da agenda), alerta SLA (chave ticket+tipo+marco, sweep no cron)
+e digest de recebimentos (chave do conjunto do dia). O texto fica
+gravado para retry (conteúdo já presente no domínio/outbox do tenant,
+protegido por RLS; expurgo/retenção é fatia 3b). Webhook legado
+Chatwoot: mensagem nova da mesma conversa não cria lead novo (chave
+determinística da conversa; sem `conversation.id` segue como antes,
+limite documentado). Caminho novo Chatwoot: `/leads/inbound` com
+`messageId` é reivindicado uma vez (replay devolve o lead sem
+republicar nota/evento; nota deduplicada por messageId), sync de
+conversa só publica `conversation.resolved` na transição, corrida
+find-then-create converge no P2002 e backfill trata P2002 como
+skipped. Webhook de saída ganha retry agendado a partir do ledger +
+outbox (mesmo `X-Inova-Event-Id`, teto de 8 tentativas, sem linha no
+outbox não reenvia). Event id obrigatório vira opt-in por ambiente
+(`WEBHOOK_N8N_REQUIRE_EVENT_ID`, `WEBHOOK_CHATWOOT_REQUIRE_EVENT_ID`,
+default desligado/compatível): ligar só depois de confirmar que os
+workflows/remetente sempre mandam o ID.
+**Pronto (2b):** integração em Postgres real como `crm_app`
+(`fatia2b.integration.spec.ts`, gated): ledger sent/unknown/failed+
+sweep, RLS entre tenants e sem contexto (delegate recusa fail-closed),
+inbound duplicado sem duplicar lead/nota, retry de webhook de saída
+com o mesmo event_id e `sent` sem reenvio; migration aplicada 2×
+(idempotente) com RLS/policies conferidas.
 
 ### Fatia 3 — criações restantes (classe C) e transições (classe B)
-Leads, contatos, empresas, oportunidades, propostas, contratos, tarefas,
-produtos/serviços, usuários, tenants, pipelines/estágios, custom-fields,
-webhook-subscriptions, SLA tickets, agentes de IA (run/approve), bulk import.
-Transições ganham guarda de estado/versão provada rota a rota.
-**Pronto:** matriz atualizada com evidência por rota; teste de repetição em
-cada rota alterada; classe D provada executando de novo quando intencional.
+
+**Fatia 3 parcial (esta entrega):** `executeCreate` genérico sobre o
+núcleo `idempotency_records` (claim+criação na mesma transação, replay
+relendo o recurso sob autorização atual, 422 em fingerprint
+divergente, 409+Retry-After em andamento) ligado em leads, contatos,
+empresas, oportunidades, propostas, contratos, tarefas,
+produtos/serviços, usuários, pipelines/estágios, blueprint,
+custom-fields, conversas, faturas, webhook-subscriptions, SLA
+tickets, agentes de IA (run), bulk import/export (classe D, chave
+curta), apontamento e foto de OS. Controllers passam
+`Idempotency-Key` + ator; frontend estende a chave por tentativa às
+rotas ligadas (upload de foto assina rota+nome/tamanho/tipo, nunca o
+conteúdo). Transições classe B reforçadas com update condicional/
+lock de linha: lead qualify/convert/remove, oportunidade
+update/move/won/lost/remove/SLA, proposta submit/approve/return/
+send (fencing)/aceite-recusa público, fatura approve, decisão de
+agente IA, transições SLA serializadas por ticket. Mudança de
+comportamento: falha em bulk import/export não cria mais job
+`FAILED` (rollback da transação, erro propaga). Sem chave, por
+rollout, a criação roda transacional sem dedup de retry;
+`IDEMPOTENCY_REQUIRE_KEY` segue desligado neste PR.
+**Pronto (3 parcial):** unidade do `executeCreate` (repetição, 422,
+ator/tenant independentes, sem chave), frontend (rotas ligadas e
+reenvio com token fora), integração Postgres real (contato repetido
+sequencial e 10× paralelo = um efeito, aprovação de proposta em
+corrida = uma auditoria, bulk import repetido sem duplicar linhas).
+
+**Fatia 3b (restante documentado, não nesta entrega):** onboard de
+tenant e `POST /auth/register` (claim não cabe antes de o tenant
+existir por FK/RLS; unique de slug/e-mail barra duplicado com 409,
+sem replay — exige saga desenhada); reenvio de proposta/OS e link de
+cliente com token (token cru só aparece uma vez e não pode ir para
+snapshot; replay com chave não devolveria o token — fencing de
+corrida já feito, replay por chave exige desenho próprio); uploads
+foto/assinatura da fila offline do slatec (fatia 4); refresh token,
+OAuth/sync de calendário, ai-toolbelt qualify/assist-async e demais
+transições não tocadas; alerta Telegram de segurança (sem
+tenant/contexto para ledger RLS; segue cooldown em memória);
+WhatsApp/e-mail (sem envio direto equivalente hoje; ledger pronto
+para reuso); PIX futuro com `txid` determinístico; expurgo/retenção
+do texto em `notification_deliveries`; registro durável completo de
+execução dos crons lgpd/sla além dos locks/dedups existentes; ligar
+as flags opt-in (`IDEMPOTENCY_REQUIRE_KEY`,
+`WEBHOOK_N8N_REQUIRE_EVENT_ID`, `WEBHOOK_CHATWOOT_REQUIRE_EVENT_ID`)
+após deploy e conferência em produção.
 
 ### Fatia 4 — offline slatec completo
 Foto/assinatura na fila com a mesma chave por 7 dias; intenção nova gera

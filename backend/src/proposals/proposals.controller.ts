@@ -16,6 +16,7 @@ import {
   UpdateProposalDto,
 } from './dto/proposal.dto';
 import { ProposalsService } from './proposals.service';
+import { IdempotencyKey, unwrapIdempotent } from '../idempotency/idempotency-key.decorator';
 
 const COMMERCIAL = [UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES] as const;
 
@@ -57,12 +58,20 @@ export class ProposalsController {
 
   @Post()
   @Roles(...COMMERCIAL)
-  create(
+  async create(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload,
     @Body() dto: CreateProposalDto,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.proposalsService.create(tenantId, user, dto);
+    return unwrapIdempotent(
+      response,
+      await this.proposalsService.createIdempotent(tenantId, user, dto, {
+        actorId: user.sub,
+        idempotencyKey,
+      }),
+    );
   }
 
   @Patch(':id')

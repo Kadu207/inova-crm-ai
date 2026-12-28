@@ -200,6 +200,9 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
   get webhookDelivery() {
     return this.client.webhookDelivery;
   }
+  get notificationDelivery() {
+    return this.client.notificationDelivery;
+  }
   get bulkJob() {
     return this.client.bulkJob;
   }

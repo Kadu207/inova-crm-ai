@@ -14,6 +14,8 @@ import { ConversationsService } from '../conversations/conversations.service';
 import { TenantConfigService } from '../config/config.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { runWithTenant } from '../tenancy/tenant-context';
+import { IdempotencyService } from '../idempotency/idempotency.service';
+import { Optional } from '@nestjs/common';
 
 const CHATWOOT_CONFIG_KEY = 'chatwootWebhookSecret';
 const N8N_CONFIG_KEY = 'n8nWebhookSecret';
@@ -58,6 +60,8 @@ export class WebhooksService {
    */
   private readonly seenSignatures = new Map<string, number>();
 
+  private readonly idempotency: IdempotencyService;
+
   constructor(
     private readonly config: ConfigService,
     private readonly tenantConfig: TenantConfigService,
@@ -65,7 +69,15 @@ export class WebhooksService {
     private readonly leads: LeadsService,
     private readonly conversations: ConversationsService,
     private readonly prisma: PrismaService,
-  ) {}
+    @Optional() idempotency?: IdempotencyService,
+  ) {
+    this.idempotency = idempotency ?? new IdempotencyService(prisma);
+  }
+
+  private flagEnabled(name: string): boolean {
+    const raw = this.config.get<string>(name) ?? process.env[name];
+    return raw?.trim().toLowerCase() === 'true';
+  }
 
   async handleChatwoot(
     rawBody: string,
@@ -80,6 +92,17 @@ export class WebhooksService {
       'CHATWOOT_WEBHOOK_SECRET',
     );
     this.assertSignature('chatwoot', tenantId, rawBody, signature, secret, timestamp);
+
+    // Spec 061 fatia 2b: exigir ID do provedor é opt-in por ambiente
+    // (ligar só depois de confirmar que o remetente sempre manda o ID;
+    // sem isso, quebraríamos a integração atual). Default: compat.
+    if (
+      this.flagEnabled('WEBHOOK_CHATWOOT_REQUIRE_EVENT_ID') &&
+      (payload.event === 'message_created' || payload.event === 'conversation_created') &&
+      !chatwootEventId(payload)
+    ) {
+      throw new BadRequestException('Chatwoot event id required (message/conversation id)');
+    }
 
     return this.processOnce(tenantId, 'chatwoot', chatwootEventId(payload), async () => {
       await this.audit.log({
@@ -103,11 +126,71 @@ export class WebhooksService {
       }
 
       if (payload.event === 'message_created' && payload.content) {
-        await this.leads.create(tenantId, {
-          title: `Lead from Chatwoot: ${payload.content.slice(0, 80)}`,
-          source: LeadSource.CHATWOOT,
-        });
+        await this.createLegacyLeadOnce(tenantId, payload);
       }
+    });
+  }
+
+  /**
+   * Webhook legado (spec 061 fatia 2b): mensagem nova da MESMA conversa
+   * (event id novo, mesmo fato de negócio) não cria lead novo — o lead é
+   * por conversa, reivindicado pela chave determinística da conversa.
+   * Sem conversation.id não há identidade segura: cria como antes e o
+   * limite fica documentado na spec (caminho novo é /leads/inbound).
+   */
+  private async createLegacyLeadOnce(
+    tenantId: string,
+    payload: ChatwootWebhookPayload,
+  ): Promise<void> {
+    const title = `Lead from Chatwoot: ${(payload.content ?? '').slice(0, 80)}`;
+    const conversationId = payload.conversation?.id;
+    if (conversationId == null) {
+      await this.leads.create(tenantId, { title, source: LeadSource.CHATWOOT });
+      return;
+    }
+    const existing = await runWithTenant(
+      tenantId,
+      async () =>
+        await this.prisma.conversation.findFirst({
+          where: { tenantId, chatwootId: conversationId },
+          select: { id: true, leadId: true },
+        }),
+    );
+    if (existing?.leadId) return;
+    await this.idempotency.executeCreate<{ id: string }>({
+      tenantId,
+      attempt: {
+        actorId: 'chatwoot-legacy',
+        idempotencyKey: `cwlegacy-${createHash('sha256').update(String(conversationId)).digest('hex')}`,
+      },
+      operationId: 'webhook.chatwoot.legacy-lead.create',
+      resourceType: 'lead',
+      fingerprintPayload: { conversationId },
+      replayRoles: [],
+      create: async (tx) => {
+        const conv = await tx.conversation.findFirst({
+          where: { tenantId, chatwootId: conversationId },
+          select: { id: true, leadId: true },
+        });
+        if (conv?.leadId) return { id: conv.leadId };
+        const lead = await tx.lead.create({
+          data: { tenantId, title, source: LeadSource.CHATWOOT },
+        });
+        if (conv) {
+          await tx.conversation.updateMany({
+            where: { id: conv.id, tenantId, leadId: null },
+            data: { leadId: lead.id },
+          });
+        }
+        return { id: lead.id };
+      },
+      reload: async (tx, id) => {
+        const lead = await tx.lead.findFirst({
+          where: { id, tenantId },
+          select: { id: true },
+        });
+        return lead ? { id: lead.id } : null;
+      },
     });
   }
 
@@ -126,17 +209,19 @@ export class WebhooksService {
     }
 
     // eventId presente = dedup obrigatória. Ausente segue compatível com
-    // os workflows atuais; tornar obrigatório exige atualizar o n8n antes
-    // (documentado como restante da fatia 2 na spec 061).
+    // os workflows atuais; tornar obrigatório exige atualizar o n8n
+    // antes — por isso é opt-in (WEBHOOK_N8N_REQUIRE_EVENT_ID=true só
+    // depois que os workflows mandarem eventId em toda entrega).
     const rawEventId =
-      typeof payload.eventId === 'string' && payload.eventId.trim()
-        ? payload.eventId.trim()
-        : null;
+      typeof payload.eventId === 'string' && payload.eventId.trim() ? payload.eventId.trim() : null;
     // Sem truncar (colisão falsa): ID longo vira hash estável.
     const eventId =
       rawEventId && rawEventId.length > 200
         ? `sha256:${createHash('sha256').update(rawEventId).digest('hex')}`
         : rawEventId;
+    if (!eventId && this.flagEnabled('WEBHOOK_N8N_REQUIRE_EVENT_ID')) {
+      throw new BadRequestException('eventId required');
+    }
 
     return this.processOnce(tenantId, 'n8n', eventId, async () => {
       await this.audit.log({
@@ -177,7 +262,11 @@ export class WebhooksService {
     } catch (err) {
       await runWithTenant(tenantId, () =>
         this.prisma.webhookInboundEvent.deleteMany({
-          where: { id: claim.id, ownerToken: claim.ownerToken, state: 'processing' },
+          where: {
+            id: claim.id,
+            ownerToken: claim.ownerToken,
+            state: 'processing',
+          },
         }),
       ).catch(() => undefined);
       throw err;
@@ -185,8 +274,16 @@ export class WebhooksService {
 
     await runWithTenant(tenantId, () =>
       this.prisma.webhookInboundEvent.updateMany({
-        where: { id: claim.id, ownerToken: claim.ownerToken, state: 'processing' },
-        data: { state: 'completed', completedAt: new Date(), leaseExpiresAt: null },
+        where: {
+          id: claim.id,
+          ownerToken: claim.ownerToken,
+          state: 'processing',
+        },
+        data: {
+          state: 'completed',
+          completedAt: new Date(),
+          leaseExpiresAt: null,
+        },
       }),
     );
     return { received: true };
@@ -217,7 +314,11 @@ export class WebhooksService {
       throw new ConflictException('Webhook event claim lost; retry');
     }
     if (existing.state === 'completed') {
-      return { id: existing.id, ownerToken: existing.ownerToken, duplicate: true };
+      return {
+        id: existing.id,
+        ownerToken: existing.ownerToken,
+        duplicate: true,
+      };
     }
     const now = new Date();
     if (existing.leaseExpiresAt && existing.leaseExpiresAt.getTime() > now.getTime()) {

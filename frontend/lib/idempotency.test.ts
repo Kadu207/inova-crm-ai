@@ -19,7 +19,7 @@ function fakeStorage(): AttemptStorage & { data: Map<string, string> } {
   };
 }
 
-describe('rotas da fatia 1 (spec 061)', () => {
+describe('rotas das fatias 1 e 2b/3 (spec 061)', () => {
   it.each([
     '/invoices/abc/payments',
     '/invoices/abc/pay',
@@ -32,6 +32,30 @@ describe('rotas da fatia 1 (spec 061)', () => {
     '/calendar/events/abc/reject',
     '/calendar/public/booking-requests?tenant=inova',
     '/api/v1/calendar/events',
+    // Fatia 2b/3
+    '/leads',
+    '/contacts',
+    '/companies',
+    '/opportunities',
+    '/proposals',
+    '/contracts',
+    '/tasks',
+    '/products',
+    '/services',
+    '/custom-fields',
+    '/pipelines',
+    '/pipelines/abc/stages',
+    '/pipelines/abc/blueprint/transitions',
+    '/conversations',
+    '/invoices',
+    '/users',
+    '/webhook-subscriptions',
+    '/sla/tickets',
+    '/ai/agents/comercial/run',
+    '/bulk/import',
+    '/bulk/export',
+    '/service-orders/abc/entries',
+    '/service-orders/abc/photos',
   ])('POST %s leva Idempotency-Key', (path) => {
     expect(isIdempotentAttemptRoute('POST', path)).toBe(true);
   });
@@ -39,13 +63,14 @@ describe('rotas da fatia 1 (spec 061)', () => {
   it.each([
     ['GET', '/calendar/events'],
     ['PATCH', '/calendar/events/abc'],
-    ['POST', '/invoices'],
     ['POST', '/invoices/abc/charge/extra'],
-    ['POST', '/service-orders/abc/photos'],
     ['POST', '/calendar/events/abc/field/transition'],
     ['POST', '/auth/login'],
-    ['POST', '/leads'],
-  ])('%s %s não leva chave (fora da fatia 1)', (method, path) => {
+    // Reenvio com token: replay não devolve token cru (fatia 3b).
+    ['POST', '/proposals/abc/send'],
+    ['POST', '/service-orders/abc/send-acceptance'],
+    ['POST', '/leads/abc/convert'],
+  ])('%s %s não leva chave (fora das fatias ligadas)', (method, path) => {
     expect(isIdempotentAttemptRoute(method, path)).toBe(false);
   });
 });
@@ -59,7 +84,10 @@ describe('chave por tentativa', () => {
   it('retry da mesma tentativa (mesma rota+payload) reutiliza a chave', () => {
     let seq = 0;
     const registry = createAttemptRegistry({ newKey: () => `key-${++seq}` });
-    const sig = attemptSignature('POST', '/invoices/1/payments', { amount: 10, method: 'PIX' });
+    const sig = attemptSignature('POST', '/invoices/1/payments', {
+      amount: 10,
+      method: 'PIX',
+    });
     // ordem das chaves do payload não muda a tentativa
     const sigReordered = attemptSignature('POST', '/invoices/1/payments', {
       method: 'PIX',
@@ -107,10 +135,16 @@ describe('chave por tentativa', () => {
       name: 'Cliente Exemplo',
       whatsapp: '31999990000',
     });
-    const first = createAttemptRegistry({ storage, newKey: () => `key-${++seq}` });
+    const first = createAttemptRegistry({
+      storage,
+      newKey: () => `key-${++seq}`,
+    });
     expect(first.keyFor(sig)).toBe('key-1');
     // nova instância = reload da página na mesma aba
-    const reloaded = createAttemptRegistry({ storage, newKey: () => `key-${++seq}` });
+    const reloaded = createAttemptRegistry({
+      storage,
+      newKey: () => `key-${++seq}`,
+    });
     expect(reloaded.keyFor(sig)).toBe('key-1');
     const persisted = [...storage.data.values()].join(' ');
     expect(persisted).not.toContain('Cliente Exemplo');

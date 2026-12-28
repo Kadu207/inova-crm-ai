@@ -81,7 +81,9 @@ describe('FinanceService', () => {
       amount: 1000,
     });
     expect(result.number).toBe('INV-001');
-    expect(events.publish).toHaveBeenCalledWith(
+    // Fatia 3: evento nasce no outbox na mesma transação do claim.
+    expect(events.publishInTx).toHaveBeenCalledWith(
+      expect.anything(),
       tenantId,
       'invoice.created',
       expect.objectContaining({ invoiceId: 'inv-1' }),
@@ -95,8 +97,15 @@ describe('FinanceService', () => {
 
     const result = await service.approve(tenantId, 'inv-1');
     expect(result.status).toBe(InvoiceStatus.APPROVED);
+    // Classe B: transição reivindicada por status esperado.
     expect(prisma.invoice.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'inv-1', tenantId } }),
+      expect.objectContaining({
+        where: {
+          id: 'inv-1',
+          tenantId,
+          status: { in: ['DRAFT', 'PENDING_APPROVAL'] },
+        },
+      }),
     );
     expect(events.publish).toHaveBeenCalledWith(
       tenantId,

@@ -41,7 +41,9 @@ describe('OpportunitiesService SLA', () => {
         { provide: EventsService, useValue: events },
         {
           provide: BlueprintService,
-          useValue: { assertStageTransitionAllowed: jest.fn().mockResolvedValue(undefined) },
+          useValue: {
+            assertStageTransitionAllowed: jest.fn().mockResolvedValue(undefined),
+          },
         },
       ],
     }).compile();
@@ -138,13 +140,17 @@ describe('OpportunitiesService SLA', () => {
         slaBreachedAt: new Date(),
       })
       .mockResolvedValueOnce(afterMove);
-    prisma.pipelineStage.findFirst.mockResolvedValue({ id: 's2', pipelineId: 'p1' });
+    prisma.pipelineStage.findFirst.mockResolvedValue({
+      id: 's2',
+      pipelineId: 'p1',
+    });
     prisma.opportunity.updateMany.mockResolvedValue({ count: 1 });
 
     await service.moveStage('t1', 'opp-1', { stageId: 's2' });
     expect(prisma.opportunity.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: 'opp-1', tenantId: 't1' },
+        // Classe B: update condicional sobre o estágio lido.
+        where: { id: 'opp-1', tenantId: 't1', stageId: 's1' },
         data: expect.objectContaining({
           stageId: 's2',
           slaBreachedAt: null,

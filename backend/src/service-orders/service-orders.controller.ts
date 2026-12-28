@@ -44,7 +44,10 @@ export class ServiceOrdersController {
     @Query('status') status?: ServiceOrderStatus,
     @Query('assignedToId') assignedToId?: string,
   ) {
-    return this.serviceOrdersService.findAll(tenantId, user, { status, assignedToId });
+    return this.serviceOrdersService.findAll(tenantId, user, {
+      status,
+      assignedToId,
+    });
   }
 
   /** Técnicos que podem receber OS (seletor da tela; sem dados sensíveis). */
@@ -84,8 +87,12 @@ export class ServiceOrdersController {
     @CurrentUser() user: JwtPayload,
     @Param('id') id: string,
     @UploadedFile() file?: { buffer: Buffer; mimetype: string; size: number },
+    @IdempotencyKey() idempotencyKey?: string,
   ) {
-    return this.serviceOrdersService.uploadPhoto(tenantId, user, id, file);
+    return this.serviceOrdersService.uploadPhoto(tenantId, user, id, file, {
+      actorId: user.sub,
+      idempotencyKey,
+    });
   }
 
   /** Foto da OS: exige login e visibilidade da OS (técnico só a dele). Spec 050: VIEWER não lê foto. */
@@ -150,13 +157,21 @@ export class ServiceOrdersController {
 
   @Post(':id/entries')
   @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPPORT)
-  addEntry(
+  async addEntry(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload,
     @Param('id') id: string,
     @Body() dto: CreateServiceOrderEntryDto,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.serviceOrdersService.addEntry(tenantId, user, id, dto);
+    return unwrapIdempotent(
+      response,
+      await this.serviceOrdersService.addEntryIdempotent(tenantId, user, id, dto, {
+        actorId: user.sub,
+        idempotencyKey,
+      }),
+    );
   }
 
   @Post(':id/send-acceptance')

@@ -1,5 +1,11 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { Opportunity, OpportunityStatus, Prisma, TenantStatus } from '../generated/prisma/client';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import {
+  Opportunity,
+  OpportunityStatus,
+  Prisma,
+  TenantStatus,
+  UserRole,
+} from '../generated/prisma/client';
 import { actorCreateFields, actorUpdateFields, detailOwnerInclude } from '../common/audit-fields';
 import { listResult, ListQueryInput, ListResult, parseListQuery } from '../common/list-query';
 import { notDeleted } from '../common/soft-delete';
@@ -15,17 +21,26 @@ import {
   MoveOpportunityDto,
   UpdateOpportunityDto,
 } from './dto/opportunity.dto';
+import {
+  IdempotencyAttempt,
+  IdempotencyService,
+  IdempotentResult,
+} from '../idempotency/idempotency.service';
 
 /** MVP default: 24h without stage advance = SLA breach (RN-OPP-03). */
 export const OPPORTUNITY_STAGE_SLA_HOURS = Number(process.env.OPPORTUNITY_STAGE_SLA_HOURS ?? '24');
 
 @Injectable()
 export class OpportunitiesService {
+  private readonly idempotency: IdempotencyService;
   constructor(
     private readonly prisma: PrismaService,
     private readonly events: EventsService,
     private readonly blueprint: BlueprintService,
-  ) {}
+    @Optional() idempotency?: IdempotencyService,
+  ) {
+    this.idempotency = idempotency ?? new IdempotencyService(prisma);
+  }
 
   async findAll(tenantId: string, query: ListQueryInput = {}): Promise<ListResult<Opportunity>> {
     const q = parseListQuery(query);
@@ -98,24 +113,88 @@ export class OpportunitiesService {
     tenantId: string,
     dto: CreateOpportunityDto,
     actorUserId?: string,
+    attempt: IdempotencyAttempt = {},
   ): Promise<Opportunity> {
-    await this.assertStageInPipeline(tenantId, dto.pipelineId, dto.stageId);
+    return (await this.createIdempotent(tenantId, dto, actorUserId, attempt)).result;
+  }
 
-    const opp = await this.prisma.opportunity.create({
-      data: {
-        tenantId,
-        title: dto.title,
-        pipelineId: dto.pipelineId,
-        stageId: dto.stageId,
-        leadId: dto.leadId,
-        contactId: dto.contactId,
-        value: dto.value !== undefined ? new Prisma.Decimal(dto.value) : undefined,
-        stageEnteredAt: new Date(),
-        ...actorCreateFields(actorUserId),
+  /** Spec 061 fatia 3 (classe C): claim + oportunidade + outbox atômicos. */
+  async createIdempotent(
+    tenantId: string,
+    dto: CreateOpportunityDto,
+    actorUserId?: string,
+    attempt: IdempotencyAttempt = {},
+  ): Promise<IdempotentResult<Opportunity>> {
+    const pending: { payload: Record<string, unknown>; eventId: string }[] = [];
+    const outcome = await this.idempotency.executeCreate<Opportunity>({
+      tenantId,
+      attempt: {
+        actorId: attempt.actorId ?? actorUserId,
+        idempotencyKey: attempt.idempotencyKey,
       },
+      operationId: 'opportunity.create',
+      resourceType: 'opportunity',
+      fingerprintPayload: { dto },
+      replayRoles: [UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES],
+      create: async (tx) => {
+        const stage = await tx.pipelineStage.findFirst({
+          where: { id: dto.stageId, tenantId, pipelineId: dto.pipelineId },
+          select: { id: true },
+        });
+        if (!stage) {
+          throw new BadRequestException(
+            `Stage ${dto.stageId} is not part of pipeline ${dto.pipelineId} for this tenant`,
+          );
+        }
+        const opp = await tx.opportunity.create({
+          data: {
+            tenantId,
+            title: dto.title,
+            pipelineId: dto.pipelineId,
+            stageId: dto.stageId,
+            leadId: dto.leadId,
+            contactId: dto.contactId,
+            value: dto.value !== undefined ? new Prisma.Decimal(dto.value) : undefined,
+            stageEnteredAt: new Date(),
+            ...actorCreateFields(actorUserId),
+          },
+        });
+        const payload = { opportunityId: opp.id };
+        const result = await this.events.publishInTx(tx, tenantId, 'opportunity.created', payload);
+        pending.push({ payload, eventId: result.eventId });
+        return opp;
+      },
+      reload: (tx, id) => tx.opportunity.findFirst({ where: { id, tenantId, ...notDeleted } }),
+      snapshot: () =>
+        pending.length
+          ? {
+              events: pending.map((e) => ({
+                type: 'opportunity.created',
+                ...e,
+              })),
+            }
+          : null,
     });
-    await this.events.publish(tenantId, 'opportunity.created', { opportunityId: opp.id });
-    return opp;
+    for (const event of pending) {
+      await this.events.dispatchAfterCommit(tenantId, 'opportunity.created', event.payload, {
+        eventId: event.eventId,
+        duplicate: false,
+      });
+    }
+    if (outcome.replayed) {
+      const stored = (outcome.snapshot?.events ?? []) as {
+        type: string;
+        payload: Record<string, unknown>;
+        eventId: string;
+      }[];
+      for (const event of stored) {
+        await this.events.dispatchAfterCommit(tenantId, event.type, event.payload, {
+          eventId: event.eventId,
+          duplicate: false,
+        });
+      }
+    }
+    return outcome;
   }
 
   async update(
@@ -139,8 +218,17 @@ export class OpportunitiesService {
 
     const stageChanged = Boolean(dto.stageId && dto.stageId !== existing.stageId);
 
+    // Spec 061 fatia 3 (classe B): transição de estágio/status é
+    // reivindicada por update condicional sobre o estado lido; quem perde
+    // a corrida devolve o estado atual sem republicar evento.
+    const statusChanged = Boolean(dto.status && dto.status !== existing.status);
     const result = await this.prisma.opportunity.updateMany({
-      where: { id, tenantId },
+      where: {
+        id,
+        tenantId,
+        ...(stageChanged ? { stageId: existing.stageId } : {}),
+        ...(statusChanged ? { status: existing.status } : {}),
+      },
       data: {
         title: dto.title,
         stageId: dto.stageId,
@@ -150,7 +238,10 @@ export class OpportunitiesService {
         ...actorUpdateFields(actorUserId),
       },
     });
-    if (result.count === 0) throw new NotFoundException(`Opportunity ${id} not found`);
+    if (result.count === 0) {
+      if (stageChanged || statusChanged) return this.findOne(tenantId, id);
+      throw new NotFoundException(`Opportunity ${id} not found`);
+    }
     const opp = await this.findOne(tenantId, id);
 
     if (stageChanged) {
@@ -162,12 +253,16 @@ export class OpportunitiesService {
     }
 
     if (dto.status === OpportunityStatus.WON && existing.status !== OpportunityStatus.WON) {
-      await this.events.publish(tenantId, 'opportunity.won', { opportunityId: opp.id });
+      await this.events.publish(tenantId, 'opportunity.won', {
+        opportunityId: opp.id,
+      });
     } else if (
       dto.status === OpportunityStatus.LOST &&
       existing.status !== OpportunityStatus.LOST
     ) {
-      await this.events.publish(tenantId, 'opportunity.lost', { opportunityId: opp.id });
+      await this.events.publish(tenantId, 'opportunity.lost', {
+        opportunityId: opp.id,
+      });
     }
 
     return opp;
@@ -193,11 +288,15 @@ export class OpportunitiesService {
 
   async remove(tenantId: string, id: string): Promise<void> {
     await this.findOne(tenantId, id);
-    await this.prisma.opportunity.updateMany({
-      where: { id, tenantId },
+    const result = await this.prisma.opportunity.updateMany({
+      where: { id, tenantId, deletedAt: null },
       data: { deletedAt: new Date() },
     });
-    await this.events.publish(tenantId, 'opportunity.deleted', { opportunityId: id });
+    if (result.count === 1) {
+      await this.events.publish(tenantId, 'opportunity.deleted', {
+        opportunityId: id,
+      });
+    }
   }
 
   async listTasks(tenantId: string, opportunityId: string) {
@@ -235,10 +334,13 @@ export class OpportunitiesService {
 
     const breached: string[] = [];
     for (const opp of overdue) {
-      await this.prisma.opportunity.updateMany({
-        where: { id: opp.id, tenantId },
+      // Spec 061 fatia 2b: só quem reivindica slaBreachedAt publica;
+      // retry/concorrência do cron não realerta.
+      const claimed = await this.prisma.opportunity.updateMany({
+        where: { id: opp.id, tenantId, slaBreachedAt: null },
         data: { slaBreachedAt: new Date() },
       });
+      if (claimed.count === 0) continue;
       const updated = await this.findOne(tenantId, opp.id);
       await this.events.publish(tenantId, 'opportunity.sla.breached', {
         opportunityId: updated.id,
