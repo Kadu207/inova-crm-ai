@@ -1,5 +1,5 @@
 /**
- * Idempotency-Key por tentativa no frontend (spec 061, fatia 1).
+ * Idempotency-Key por tentativa no frontend (spec 061, fatias 1 e 2b/3).
  *
  * A regra continua só no backend: aqui a chave nasce junto da intenção
  * (rota + payload), é reutilizada no retry/clique duplo da mesma
@@ -15,7 +15,12 @@
  * duplicidade é o backend (lock/transação/guarda de estado da fatia 1).
  */
 
-/** Rotas POST da fatia 1 que aceitam/exigem a chave no backend. */
+/**
+ * Rotas POST que aceitam a chave no backend (fatias 1 e 2b/3 da spec
+ * 061). Só criações classe C/D ligadas no backend entram aqui; reenvio
+ * com token (proposta/OS) fica fora até o desenho da fatia 3b, porque o
+ * replay não pode devolver o token cru.
+ */
 const IDEMPOTENT_ATTEMPT_ROUTES: RegExp[] = [
   /^\/invoices\/[^/]+\/(payments|pay|reopen|charge)$/,
   /^\/payments$/,
@@ -23,6 +28,14 @@ const IDEMPOTENT_ATTEMPT_ROUTES: RegExp[] = [
   /^\/calendar\/events$/,
   /^\/calendar\/events\/[^/]+\/(confirm|reject)$/,
   /^\/calendar\/public\/booking-requests$/,
+  // Fatia 2b/3: criações classe C/D com claim no backend.
+  /^\/(leads|contacts|companies|opportunities|proposals|contracts|tasks|products|services|custom-fields|pipelines|conversations|invoices|users|webhook-subscriptions)$/,
+  /^\/pipelines\/[^/]+\/stages$/,
+  /^\/pipelines\/[^/]+\/blueprint\/transitions$/,
+  /^\/sla\/tickets$/,
+  /^\/ai\/agents\/[^/]+\/run$/,
+  /^\/bulk\/(import|export)$/,
+  /^\/service-orders\/[^/]+\/(entries|photos)$/,
 ];
 
 export function isIdempotentAttemptRoute(method: string, path: string): boolean {

@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  GoneException,
   HttpException,
   HttpStatus,
   Injectable,
@@ -204,6 +205,38 @@ export async function assertCurrentActorRole(
   }
 }
 
+/** Ator + chave da tentativa (spec 061). actorId ausente = api-token. */
+export interface IdempotencyAttempt {
+  actorId?: string;
+  idempotencyKey?: string;
+}
+
+export interface ExecuteCreateOptions<T> {
+  tenantId: string;
+  attempt?: IdempotencyAttempt;
+  /** operation_id estável da matriz da spec 061 (não URL crua). */
+  operationId: string;
+  resourceType: string;
+  /** Payload canonicalizado p/ fingerprint; inclua IDs do path. */
+  fingerprintPayload: unknown;
+  /** Papéis aceitos no replay (reautorização atual). */
+  replayRoles: UserRole[];
+  /** Cria o recurso na transação do claim; devolve o recurso com id. */
+  create: (tx: Prisma.TransactionClient) => Promise<T & { id: string }>;
+  /** Relê o recurso no replay; null = expurgado (410). */
+  reload: (tx: Prisma.TransactionClient, resourceId: string) => Promise<T | null>;
+  /** Metadado mínimo SEM PII/segredo (ex.: eventos p/ re-despacho). */
+  snapshot?: (created: T & { id: string }) => Record<string, unknown> | null;
+}
+
+/**
+ * Criação classe C genérica (spec 061 fatia 3): claim + criação na mesma
+ * transação, replay relendo o recurso sob autorização atual. Sem chave
+ * (rollout) a criação ainda roda transacional; com
+ * IDEMPOTENCY_REQUIRE_KEY=true a ausência é 400 fail-closed. Ator
+ * api-token (sem user id) usa escopo próprio 'api-token' — nunca o
+ * tenant nem IP como identidade.
+ */
 @Injectable()
 export class IdempotencyService {
   constructor(
@@ -341,6 +374,45 @@ export class IdempotencyService {
       },
       { maxWait: 15_000, timeout: 30_000 },
     );
+  }
+
+  async executeCreate<T>(options: ExecuteCreateOptions<T>): Promise<IdempotentResult<T>> {
+    const actorId = options.attempt?.actorId ?? 'api-token';
+    return this.execute<T>({
+      tenantId: options.tenantId,
+      actorType: 'user',
+      actorId,
+      operationId: options.operationId,
+      key: options.attempt?.idempotencyKey,
+      fingerprintPayload: options.fingerprintPayload,
+      execute: async (tx) => {
+        const created = await options.create(tx);
+        return {
+          result: created,
+          status: 201,
+          resourceType: options.resourceType,
+          resourceId: created.id,
+          snapshot: options.snapshot?.(created) ?? null,
+        };
+      },
+      authorizeReplay: async (tx) => {
+        // replayRoles vazio = ator de plataforma (webhook), sem usuário
+        // para reautorizar; a assinatura já foi validada na borda.
+        if (options.attempt?.actorId && options.replayRoles.length > 0) {
+          await assertCurrentActorRole(
+            tx,
+            options.tenantId,
+            options.attempt.actorId,
+            options.replayRoles,
+          );
+        }
+      },
+      replay: async (tx, record) => {
+        const found = record.resource_id ? await options.reload(tx, record.resource_id) : null;
+        if (!found) throw new GoneException('Recurso criado nesta tentativa não existe mais');
+        return found;
+      },
+    });
   }
 
   private async runAndComplete<T>(

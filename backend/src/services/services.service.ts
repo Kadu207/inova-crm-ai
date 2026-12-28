@@ -1,15 +1,26 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import { Service, Prisma } from '../generated/prisma/client';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { Service, Prisma, UserRole } from '../generated/prisma/client';
 import { actorCreateFields, actorUpdateFields, detailAuditInclude } from '../common/audit-fields';
 import { listResult, ListQueryInput, ListResult, parseListQuery } from '../common/list-query';
 import { notDeleted } from '../common/soft-delete';
 import { ftsSearchPage, orderByIds } from '../common/full-text-search';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateServiceDto, UpdateServiceDto } from './dto/service.dto';
+import {
+  IdempotencyAttempt,
+  IdempotencyService,
+  IdempotentResult,
+} from '../idempotency/idempotency.service';
 
 @Injectable()
 export class ServicesService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly idempotency: IdempotencyService;
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() idempotency?: IdempotencyService,
+  ) {
+    this.idempotency = idempotency ?? new IdempotencyService(prisma);
+  }
 
   async findAll(tenantId: string, query: ListQueryInput = {}): Promise<ListResult<Service>> {
     const q = parseListQuery(query);
@@ -49,16 +60,44 @@ export class ServicesService {
     return service;
   }
 
-  create(tenantId: string, dto: CreateServiceDto, actorUserId?: string): Promise<Service> {
-    return this.prisma.service.create({
-      data: {
-        tenantId,
-        name: dto.name,
-        code: dto.code,
-        description: dto.description,
-        price: dto.price !== undefined ? new Prisma.Decimal(dto.price) : undefined,
-        ...actorCreateFields(actorUserId),
+  async create(
+    tenantId: string,
+    dto: CreateServiceDto,
+    actorUserId?: string,
+    attempt: IdempotencyAttempt = {},
+  ): Promise<Service> {
+    return (await this.createIdempotent(tenantId, dto, actorUserId, attempt)).result;
+  }
+
+  /** Spec 061 fatia 3 (classe C). */
+  createIdempotent(
+    tenantId: string,
+    dto: CreateServiceDto,
+    actorUserId?: string,
+    attempt: IdempotencyAttempt = {},
+  ): Promise<IdempotentResult<Service>> {
+    return this.idempotency.executeCreate<Service>({
+      tenantId,
+      attempt: {
+        actorId: attempt.actorId ?? actorUserId,
+        idempotencyKey: attempt.idempotencyKey,
       },
+      operationId: 'service.create',
+      resourceType: 'service',
+      fingerprintPayload: { dto },
+      replayRoles: [UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES],
+      create: (tx) =>
+        tx.service.create({
+          data: {
+            tenantId,
+            name: dto.name,
+            code: dto.code,
+            description: dto.description,
+            price: dto.price !== undefined ? new Prisma.Decimal(dto.price) : undefined,
+            ...actorCreateFields(actorUserId),
+          },
+        }),
+      reload: (tx, id) => tx.service.findFirst({ where: { id, tenantId, ...notDeleted } }),
     });
   }
 

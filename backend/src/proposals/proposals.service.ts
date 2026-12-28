@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   DocumentSequenceKind,
@@ -10,6 +11,7 @@ import {
   ProposalItemKind,
   ProposalStatus,
   ServiceOrderItemKind,
+  UserRole,
 } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -40,6 +42,11 @@ import {
 import { presentProposal, PROPOSAL_INCLUDE, ProposalWithItems } from './proposal-presenter';
 import { buildProposalPdf } from '../common/document-pdf';
 import { computeProposalTotals, computeServiceOrderTotals, money } from './proposal-totals';
+import {
+  IdempotencyAttempt,
+  IdempotencyService,
+  IdempotentResult,
+} from '../idempotency/idempotency.service';
 
 const ITEMS_INCLUDE = PROPOSAL_INCLUDE;
 
@@ -50,7 +57,13 @@ const ITEMS_INCLUDE = PROPOSAL_INCLUDE;
  */
 @Injectable()
 export class ProposalsService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly idempotency: IdempotencyService;
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() idempotency?: IdempotencyService,
+  ) {
+    this.idempotency = idempotency ?? new IdempotencyService(prisma);
+  }
 
   async findAll(
     tenantId: string,
@@ -73,51 +86,91 @@ export class ProposalsService {
     tenantId: string,
     actor: Actor,
     dto: CreateProposalDto,
+    attempt: IdempotencyAttempt = {},
   ): Promise<Record<string, unknown>> {
+    return (await this.createIdempotent(tenantId, actor, dto, attempt)).result;
+  }
+
+  /**
+   * Spec 061 fatia 3 (classe C): claim + proposta (número da sequência
+   * incluído) na mesma transação; retry não consome número novo nem
+   * duplica proposta. Replay relê e apresenta sob o papel atual.
+   */
+  async createIdempotent(
+    tenantId: string,
+    actor: Actor,
+    dto: CreateProposalDto,
+    attempt: IdempotencyAttempt = {},
+  ): Promise<IdempotentResult<Record<string, unknown>>> {
     assertCommercial(actor);
     const items = dto.items ?? [];
     const totals = computeProposalTotals(items, dto.discountValue);
-    const created = await this.prisma.withTenant(tenantId, async (tx) => {
-      await this.assertLinks(tx, tenantId, dto);
-      await this.assertItemLinks(tx, tenantId, items);
-      const number = await nextDocumentNumber(tx, tenantId, DocumentSequenceKind.PROPOSAL, 'PROP');
-      const proposal = await tx.proposal.create({
-        data: {
+    const outcome = await this.idempotency.executeCreate<Record<string, unknown> & { id: string }>({
+      tenantId,
+      attempt: {
+        actorId: attempt.actorId ?? actor.sub,
+        idempotencyKey: attempt.idempotencyKey,
+      },
+      operationId: 'proposal.create',
+      resourceType: 'proposal',
+      fingerprintPayload: { dto },
+      replayRoles: [UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES],
+      create: async (tx) => {
+        await this.assertLinks(tx, tenantId, dto);
+        await this.assertItemLinks(tx, tenantId, items);
+        const number = await nextDocumentNumber(
+          tx,
           tenantId,
+          DocumentSequenceKind.PROPOSAL,
+          'PROP',
+        );
+        const proposal = await tx.proposal.create({
+          data: {
+            tenantId,
+            number,
+            title: dto.title,
+            leadId: dto.leadId,
+            contactId: dto.contactId,
+            companyId: dto.companyId,
+            opportunityId: dto.opportunityId,
+            ...normalizeClientAddress(dto),
+            objective: dto.objective,
+            scope: dto.scope,
+            outOfScope: dto.outOfScope,
+            validUntil: dto.validUntil ? new Date(dto.validUntil) : undefined,
+            paymentTerms: dto.paymentTerms,
+            executionDeadline: dto.executionDeadline,
+            scheduleSummary: dto.scheduleSummary,
+            warrantyTerms: dto.warrantyTerms,
+            subtotalEquipment: totals.subtotalEquipment,
+            subtotalServices: totals.subtotalServices,
+            optionalsTotal: totals.optionalsTotal,
+            discountValue: totals.discountValue,
+            totalValue: totals.totalValue,
+            totalCost: totals.totalCost,
+            createdById: actor.sub,
+            updatedById: actor.sub,
+            items: {
+              create: this.itemRows(tenantId, items, totals.lineTotals),
+            },
+          },
+          include: ITEMS_INCLUDE,
+        });
+        await auditDocumentEvent(tx, tenantId, actor.sub, 'Proposal', proposal.id, 'created', {
           number,
-          title: dto.title,
-          leadId: dto.leadId,
-          contactId: dto.contactId,
-          companyId: dto.companyId,
-          opportunityId: dto.opportunityId,
-          ...normalizeClientAddress(dto),
-          objective: dto.objective,
-          scope: dto.scope,
-          outOfScope: dto.outOfScope,
-          validUntil: dto.validUntil ? new Date(dto.validUntil) : undefined,
-          paymentTerms: dto.paymentTerms,
-          executionDeadline: dto.executionDeadline,
-          scheduleSummary: dto.scheduleSummary,
-          warrantyTerms: dto.warrantyTerms,
-          subtotalEquipment: totals.subtotalEquipment,
-          subtotalServices: totals.subtotalServices,
-          optionalsTotal: totals.optionalsTotal,
-          discountValue: totals.discountValue,
-          totalValue: totals.totalValue,
-          totalCost: totals.totalCost,
-          createdById: actor.sub,
-          updatedById: actor.sub,
-          items: { create: this.itemRows(tenantId, items, totals.lineTotals) },
-        },
-        include: ITEMS_INCLUDE,
-      });
-      await auditDocumentEvent(tx, tenantId, actor.sub, 'Proposal', proposal.id, 'created', {
-        number,
-        leadId: dto.leadId ?? null,
-      });
-      return proposal;
+          leadId: dto.leadId ?? null,
+        });
+        return { ...presentProposal(proposal, actor), id: proposal.id };
+      },
+      reload: async (tx, id) => {
+        const proposal = await tx.proposal.findFirst({
+          where: { id, tenantId },
+          include: ITEMS_INCLUDE,
+        });
+        return proposal ? { ...presentProposal(proposal, actor), id: proposal.id } : null;
+      },
     });
-    return presentProposal(created, actor);
+    return outcome;
   }
 
   async update(
@@ -157,7 +210,9 @@ export class ProposalsService {
       await this.assertLinks(tx, tenantId, dto);
       if (dto.items) await this.assertItemLinks(tx, tenantId, items);
       if (dto.items) {
-        await tx.proposalItem.deleteMany({ where: { tenantId, proposalId: id } });
+        await tx.proposalItem.deleteMany({
+          where: { tenantId, proposalId: id },
+        });
       }
       return tx.proposal.update({
         where: { id },
@@ -184,7 +239,11 @@ export class ProposalsService {
           totalCost: totals.totalCost,
           updatedById: actor.sub,
           ...(dto.items
-            ? { items: { create: this.itemRows(tenantId, items, totals.lineTotals) } }
+            ? {
+                items: {
+                  create: this.itemRows(tenantId, items, totals.lineTotals),
+                },
+              }
             : {}),
         },
         include: ITEMS_INCLUDE,
@@ -210,13 +269,21 @@ export class ProposalsService {
       );
     }
     const updated = await this.prisma.withTenant(tenantId, async (tx) => {
-      const proposal = await tx.proposal.update({
-        where: { id },
+      // Spec 061 fatia 3 (classe B): transição reivindicada por update
+      // condicional; corrida/repetição não duplica auditoria.
+      const claimed = await tx.proposal.updateMany({
+        where: { id, tenantId, status: ProposalStatus.DRAFT },
         data: {
           status: ProposalStatus.PENDING_APPROVAL,
           submittedAt: new Date(),
           updatedById: actor.sub,
         },
+      });
+      if (claimed.count === 0) {
+        throw new ConflictException('Só proposta em rascunho pode ir para aprovação');
+      }
+      const proposal = await tx.proposal.findFirstOrThrow({
+        where: { id, tenantId },
         include: ITEMS_INCLUDE,
       });
       await auditDocumentEvent(tx, tenantId, actor.sub, 'Proposal', id, 'submitted_for_approval');
@@ -238,8 +305,8 @@ export class ProposalsService {
       throw new ConflictException('Só proposta aguardando aprovação pode ser aprovada');
     }
     const updated = await this.prisma.withTenant(tenantId, async (tx) => {
-      const proposal = await tx.proposal.update({
-        where: { id },
+      const claimed = await tx.proposal.updateMany({
+        where: { id, tenantId, status: ProposalStatus.PENDING_APPROVAL },
         data: {
           status: ProposalStatus.APPROVED,
           approvedById: actor.sub,
@@ -247,6 +314,12 @@ export class ProposalsService {
           approvalNote: dto.note,
           updatedById: actor.sub,
         },
+      });
+      if (claimed.count === 0) {
+        throw new ConflictException('Só proposta aguardando aprovação pode ser aprovada');
+      }
+      const proposal = await tx.proposal.findFirstOrThrow({
+        where: { id, tenantId },
         include: ITEMS_INCLUDE,
       });
       await auditDocumentEvent(tx, tenantId, actor.sub, 'Proposal', id, 'approved', {
@@ -272,13 +345,19 @@ export class ProposalsService {
       throw new ConflictException('Só proposta aguardando aprovação pode ser devolvida');
     }
     const updated = await this.prisma.withTenant(tenantId, async (tx) => {
-      const proposal = await tx.proposal.update({
-        where: { id },
+      const claimed = await tx.proposal.updateMany({
+        where: { id, tenantId, status: ProposalStatus.PENDING_APPROVAL },
         data: {
           status: ProposalStatus.DRAFT,
           approvalNote: dto.note,
           updatedById: actor.sub,
         },
+      });
+      if (claimed.count === 0) {
+        throw new ConflictException('Só proposta aguardando aprovação pode ser devolvida');
+      }
+      const proposal = await tx.proposal.findFirstOrThrow({
+        where: { id, tenantId },
         include: ITEMS_INCLUDE,
       });
       await auditDocumentEvent(tx, tenantId, actor.sub, 'Proposal', id, 'returned_to_draft');
@@ -307,8 +386,16 @@ export class ProposalsService {
     const { token, tokenHash } = generateAcceptanceToken();
     const expiresAt = acceptanceExpiry(current.validUntil);
     const updated = await this.prisma.withTenant(tenantId, async (tx) => {
-      const proposal = await tx.proposal.update({
-        where: { id },
+      // Reenvio intencional gera link novo (classe D), mas clique duplo/
+      // corrida não invalida em silêncio o token que o outro acabou de
+      // gerar: fencing pelo hash lido; quem perde recebe 409.
+      const claimed = await tx.proposal.updateMany({
+        where: {
+          id,
+          tenantId,
+          status: current.status,
+          acceptanceTokenHash: current.acceptanceTokenHash,
+        },
         data: {
           status: ProposalStatus.SENT,
           sentAt: new Date(),
@@ -316,6 +403,14 @@ export class ProposalsService {
           acceptanceTokenExpiresAt: expiresAt,
           updatedById: actor.sub,
         },
+      });
+      if (claimed.count === 0) {
+        throw new ConflictException(
+          'Proposta foi enviada por outra tentativa; confira o link atual',
+        );
+      }
+      const proposal = await tx.proposal.findFirstOrThrow({
+        where: { id, tenantId },
         include: ITEMS_INCLUDE,
       });
       await auditDocumentEvent(
@@ -524,8 +619,15 @@ export class ProposalsService {
           data: { optionalAccepted: optionalIds.has(item.id) },
         });
       }
-      const accepted = await tx.proposal.update({
-        where: { id: proposal.id },
+      // Aceite é reivindicado por update condicional (status+token):
+      // clique duplo/corrida aceita uma vez só, com uma auditoria.
+      const claimed = await tx.proposal.updateMany({
+        where: {
+          id: proposal.id,
+          tenantId: tenant.id,
+          status: ProposalStatus.SENT,
+          acceptanceTokenHash: proposal.acceptanceTokenHash,
+        },
         data: {
           status: ProposalStatus.ACCEPTED,
           acceptedAt: new Date(),
@@ -537,6 +639,12 @@ export class ProposalsService {
           acceptanceTokenHash: null,
           acceptanceTokenExpiresAt: null,
         },
+      });
+      if (claimed.count === 0) {
+        throw new NotFoundException('Link de aceite inválido ou já utilizado');
+      }
+      const accepted = await tx.proposal.findFirstOrThrow({
+        where: { id: proposal.id, tenantId: tenant.id },
         include: ITEMS_INCLUDE,
       });
       await auditDocumentEvent(tx, tenant.id, null, 'Proposal', proposal.id, 'accepted_by_client', {
@@ -556,8 +664,13 @@ export class ProposalsService {
     const tenant = await this.resolveTenant(tenantSlug);
     const updated = await this.prisma.withTenant(tenant.id, async (tx) => {
       const proposal = await this.findByToken(tx, tenant.id, dto.token);
-      const rejected = await tx.proposal.update({
-        where: { id: proposal.id },
+      const claimed = await tx.proposal.updateMany({
+        where: {
+          id: proposal.id,
+          tenantId: tenant.id,
+          status: ProposalStatus.SENT,
+          acceptanceTokenHash: proposal.acceptanceTokenHash,
+        },
         data: {
           status: ProposalStatus.REJECTED,
           rejectedAt: new Date(),
@@ -565,6 +678,12 @@ export class ProposalsService {
           acceptanceTokenHash: null,
           acceptanceTokenExpiresAt: null,
         },
+      });
+      if (claimed.count === 0) {
+        throw new NotFoundException('Link de aceite inválido ou já utilizado');
+      }
+      const rejected = await tx.proposal.findFirstOrThrow({
+        where: { id: proposal.id, tenantId: tenant.id },
         include: ITEMS_INCLUDE,
       });
       await auditDocumentEvent(tx, tenant.id, null, 'Proposal', proposal.id, 'rejected_by_client', {
@@ -622,7 +741,12 @@ export class ProposalsService {
   private async assertLinks(
     tx: Prisma.TransactionClient,
     tenantId: string,
-    dto: { leadId?: string; contactId?: string; companyId?: string; opportunityId?: string },
+    dto: {
+      leadId?: string;
+      contactId?: string;
+      companyId?: string;
+      opportunityId?: string;
+    },
   ): Promise<void> {
     await assertTenantLink((args) => tx.lead.findFirst(args), tenantId, 'leadId', dto.leadId);
     await assertTenantLink(

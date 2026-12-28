@@ -322,7 +322,9 @@ export async function apiDownloadBlob(
     if (!response.ok) {
       let message = response.statusText;
       try {
-        const payload = (await response.json()) as { message?: string | string[] };
+        const payload = (await response.json()) as {
+          message?: string | string[];
+        };
         message = Array.isArray(payload.message)
           ? payload.message.join(', ')
           : (payload.message ?? message);
@@ -335,7 +337,10 @@ export async function apiDownloadBlob(
   } catch (err) {
     return {
       ok: false,
-      error: { status: 0, message: err instanceof Error ? err.message : 'Network error' },
+      error: {
+        status: 0,
+        message: err instanceof Error ? err.message : 'Network error',
+      },
     };
   }
 }
@@ -349,10 +354,28 @@ export function saveBlob(blob: Blob, filename: string): void {
   URL.revokeObjectURL(url);
 }
 
-/** Upload multipart com login (foto da OS). */
+/**
+ * Upload multipart com login (foto da OS). Nas rotas ligadas (spec 061
+ * fatia 2b/3) leva a chave da tentativa: a assinatura usa rota + nome/
+ * tamanho/tipo dos arquivos (nunca o conteúdo), então retry do mesmo
+ * upload reutiliza a chave e o backend sobrescreve o mesmo objeto em
+ * vez de anexar a foto de novo; trocar o arquivo gera chave nova.
+ */
 export async function apiUploadForm<T>(path: string, form: FormData): Promise<ApiResult<T>> {
+  const signature = isIdempotentAttemptRoute('POST', path)
+    ? attemptSignature(
+        'POST',
+        path,
+        [...form.entries()].map(([name, value]) =>
+          value instanceof File
+            ? { name, file: value.name, size: value.size, type: value.type }
+            : { name, value: String(value) },
+        ),
+      )
+    : null;
   try {
     const headers: Record<string, string> = { Accept: 'application/json' };
+    if (signature) headers['Idempotency-Key'] = attemptRegistry.keyFor(signature);
     const bearer = getAccessToken();
     if (bearer) headers.Authorization = `Bearer ${bearer}`;
     const tenant = getTenantId();
@@ -366,7 +389,9 @@ export async function apiUploadForm<T>(path: string, form: FormData): Promise<Ap
     if (!response.ok) {
       let message = response.statusText;
       try {
-        const payload = (await response.json()) as { message?: string | string[] };
+        const payload = (await response.json()) as {
+          message?: string | string[];
+        };
         message = Array.isArray(payload.message)
           ? payload.message.join(', ')
           : (payload.message ?? message);
@@ -375,11 +400,16 @@ export async function apiUploadForm<T>(path: string, form: FormData): Promise<Ap
       }
       return { ok: false, error: { status: response.status, message } };
     }
-    return { ok: true, data: (await response.json()) as T };
+    const data = (await response.json()) as T;
+    if (signature) attemptRegistry.complete(signature);
+    return { ok: true, data };
   } catch (err) {
     return {
       ok: false,
-      error: { status: 0, message: err instanceof Error ? err.message : 'Network error' },
+      error: {
+        status: 0,
+        message: err instanceof Error ? err.message : 'Network error',
+      },
     };
   }
 }

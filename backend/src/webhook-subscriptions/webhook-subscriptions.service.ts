@@ -1,6 +1,6 @@
 import { createHmac, randomUUID } from 'node:crypto';
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { WebhookSubscription } from '../generated/prisma/client';
+import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { UserRole, WebhookSubscription } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { assertSafeOutboundUrl } from '../common/security/outbound-url';
 
@@ -8,6 +8,8 @@ import { assertSafeOutboundUrl } from '../common/security/outbound-url';
 export const WEBHOOK_DISPATCH_TIMEOUT_MS = 5_000;
 /** Lease do claim de entrega (spec 061 fatia 2a). */
 export const WEBHOOK_DELIVERY_LEASE_MS = 30_000;
+/** Teto de tentativas do sweep de retry (spec 061 fatia 2b). */
+export const WEBHOOK_DELIVERY_MAX_ATTEMPTS = 8;
 
 function isUniqueViolation(err: unknown): boolean {
   return typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 'P2002';
@@ -16,6 +18,11 @@ import {
   CreateWebhookSubscriptionDto,
   UpdateWebhookSubscriptionDto,
 } from './dto/webhook-subscription.dto';
+import {
+  IdempotencyAttempt,
+  IdempotencyService,
+  IdempotentResult,
+} from '../idempotency/idempotency.service';
 
 /** API response: never expose outbound HMAC secret in clear text. */
 export type WebhookSubscriptionSafe = Omit<WebhookSubscription, 'secret'> & {
@@ -33,8 +40,13 @@ export function toSafeWebhookSubscription(row: WebhookSubscription): WebhookSubs
 @Injectable()
 export class WebhookSubscriptionsService {
   private readonly logger = new Logger(WebhookSubscriptionsService.name);
-
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly idempotency: IdempotencyService;
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() idempotency?: IdempotencyService,
+  ) {
+    this.idempotency = idempotency ?? new IdempotencyService(prisma);
+  }
 
   async findAll(tenantId: string): Promise<WebhookSubscriptionSafe[]> {
     const rows = await this.prisma.webhookSubscription.findMany({
@@ -45,7 +57,9 @@ export class WebhookSubscriptionsService {
   }
 
   async findOne(tenantId: string, id: string): Promise<WebhookSubscriptionSafe> {
-    const row = await this.prisma.webhookSubscription.findFirst({ where: { id, tenantId } });
+    const row = await this.prisma.webhookSubscription.findFirst({
+      where: { id, tenantId },
+    });
     if (!row) throw new NotFoundException(`WebhookSubscription ${id} not found`);
     return toSafeWebhookSubscription(row);
   }
@@ -53,18 +67,44 @@ export class WebhookSubscriptionsService {
   async create(
     tenantId: string,
     dto: CreateWebhookSubscriptionDto,
+    attempt: IdempotencyAttempt = {},
   ): Promise<WebhookSubscriptionSafe> {
-    await assertSafeOutboundUrl(dto.url);
-    const row = await this.prisma.webhookSubscription.create({
-      data: {
-        tenantId,
-        url: dto.url,
-        secret: dto.secret,
-        eventTypes: dto.eventTypes,
-        active: dto.active ?? true,
+    return (await this.createIdempotent(tenantId, dto, attempt)).result;
+  }
+
+  /** Spec 061 fatia 3 (classe C); replay devolve a visão mascarada. */
+  createIdempotent(
+    tenantId: string,
+    dto: CreateWebhookSubscriptionDto,
+    attempt: IdempotencyAttempt = {},
+  ): Promise<IdempotentResult<WebhookSubscriptionSafe>> {
+    return this.idempotency.executeCreate<WebhookSubscriptionSafe & { id: string }>({
+      tenantId,
+      attempt,
+      operationId: 'webhook-subscription.create',
+      resourceType: 'webhook-subscription',
+      fingerprintPayload: { dto },
+      replayRoles: [UserRole.ADMIN, UserRole.MANAGER],
+      create: async (tx) => {
+        await assertSafeOutboundUrl(dto.url);
+        const row = await tx.webhookSubscription.create({
+          data: {
+            tenantId,
+            url: dto.url,
+            secret: dto.secret,
+            eventTypes: dto.eventTypes,
+            active: dto.active ?? true,
+          },
+        });
+        return toSafeWebhookSubscription(row);
+      },
+      reload: async (tx, id) => {
+        const row = await tx.webhookSubscription.findFirst({
+          where: { id, tenantId },
+        });
+        return row ? toSafeWebhookSubscription(row) : null;
       },
     });
-    return toSafeWebhookSubscription(row);
   }
 
   async update(
@@ -89,11 +129,15 @@ export class WebhookSubscriptionsService {
 
   async remove(tenantId: string, id: string): Promise<void> {
     await this.requireRow(tenantId, id);
-    await this.prisma.webhookSubscription.deleteMany({ where: { id, tenantId } });
+    await this.prisma.webhookSubscription.deleteMany({
+      where: { id, tenantId },
+    });
   }
 
   private async requireRow(tenantId: string, id: string): Promise<WebhookSubscription> {
-    const row = await this.prisma.webhookSubscription.findFirst({ where: { id, tenantId } });
+    const row = await this.prisma.webhookSubscription.findFirst({
+      where: { id, tenantId },
+    });
     if (!row) throw new NotFoundException(`WebhookSubscription ${id} not found`);
     return row;
   }
@@ -197,6 +241,56 @@ export class WebhookSubscriptionsService {
     }
 
     return { delivered, skipped };
+  }
+
+  /**
+   * Spec 061 fatia 2b — retry agendado do webhook de saída: entregas
+   * `failed`/`unknown` (e `pending` com lease vencido) são reenviadas
+   * com o MESMO event_id reconstruído do outbox, até o teto de
+   * tentativas. `sent` nunca reenvia (claimDelivery barra). Sem linha
+   * no outbox não há payload confiável: não reenvia.
+   */
+  async retryFailedDeliveries(
+    tenantId: string,
+    now = new Date(),
+  ): Promise<{ retried: number; delivered: number }> {
+    const rows = await this.prisma.webhookDelivery.findMany({
+      where: {
+        tenantId,
+        attempts: { lt: WEBHOOK_DELIVERY_MAX_ATTEMPTS },
+        OR: [
+          { state: { in: ['failed', 'unknown'] } },
+          { state: 'pending', claimExpiresAt: { lt: now } },
+          { state: 'pending', claimExpiresAt: null },
+        ],
+      },
+      orderBy: { createdAt: 'asc' },
+      take: 50,
+    });
+    let retried = 0;
+    let delivered = 0;
+    const seen = new Set<string>();
+    for (const row of rows) {
+      if (seen.has(row.eventId)) continue;
+      seen.add(row.eventId);
+      const outbox = await this.prisma.outboxEvent.findFirst({
+        where: { tenantId, idempotencyKey: row.eventId },
+      });
+      if (!outbox) continue;
+      retried += 1;
+      const envelope = {
+        eventId: row.eventId,
+        eventType: row.eventType,
+        tenantId,
+        correlationId: outbox.correlationId,
+        idempotencyKey: row.eventId,
+        timestamp: outbox.createdAt.toISOString(),
+        payload: outbox.payload,
+      };
+      const result = await this.dispatch(tenantId, row.eventType, envelope);
+      delivered += result.delivered;
+    }
+    return { retried, delivered };
   }
 
   private async claimDelivery(

@@ -46,6 +46,7 @@ import { SlaModule } from './sla/sla.module';
 import { PlatformModule } from './platform/platform.module';
 import { RedisThrottlerStorage } from './common/security/redis-throttler.storage';
 import { IdempotencyModule } from './idempotency/idempotency.module';
+import { NotificationsModule } from './notifications/notifications.module';
 
 @Module({
   imports: [
@@ -78,6 +79,7 @@ import { IdempotencyModule } from './idempotency/idempotency.module';
     }),
     PrismaModule,
     IdempotencyModule,
+    NotificationsModule,
     HealthModule,
     AuthModule,
     TenancyModule,

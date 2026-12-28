@@ -4,10 +4,16 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { AuditAction, Prisma, UserRole } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { EventsService } from '../events/events.service';
+import {
+  IdempotencyAttempt,
+  IdempotencyService,
+  IdempotentResult,
+} from '../idempotency/idempotency.service';
 
 /**
  * Spec 039 — Agentes de IA.
@@ -79,10 +85,14 @@ export interface AgentRunResult {
 
 @Injectable()
 export class AiAgentsService {
+  private readonly idempotency: IdempotencyService;
   constructor(
     private readonly prisma: PrismaService,
     private readonly events: EventsService,
-  ) {}
+    @Optional() idempotency?: IdempotencyService,
+  ) {
+    this.idempotency = idempotency ?? new IdempotencyService(prisma);
+  }
 
   catalog(role: UserRole): AgentDefinition[] {
     return AGENTS.filter((agent) => agent.roles.includes(role));
@@ -103,7 +113,23 @@ export class AiAgentsService {
     userId: string,
     agentId: string,
     input: RunInput,
+    attempt: IdempotencyAttempt = {},
   ): Promise<AgentRunResult> {
+    return (await this.runIdempotent(tenantId, role, userId, agentId, input, attempt)).result;
+  }
+
+  /**
+   * Spec 061 fatia 3 (classe C): clique duplo/retry não duplica run,
+   * sugestão nem custo. Claim + sugestão + auditoria + outbox atômicos.
+   */
+  async runIdempotent(
+    tenantId: string,
+    role: UserRole,
+    userId: string,
+    agentId: string,
+    input: RunInput,
+    attempt: IdempotencyAttempt = {},
+  ): Promise<IdempotentResult<AgentRunResult>> {
     const agent = this.agentOrThrow(agentId, role);
     const context = (input.context ?? '').trim();
     if (context.length < 2 || context.length > 4000) {
@@ -123,38 +149,99 @@ export class AiAgentsService {
       throw new BadRequestException('Sugestão com preço é recusada pelo backend');
     }
 
-    const row = await this.prisma.aiSuggestion.create({
-      data: {
-        tenantId,
-        conversationId: input.conversationId ?? null,
-        kind: `agent:${agent.id}`,
-        content: suggestion.content,
-        metadata: {
+    const pending: { payload: Record<string, unknown>; eventId: string }[] = [];
+    const outcome = await this.idempotency.executeCreate<AgentRunResult>({
+      tenantId,
+      attempt: {
+        actorId: attempt.actorId ?? userId,
+        idempotencyKey: attempt.idempotencyKey,
+      },
+      operationId: 'ai.agent.run.create',
+      resourceType: 'ai-agent-run',
+      fingerprintPayload: { agentId, input },
+      replayRoles: agent.roles,
+      create: async (tx) => {
+        const row = await tx.aiSuggestion.create({
+          data: {
+            tenantId,
+            conversationId: input.conversationId ?? null,
+            kind: `agent:${agent.id}`,
+            content: suggestion.content,
+            metadata: {
+              agentId: agent.id,
+              action: suggestion.action,
+              status: 'pending_approval',
+              requestedBy: userId,
+              requiresHumanApproval: true,
+            } as Prisma.InputJsonValue,
+          },
+        });
+        await tx.auditLog.create({
+          data: {
+            tenantId,
+            userId,
+            action: AuditAction.CREATE,
+            entityType: 'ai_agent_run',
+            entityId: row.id,
+            metadata: {
+              source: 'crm',
+              agentId: agent.id,
+              action: suggestion.action,
+            } as Prisma.InputJsonValue,
+          },
+        });
+        const payload = {
+          runId: row.id,
+          agentId: agent.id,
+          action: suggestion.action,
+        };
+        const result = await this.events.publishInTx(tx, tenantId, 'ai.agent.run.created', payload);
+        pending.push({ payload, eventId: result.eventId });
+        return {
+          id: row.id,
           agentId: agent.id,
           action: suggestion.action,
           status: 'pending_approval',
-          requestedBy: userId,
-          requiresHumanApproval: true,
-        } as Prisma.InputJsonValue,
+          content: suggestion.content,
+          createdAt: row.createdAt,
+        };
       },
+      reload: async (tx, id) => {
+        const row = await tx.aiSuggestion.findFirst({
+          where: { id, tenantId, kind: `agent:${agent.id}` },
+        });
+        return row ? this.toResult(row) : null;
+      },
+      snapshot: () =>
+        pending.length
+          ? {
+              events: pending.map((e) => ({
+                type: 'ai.agent.run.created',
+                ...e,
+              })),
+            }
+          : null,
     });
-    await this.audit(tenantId, userId, AuditAction.CREATE, row.id, {
-      agentId: agent.id,
-      action: suggestion.action,
-    });
-    await this.events.publish(tenantId, 'ai.agent.run.created', {
-      runId: row.id,
-      agentId: agent.id,
-      action: suggestion.action,
-    });
-    return {
-      id: row.id,
-      agentId: agent.id,
-      action: suggestion.action,
-      status: 'pending_approval',
-      content: suggestion.content,
-      createdAt: row.createdAt,
-    };
+    for (const event of pending) {
+      await this.events.dispatchAfterCommit(tenantId, 'ai.agent.run.created', event.payload, {
+        eventId: event.eventId,
+        duplicate: false,
+      });
+    }
+    if (outcome.replayed) {
+      const stored = (outcome.snapshot?.events ?? []) as {
+        type: string;
+        payload: Record<string, unknown>;
+        eventId: string;
+      }[];
+      for (const event of stored) {
+        await this.events.dispatchAfterCommit(tenantId, event.type, event.payload, {
+          eventId: event.eventId,
+          duplicate: false,
+        });
+      }
+    }
+    return outcome;
   }
 
   async listRuns(tenantId: string, role: UserRole) {
@@ -185,25 +272,51 @@ export class AiAgentsService {
       throw new ConflictException('Execução já decidida; decisão humana é única');
     }
     const status = decision === 'approve' ? 'approved_for_human_execution' : 'rejected';
-    const updated = await this.prisma.aiSuggestion.update({
-      where: { id: row.id },
-      data: {
-        metadata: {
-          ...metadata,
-          status,
-          decidedBy: userId,
-          decidedAt: new Date().toISOString(),
-        } as Prisma.InputJsonValue,
-      },
+    // Spec 061 fatia 3 (classe B): decisão reivindicada com lock de linha
+    // + guarda de status relida sob lock; corrida aprova/rejeita uma vez
+    // só, com uma auditoria e um evento.
+    const { updated, pending } = await this.prisma.withTenant(tenantId, async (tx) => {
+      await tx.$queryRaw`SELECT id FROM ai_suggestions WHERE id = ${row.id} AND tenant_id = ${tenantId} FOR UPDATE`;
+      const current = await tx.aiSuggestion.findFirst({
+        where: { id: row.id, tenantId, kind: { startsWith: 'agent:' } },
+      });
+      if (!current) throw new NotFoundException(`Execução ${runId} não encontrada`);
+      const currentMetadata = (current.metadata ?? {}) as Record<string, unknown>;
+      if (currentMetadata.status !== 'pending_approval') {
+        throw new ConflictException('Execução já decidida; decisão humana é única');
+      }
+      const updated = await tx.aiSuggestion.update({
+        where: { id: current.id },
+        data: {
+          metadata: {
+            ...currentMetadata,
+            status,
+            decidedBy: userId,
+            decidedAt: new Date().toISOString(),
+          } as Prisma.InputJsonValue,
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          tenantId,
+          userId,
+          action: AuditAction.UPDATE,
+          entityType: 'ai_agent_run',
+          entityId: current.id,
+          metadata: {
+            source: 'crm',
+            agentId: agent.id,
+            decision,
+          } as Prisma.InputJsonValue,
+        },
+      });
+      const payload = { runId: current.id, agentId: agent.id, decision };
+      const result = await this.events.publishInTx(tx, tenantId, 'ai.agent.run.decided', payload);
+      return { updated, pending: { payload, eventId: result.eventId } };
     });
-    await this.audit(tenantId, userId, AuditAction.UPDATE, row.id, {
-      agentId: agent.id,
-      decision,
-    });
-    await this.events.publish(tenantId, 'ai.agent.run.decided', {
-      runId: row.id,
-      agentId: agent.id,
-      decision,
+    await this.events.dispatchAfterCommit(tenantId, 'ai.agent.run.decided', pending.payload, {
+      eventId: pending.eventId,
+      duplicate: false,
     });
     return this.toResult(updated);
   }
@@ -224,25 +337,6 @@ export class AiAgentsService {
       content: row.content,
       createdAt: row.createdAt,
     };
-  }
-
-  private async audit(
-    tenantId: string,
-    userId: string,
-    action: AuditAction,
-    entityId: string,
-    metadata: Record<string, unknown>,
-  ) {
-    await this.prisma.auditLog.create({
-      data: {
-        tenantId,
-        userId,
-        action,
-        entityType: 'ai_agent_run',
-        entityId,
-        metadata: { source: 'crm', ...metadata } as Prisma.InputJsonValue,
-      },
-    });
   }
 
   /** Motor determinístico: funciona sem provedor externo; LLM futuro entra atrás desta política. */

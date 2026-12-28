@@ -35,6 +35,7 @@ import {
 } from './availability-config';
 import { computePublicAvailability, PublicAvailability } from './public-availability';
 import { BookingNotification, TelegramBookingNotifier } from './telegram-booking-notifier';
+import { NotificationsService } from '../notifications/notifications.service';
 import {
   assertCurrentActorRole,
   IdempotencyService,
@@ -128,14 +129,17 @@ export interface ListCalendarEventsFilters {
 @Injectable()
 export class CalendarService {
   private readonly idempotency: IdempotencyService;
+  private readonly notifications: NotificationsService;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     @Optional() private readonly telegramNotifier?: TelegramBookingNotifier,
     @Optional() idempotency?: IdempotencyService,
+    @Optional() notifications?: NotificationsService,
   ) {
     this.idempotency = idempotency ?? new IdempotencyService(prisma);
+    this.notifications = notifications ?? new NotificationsService(prisma);
   }
 
   private db(tx?: Prisma.TransactionClient): CalendarDb {
@@ -175,7 +179,13 @@ export class CalendarService {
         ? rawEvents.map((event) =>
             event.assignedToId === actor.sub
               ? event
-              : { ...event, address: null, notes: null, lead: null, conversation: null },
+              : {
+                  ...event,
+                  address: null,
+                  notes: null,
+                  lead: null,
+                  conversation: null,
+                },
           )
         : rawEvents;
     const tasks = await this.prisma.task.findMany({
@@ -356,7 +366,11 @@ export class CalendarService {
     }
     await this.prisma.tenantConfig.upsert({
       where: { tenantId_key: { tenantId, key: AVAILABILITY_CONFIG_KEY } },
-      create: { tenantId, key: AVAILABILITY_CONFIG_KEY, value: config as never },
+      create: {
+        tenantId,
+        key: AVAILABILITY_CONFIG_KEY,
+        value: config as never,
+      },
       update: { value: config as never },
     });
     return config;
@@ -423,7 +437,10 @@ export class CalendarService {
           serviceType: true,
         },
       });
-      return computePublicAvailability(config, technicianIds, events, now, { from, to });
+      return computePublicAvailability(config, technicianIds, events, now, {
+        from,
+        to,
+      });
     });
   }
 
@@ -517,7 +534,7 @@ export class CalendarService {
 
     // Set only when a NEW request is created (never on deduplication);
     // notified after the transaction commits, failure-isolated.
-    let notification: BookingNotification | null = null;
+    let notification: (BookingNotification & { eventId: string }) | null = null;
     const outcome = await this.idempotency.execute({
       tenantId: tenant.id,
       actorType: 'public',
@@ -550,7 +567,10 @@ export class CalendarService {
               provider: 'crm',
               lead: { contactId: contact.id },
               OR: [
-                { status: CalendarEventStatus.REQUESTED, startsAt: { gt: now } },
+                {
+                  status: CalendarEventStatus.REQUESTED,
+                  startsAt: { gt: now },
+                },
                 { status: { in: OCCUPYING_STATUSES }, startsAt },
               ],
             },
@@ -691,7 +711,12 @@ export class CalendarService {
         const savedContact =
           contact ??
           (await tx.contact.create({
-            data: { tenantId: tenant.id, name, phone: whatsapp, whatsappExternalId: whatsapp },
+            data: {
+              tenantId: tenant.id,
+              name,
+              phone: whatsapp,
+              whatsappExternalId: whatsapp,
+            },
             select: { id: true, name: true },
           }));
         const notes = publicRequestNotes({
@@ -746,6 +771,7 @@ export class CalendarService {
         });
 
         notification = {
+          eventId: event.id,
           name,
           whatsapp,
           city,
@@ -786,7 +812,12 @@ export class CalendarService {
         const event = record.resource_id
           ? await tx.calendarEvent.findFirst({
               where: { id: record.resource_id, tenantId: tenant.id },
-              select: { status: true, startsAt: true, endsAt: true, retentionExpiresAt: true },
+              select: {
+                status: true,
+                startsAt: true,
+                endsAt: true,
+                retentionExpiresAt: true,
+              },
             })
           : null;
         if (!event) throw new GoneException('Solicitação não existe mais');
@@ -801,13 +832,24 @@ export class CalendarService {
         };
       },
     });
-    if (!outcome.replayed && notification && this.telegramNotifier) {
+    // Assigned inside the transaction closure above; TS cannot see it.
+    const pendingNotification = notification as (BookingNotification & { eventId: string }) | null;
+    if (!outcome.replayed && pendingNotification && this.telegramNotifier) {
+      // Spec 061 fatia 2b: envio pelo ledger (dedup por evento da agenda).
       // Best-effort: the booking already committed; a Telegram failure
-      // (or a misbehaving notifier) must never fail the request.
+      // must never fail the request. unknown não reenvia; failed entra
+      // no sweep de retry.
       try {
-        await this.telegramNotifier.notifyNewBookingRequest(notification);
+        const notifier = this.telegramNotifier;
+        await this.notifications.deliverOnce({
+          tenantId: tenant.id,
+          kind: 'booking-request',
+          dedupKey: `booking:${pendingNotification.eventId}`,
+          text: notifier.buildText(pendingNotification),
+          send: () => notifier.sendOutcome(notifier.buildText(pendingNotification)),
+        });
       } catch {
-        // TelegramBookingNotifier already logs; swallow anything else.
+        // Ledger/notifier já logam; nunca derruba o agendamento commitado.
       }
     }
     return outcome;
@@ -918,7 +960,9 @@ export class CalendarService {
           throw new BadRequestException('Só uma solicitação pendente pode ser confirmada.');
         }
         await this.markLeadBooking(tenantId, existing.leadId, 'confirmed', now, undefined, tx);
-        const event = await tx.calendarEvent.findFirst({ where: { id, tenantId } });
+        const event = await tx.calendarEvent.findFirst({
+          where: { id, tenantId },
+        });
         if (!event) throw new NotFoundException(`Event ${id} not found`);
         return {
           result: event,
@@ -993,7 +1037,9 @@ export class CalendarService {
           throw new BadRequestException('Só uma solicitação pendente pode ser recusada.');
         }
         await this.markLeadBooking(tenantId, existing.leadId, 'rejected', now, reason, tx);
-        const event = await tx.calendarEvent.findFirst({ where: { id, tenantId } });
+        const event = await tx.calendarEvent.findFirst({
+          where: { id, tenantId },
+        });
         if (!event) throw new NotFoundException(`Event ${id} not found`);
         return {
           result: event,
@@ -1202,7 +1248,9 @@ export class CalendarService {
   }
 
   async update(tenantId: string, id: string, dto: UpdateCalendarEventDto, actorUserId?: string) {
-    const existing = await this.prisma.calendarEvent.findFirst({ where: { id, tenantId } });
+    const existing = await this.prisma.calendarEvent.findFirst({
+      where: { id, tenantId },
+    });
     if (!existing) throw new NotFoundException(`Event ${id} not found`);
 
     const startsAt = dto.startsAt ? new Date(dto.startsAt) : existing.startsAt;
@@ -1265,7 +1313,9 @@ export class CalendarService {
    * and cancelledAt set, instead of a hard delete. Idempotent.
    */
   async remove(tenantId: string, id: string, actorUserId?: string) {
-    const existing = await this.prisma.calendarEvent.findFirst({ where: { id, tenantId } });
+    const existing = await this.prisma.calendarEvent.findFirst({
+      where: { id, tenantId },
+    });
     if (!existing) throw new NotFoundException(`Event ${id} not found`);
     if (existing.status === CalendarEventStatus.CANCELLED) return existing;
     if (existing.status === CalendarEventStatus.COMPLETED) {
@@ -1367,7 +1417,13 @@ export class CalendarService {
         endsAt: { gt: searchFrom },
         ...(candidate.excludeEventId ? { id: { not: candidate.excludeEventId } } : {}),
       },
-      select: { id: true, title: true, startsAt: true, endsAt: true, travelMinutes: true },
+      select: {
+        id: true,
+        title: true,
+        startsAt: true,
+        endsAt: true,
+        travelMinutes: true,
+      },
     });
     const conflict = others.find((other) => {
       const otherFrom = other.startsAt.getTime() - other.travelMinutes * 60_000;
@@ -1415,7 +1471,9 @@ export class CalendarService {
         prompt: 'consent',
         scope: 'https://www.googleapis.com/auth/calendar.events',
       });
-      return { url: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}` };
+      return {
+        url: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`,
+      };
     }
     const clientId = this.config.get<string>('MICROSOFT_CLIENT_ID')?.trim();
     if (!clientId) {

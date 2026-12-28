@@ -22,6 +22,7 @@ import {
 } from '../idempotency/idempotency.service';
 import { CreateInvoiceDto, RegisterPaymentDto, UpdateInvoiceDto } from './dto/invoice.dto';
 import { FinanceTelegramNotifier } from './finance-telegram-notifier';
+import { NotificationsService } from '../notifications/notifications.service';
 import { Cron } from '@nestjs/schedule';
 import { createHash } from 'node:crypto';
 import { runWithTenant } from '../tenancy/tenant-context';
@@ -42,14 +43,17 @@ import { assertNever } from '../common/utils';
 @Injectable()
 export class FinanceService {
   private readonly idempotency: IdempotencyService;
+  private readonly notifications: NotificationsService;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly events: EventsService,
     @Optional() private readonly notifier?: FinanceTelegramNotifier,
     @Optional() idempotency?: IdempotencyService,
+    @Optional() notifications?: NotificationsService,
   ) {
     this.idempotency = idempotency ?? new IdempotencyService(prisma);
+    this.notifications = notifications ?? new NotificationsService(prisma);
   }
 
   async findAll(tenantId: string) {
@@ -72,29 +76,80 @@ export class FinanceService {
     return this.enrich(invoice);
   }
 
-  async create(tenantId: string, dto: CreateInvoiceDto): Promise<Invoice> {
-    const invoice = await this.prisma.invoice.create({
-      data: {
-        tenantId,
-        number: dto.number,
-        clientName: dto.clientName,
-        location: dto.location,
-        description: dto.description,
-        amount: new Prisma.Decimal(dto.amount),
-        status: dto.status ?? InvoiceStatus.DRAFT,
-        contractId: dto.contractId,
-        companyId: dto.companyId,
-        dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
+  async create(
+    tenantId: string,
+    dto: CreateInvoiceDto,
+    attempt: FinanceAttempt = {},
+  ): Promise<Invoice> {
+    return (await this.createIdempotent(tenantId, dto, attempt)).result;
+  }
+
+  /** Spec 061 fatia 3 (classe C): claim + fatura + outbox atômicos. */
+  async createIdempotent(
+    tenantId: string,
+    dto: CreateInvoiceDto,
+    attempt: FinanceAttempt = {},
+  ): Promise<IdempotentResult<Invoice>> {
+    const pending: { payload: Record<string, unknown>; eventId: string }[] = [];
+    const outcome = await this.idempotency.executeCreate<Invoice>({
+      tenantId,
+      attempt,
+      operationId: 'finance.invoice.create',
+      resourceType: 'invoice',
+      fingerprintPayload: { dto },
+      replayRoles: [UserRole.ADMIN, UserRole.MANAGER],
+      create: async (tx) => {
+        if (dto.contractId) {
+          const contract = await tx.contract.findFirst({
+            where: { id: dto.contractId, tenantId },
+            select: { id: true },
+          });
+          if (!contract) throw new NotFoundException(`Contract ${dto.contractId} not found`);
+        }
+        if (dto.companyId) {
+          const company = await tx.company.findFirst({
+            where: { id: dto.companyId, tenantId },
+            select: { id: true },
+          });
+          if (!company) throw new NotFoundException(`Company ${dto.companyId} not found`);
+        }
+        const invoice = await tx.invoice.create({
+          data: {
+            tenantId,
+            number: dto.number,
+            clientName: dto.clientName,
+            location: dto.location,
+            description: dto.description,
+            amount: new Prisma.Decimal(dto.amount),
+            status: dto.status ?? InvoiceStatus.DRAFT,
+            contractId: dto.contractId,
+            companyId: dto.companyId,
+            dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
+          },
+        });
+        const payload = {
+          invoiceId: invoice.id,
+          number: invoice.number,
+          amount: invoice.amount.toString(),
+        };
+        const result = await this.events.publishInTx(tx, tenantId, 'invoice.created', payload);
+        pending.push({ payload, eventId: result.eventId });
+        return invoice;
       },
+      reload: (tx, id) => tx.invoice.findFirst({ where: { id, tenantId } }),
+      snapshot: () =>
+        pending.length ? { events: pending.map((e) => ({ type: 'invoice.created', ...e })) } : null,
     });
-
-    await this.events.publish(tenantId, 'invoice.created', {
-      invoiceId: invoice.id,
-      number: invoice.number,
-      amount: invoice.amount.toString(),
-    });
-
-    return invoice;
+    await this.dispatchPending(
+      tenantId,
+      pending.map((e) => ({
+        type: 'invoice.created',
+        payload: e.payload,
+        result: { eventId: e.eventId, duplicate: false },
+      })),
+      outcome,
+    );
+    return outcome;
   }
 
   async update(tenantId: string, id: string, dto: UpdateInvoiceDto): Promise<Invoice> {
@@ -120,11 +175,19 @@ export class FinanceService {
       throw new BadRequestException('Invoice cannot be approved in current status');
     }
 
+    // Spec 061 fatia 3 (classe B): aprovação reivindicada por update
+    // condicional; corrida/repetição não republica invoice.approved.
     const result = await this.prisma.invoice.updateMany({
-      where: { id, tenantId },
+      where: {
+        id,
+        tenantId,
+        status: { in: [InvoiceStatus.DRAFT, InvoiceStatus.PENDING_APPROVAL] },
+      },
       data: { status: InvoiceStatus.APPROVED },
     });
-    if (result.count === 0) throw new NotFoundException(`Invoice ${id} not found`);
+    if (result.count === 0) {
+      throw new BadRequestException('Invoice cannot be approved in current status');
+    }
     const updated = await this.findOne(tenantId, id);
 
     await this.events.publish(tenantId, 'invoice.approved', {
@@ -154,7 +217,11 @@ export class FinanceService {
     dto: Partial<RegisterPaymentDto> = {},
     attempt: FinanceAttempt = {},
   ): Promise<IdempotentResult<ReturnType<FinanceService['enrich']>>> {
-    const pending: { type: string; payload: Record<string, unknown>; result: PublishResult }[] = [];
+    const pending: {
+      type: string;
+      payload: Record<string, unknown>;
+      result: PublishResult;
+    }[] = [];
     const outcome = await this.idempotency.execute({
       tenantId,
       actorType: 'user',
@@ -213,7 +280,11 @@ export class FinanceService {
     dto: RegisterPaymentDto,
     attempt: FinanceAttempt = {},
   ): Promise<IdempotentResult<ReturnType<FinanceService['enrich']>>> {
-    const pending: { type: string; payload: Record<string, unknown>; result: PublishResult }[] = [];
+    const pending: {
+      type: string;
+      payload: Record<string, unknown>;
+      result: PublishResult;
+    }[] = [];
     const outcome = await this.idempotency.execute({
       tenantId,
       actorType: 'user',
@@ -261,7 +332,11 @@ export class FinanceService {
     id: string,
     attempt: FinanceAttempt = {},
   ): Promise<IdempotentResult<ReturnType<FinanceService['enrich']>>> {
-    const pending: { type: string; payload: Record<string, unknown>; result: PublishResult }[] = [];
+    const pending: {
+      type: string;
+      payload: Record<string, unknown>;
+      result: PublishResult;
+    }[] = [];
     const outcome = await this.idempotency.execute({
       tenantId,
       actorType: 'user',
@@ -284,7 +359,10 @@ export class FinanceService {
         const overdue = invoice.dueDate && invoice.dueDate.getTime() < Date.now();
         await tx.invoice.updateMany({
           where: { id, tenantId },
-          data: { status: overdue ? InvoiceStatus.OVERDUE : InvoiceStatus.SENT, paidAt: null },
+          data: {
+            status: overdue ? InvoiceStatus.OVERDUE : InvoiceStatus.SENT,
+            paidAt: null,
+          },
         });
         const updated = this.enrich(await this.invoiceInTx(tx, tenantId, id));
         // Hash do conjunto ordenado: chave de tamanho fixo (messageId do
@@ -368,7 +446,11 @@ export class FinanceService {
       message: string;
     }>
   > {
-    const pending: { type: string; payload: Record<string, unknown>; result: PublishResult }[] = [];
+    const pending: {
+      type: string;
+      payload: Record<string, unknown>;
+      result: PublishResult;
+    }[] = [];
     const outcome = await this.idempotency.execute({
       tenantId,
       actorType: 'user',
@@ -412,7 +494,13 @@ export class FinanceService {
           snapshot: {
             balance: invoice.balance,
             paymentState: invoice.paymentState,
-            events: [this.snapshotEvent({ type: 'invoice.charge_generated', payload, result })],
+            events: [
+              this.snapshotEvent({
+                type: 'invoice.charge_generated',
+                payload,
+                result,
+              }),
+            ],
           },
         };
       },
@@ -453,7 +541,9 @@ export class FinanceService {
     balance: string,
   ): string {
     const due = invoice.dueDate
-      ? invoice.dueDate.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })
+      ? invoice.dueDate.toLocaleDateString('pt-BR', {
+          timeZone: 'America/Sao_Paulo',
+        })
       : 'sem vencimento definido';
     const value = Number(balance).toLocaleString('pt-BR', {
       style: 'currency',
@@ -564,12 +654,20 @@ export class FinanceService {
     payload: Record<string, unknown>;
     result: PublishResult;
   }): Record<string, unknown> {
-    return { type: event.type, payload: event.payload, eventId: event.result.eventId };
+    return {
+      type: event.type,
+      payload: event.payload,
+      eventId: event.result.eventId,
+    };
   }
 
   private async dispatchPending(
     tenantId: string,
-    pending: { type: string; payload: Record<string, unknown>; result: PublishResult }[],
+    pending: {
+      type: string;
+      payload: Record<string, unknown>;
+      result: PublishResult;
+    }[],
     outcome?: IdempotentResult<unknown>,
   ): Promise<void> {
     for (const event of pending) {
@@ -638,9 +736,32 @@ export class FinanceService {
           (r) =>
             `• ${r.number} ${r.clientName ?? ''}: R$ ${r.balance} (${r.paymentState}, vence ${r.dueDate?.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })})`,
         );
-      await this.notifier.notify(
-        `⚠️ Recebimentos vencendo/vencidos (${newlyAlerted.length}):\n${lines.join('\n')}`,
-      );
+      const text = `⚠️ Recebimentos vencendo/vencidos (${newlyAlerted.length}):\n${lines.join('\n')}`;
+      // Spec 061 fatia 2b: digest pelo ledger, chave determinística do
+      // conjunto alertado no dia. failed reenvia no sweep; unknown
+      // (timeout ambíguo) nunca reenvia cobrança/alerta automaticamente.
+      const digestKey = createHash('sha256')
+        .update(
+          newlyAlerted
+            .map((r) => `${r.id}:${dayKey}:${r.paymentState}:${r.balance}`)
+            .sort()
+            .join('|'),
+        )
+        .digest('hex');
+      const notifier = this.notifier;
+      await this.notifications.deliverOnce({
+        tenantId,
+        kind: 'receivables-alert',
+        dedupKey: `receivables:${dayKey}:${digestKey}`,
+        text,
+        send: () => notifier.sendOutcome(text),
+      });
+    }
+    if (this.notifier) {
+      const notifier = this.notifier;
+      await this.notifications
+        .retryPending(tenantId, (text) => notifier.sendOutcome(text))
+        .catch(() => undefined);
     }
     return {
       alerted: newlyAlerted.length,
@@ -657,7 +778,9 @@ export class FinanceService {
   }
 
   private enrich(
-    invoice: Invoice & { payments?: { amount: Prisma.Decimal; status: PaymentStatus }[] },
+    invoice: Invoice & {
+      payments?: { amount: Prisma.Decimal; status: PaymentStatus }[];
+    },
   ) {
     const paid = (invoice.payments ?? [])
       .filter((p) => p.status === PaymentStatus.COMPLETED)

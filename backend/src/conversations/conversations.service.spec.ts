@@ -31,12 +31,23 @@ describe('ConversationsService syncFromChatwoot', () => {
       contact: { findFirst: jest.fn(), create: jest.fn(), update: jest.fn() },
       lead: { findFirst: jest.fn() },
     };
+    const p = prisma as Record<string, unknown>;
+    p.withTenant = jest.fn((_t: string, fn: (tx: unknown) => Promise<unknown>) => fn(prisma));
+    p.$queryRaw = jest.fn().mockResolvedValue([{ id: 'claim-1' }]);
+    p.$executeRaw = jest.fn().mockResolvedValue(1);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         ConversationsService,
         { provide: PrismaService, useValue: prisma },
-        { provide: EventsService, useValue: { publish: jest.fn().mockResolvedValue(undefined) } },
+        {
+          provide: EventsService,
+          useValue: {
+            publish: jest.fn().mockResolvedValue(undefined),
+            publishInTx: jest.fn().mockResolvedValue({ eventId: 'ev-1', duplicate: false }),
+            dispatchAfterCommit: jest.fn().mockResolvedValue(undefined),
+          },
+        },
         { provide: StorageService, useValue: { putObject: jest.fn() } },
       ],
     }).compile();
@@ -81,7 +92,10 @@ describe('ConversationsService syncFromChatwoot', () => {
     });
 
     expect(prisma.contact.findFirst).toHaveBeenCalledWith({
-      where: expect.objectContaining({ tenantId, telegramExternalId: '99887766' }),
+      where: expect.objectContaining({
+        tenantId,
+        telegramExternalId: '99887766',
+      }),
     });
     expect(prisma.contact.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
@@ -93,7 +107,10 @@ describe('ConversationsService syncFromChatwoot', () => {
     });
     expect(prisma.conversation.updateMany).toHaveBeenCalledWith({
       where: { id: 'conv-1', tenantId },
-      data: expect.objectContaining({ channel: 'telegram', contactId: 'contact-tg' }),
+      data: expect.objectContaining({
+        channel: 'telegram',
+        contactId: 'contact-tg',
+      }),
     });
     expect(result.channel).toBe('telegram');
   });
@@ -170,7 +187,10 @@ describe('ConversationsService syncFromChatwoot', () => {
       }),
     });
     expect(prisma.conversation.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ tenantId: 'tenant-b', channel: 'whatsapp' }),
+      data: expect.objectContaining({
+        tenantId: 'tenant-b',
+        channel: 'whatsapp',
+      }),
     });
   });
 });

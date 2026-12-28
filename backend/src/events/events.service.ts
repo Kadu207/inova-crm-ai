@@ -118,6 +118,7 @@ export class EventsService implements OnModuleInit, OnModuleDestroy {
       await this.connect();
       this.flushTimer = setInterval(() => {
         void this.flushOutbox();
+        void this.retryWebhookDeliveries();
       }, 10_000);
     } catch (err) {
       this.logger.warn('RabbitMQ unavailable — outbox will queue locally', err);
@@ -139,7 +140,9 @@ export class EventsService implements OnModuleInit, OnModuleDestroy {
     }
     this.connection = await amqp.connect(url);
     this.channel = await this.connection.createChannel();
-    await this.channel.assertExchange(this.exchange, 'topic', { durable: true });
+    await this.channel.assertExchange(this.exchange, 'topic', {
+      durable: true,
+    });
     this.logger.log(`Connected to RabbitMQ exchange: ${this.exchange}`);
   }
 
@@ -267,6 +270,32 @@ export class EventsService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /**
+   * Spec 061 fatia 2b: sweep periódico do ledger de webhook de saída,
+   * independente do RabbitMQ estar conectado.
+   */
+  async retryWebhookDeliveries(): Promise<void> {
+    if (!this.webhooks) return;
+    try {
+      const tenants = await this.prisma.tenant.findMany({
+        select: { id: true },
+      });
+      for (const tenant of tenants) {
+        await runWithTenant(tenant.id, () => this.webhooks!.retryFailedDeliveries(tenant.id)).catch(
+          (err) => {
+            this.logger.warn(
+              `Webhook delivery retry failed: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          },
+        );
+      }
+    } catch (err) {
+      this.logger.warn(
+        `Webhook delivery retry sweep failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
   async flushOutbox(): Promise<void> {
     if (!this.channel) {
       return;
@@ -338,7 +367,11 @@ export class EventsService implements OnModuleInit, OnModuleDestroy {
             // lease venceu e outro assumiu vê count=0 e não sobrescreve.
             await this.prisma.outboxEvent.updateMany({
               where: { id: event.id, publishedAt: null, claimToken },
-              data: { publishedAt: new Date(), claimToken: null, claimExpiresAt: null },
+              data: {
+                publishedAt: new Date(),
+                claimToken: null,
+                claimExpiresAt: null,
+              },
             });
           } catch (err) {
             this.logger.error(`Failed to publish event ${event.id}`, err);

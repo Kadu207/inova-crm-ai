@@ -10,9 +10,15 @@ import { TenantConfigService } from '../config/config.service';
 import { PrismaService } from '../prisma/prisma.service';
 
 interface InboundRow {
-  id: string; tenantId: string; provider: string; eventId: string;
-  state: string; ownerToken: string; attemptCount: number;
-  leaseExpiresAt: Date | null; completedAt: Date | null;
+  id: string;
+  tenantId: string;
+  provider: string;
+  eventId: string;
+  state: string;
+  ownerToken: string;
+  attemptCount: number;
+  leaseExpiresAt: Date | null;
+  completedAt: Date | null;
 }
 function makeInboundFake() {
   const rows: InboundRow[] = [];
@@ -37,17 +43,56 @@ function makeInboundFake() {
   };
   const prisma = {
     webhookInboundEvent: {
-      create: jest.fn(async ({ data }: { data: Omit<InboundRow, 'id' | 'state' | 'attemptCount' | 'completedAt'> }) => {
-        if (rows.some((r) => r.tenantId === data.tenantId && r.provider === data.provider && r.eventId === data.eventId)) {
-          const err = new Error('unique') as Error & { code: string }; err.code = 'P2002'; throw err;
-        }
-        const row: InboundRow = { ...data, id: `in-${++seq}`, state: 'processing', attemptCount: 1, completedAt: null };
-        rows.push(row); return row;
-      }),
-      findFirst: jest.fn(async ({ where }: { where: Record<string, unknown> }) => rows.find((r) => match(r, where)) ?? null),
-      updateMany: jest.fn(async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
-        let count = 0; for (const r of rows) if (match(r, where)) { apply(r, data); count++; } return { count };
-      }),
+      create: jest.fn(
+        async ({
+          data,
+        }: {
+          data: Omit<InboundRow, 'id' | 'state' | 'attemptCount' | 'completedAt'>;
+        }) => {
+          if (
+            rows.some(
+              (r) =>
+                r.tenantId === data.tenantId &&
+                r.provider === data.provider &&
+                r.eventId === data.eventId,
+            )
+          ) {
+            const err = new Error('unique') as Error & { code: string };
+            err.code = 'P2002';
+            throw err;
+          }
+          const row: InboundRow = {
+            ...data,
+            id: `in-${++seq}`,
+            state: 'processing',
+            attemptCount: 1,
+            completedAt: null,
+          };
+          rows.push(row);
+          return row;
+        },
+      ),
+      findFirst: jest.fn(
+        async ({ where }: { where: Record<string, unknown> }) =>
+          rows.find((r) => match(r, where)) ?? null,
+      ),
+      updateMany: jest.fn(
+        async ({
+          where,
+          data,
+        }: {
+          where: Record<string, unknown>;
+          data: Record<string, unknown>;
+        }) => {
+          let count = 0;
+          for (const r of rows)
+            if (match(r, where)) {
+              apply(r, data);
+              count++;
+            }
+          return { count };
+        },
+      ),
       deleteMany: jest.fn(async ({ where }: { where: Record<string, unknown> }) => {
         const before = rows.length;
         for (let i = rows.length - 1; i >= 0; i--) if (match(rows[i], where)) rows.splice(i, 1);
@@ -57,7 +102,6 @@ function makeInboundFake() {
   };
   return { prisma, rows };
 }
-
 
 function sign(body: string, secret: string): string {
   return createHmac('sha256', secret).update(body).digest('hex');
@@ -107,7 +151,10 @@ describe('WebhooksService', () => {
     });
     expect(result.received).toBe(true);
     expect(tenantConfig.get).toHaveBeenCalledWith('t1', 'chatwootWebhookSecret');
-    expect(config.get).not.toHaveBeenCalled();
+    // Fatia 2b: config só é lida para a flag opt-in de event id, nunca
+    // para o segredo global quando o tenant tem segredo próprio.
+    expect(config.get).not.toHaveBeenCalledWith('CHATWOOT_WEBHOOK_SECRET', '');
+    expect(config.get).toHaveBeenCalledWith('WEBHOOK_CHATWOOT_REQUIRE_EVENT_ID');
   });
 
   it('falls back to global env secret when tenant config missing', async () => {
@@ -147,7 +194,10 @@ describe('WebhooksService', () => {
     });
 
     it('conversation_created repetida não reexecuta nem estoura P2002', async () => {
-      const payload = { event: 'conversation_created', conversation: { id: 7, channel: 'web' } };
+      const payload = {
+        event: 'conversation_created',
+        conversation: { id: 7, channel: 'web' },
+      };
       const body = JSON.stringify(payload);
       await service.handleChatwoot(body, sign(body, 'global-secret'), 't1', payload);
       const second = await service.handleChatwoot(body, sign(body, 'global-secret'), 't1', payload);
@@ -180,9 +230,15 @@ describe('WebhooksService', () => {
       const payload = { event: 'message_created', id: 77, content: 'oi' };
       const body = JSON.stringify(payload);
       inbound.rows.push({
-        id: 'in-x', tenantId: 't1', provider: 'chatwoot', eventId: 'message_created:77',
-        state: 'processing', ownerToken: 'dono', attemptCount: 1,
-        leaseExpiresAt: new Date(Date.now() + 60_000), completedAt: null,
+        id: 'in-x',
+        tenantId: 't1',
+        provider: 'chatwoot',
+        eventId: 'message_created:77',
+        state: 'processing',
+        ownerToken: 'dono',
+        attemptCount: 1,
+        leaseExpiresAt: new Date(Date.now() + 60_000),
+        completedAt: null,
       });
       await expect(
         service.handleChatwoot(body, sign(body, 'global-secret'), 't1', payload),
@@ -190,7 +246,12 @@ describe('WebhooksService', () => {
       expect(leads.create).not.toHaveBeenCalled();
 
       inbound.rows[0].leaseExpiresAt = new Date(Date.now() - 1000);
-      const assumed = await service.handleChatwoot(body, sign(body, 'global-secret'), 't1', payload);
+      const assumed = await service.handleChatwoot(
+        body,
+        sign(body, 'global-secret'),
+        't1',
+        payload,
+      );
       expect(assumed.duplicate).toBeUndefined();
       expect(leads.create).toHaveBeenCalledTimes(1);
       expect(inbound.rows[0].state).toBe('completed');

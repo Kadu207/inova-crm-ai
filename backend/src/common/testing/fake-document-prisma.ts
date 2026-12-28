@@ -21,10 +21,24 @@ function matches(row: Row, where: Record<string, unknown> | undefined): boolean 
       if (!value.some((option) => matches(row, option as Record<string, unknown>))) return false;
       continue;
     }
-    if (value && typeof value === 'object' && 'in' in (value as Record<string, unknown>)) {
-      const list = (value as { in: unknown[] }).in;
-      if (!list.includes(row[key])) return false;
-      continue;
+    if (value && typeof value === 'object' && !(value instanceof Date)) {
+      const cond = value as Record<string, unknown>;
+      if ('in' in cond) {
+        if (!(cond.in as unknown[]).includes(row[key])) return false;
+        continue;
+      }
+      if ('not' in cond) {
+        if (row[key] === cond.not) return false;
+        continue;
+      }
+      if ('gt' in cond || 'gte' in cond || 'lt' in cond || 'lte' in cond) {
+        const current = row[key] as never;
+        if ('gt' in cond && !(current > (cond.gt as never))) return false;
+        if ('gte' in cond && !(current >= (cond.gte as never))) return false;
+        if ('lt' in cond && !(current < (cond.lt as never))) return false;
+        if ('lte' in cond && !(current <= (cond.lte as never))) return false;
+        continue;
+      }
     }
     if (row[key] !== value) return false;
   }
@@ -40,11 +54,41 @@ export class FakeDocumentPrisma {
   products: Row[] = [];
   services: Row[] = [];
   users: Row[] = [
-    { id: 'admin-1', tenantId: 'tenant-a', role: 'ADMIN', name: 'Diretor', isActive: true },
-    { id: 'manager-1', tenantId: 'tenant-a', role: 'MANAGER', name: 'Gestor', isActive: true },
-    { id: 'sales-1', tenantId: 'tenant-a', role: 'SALES', name: 'Comercial', isActive: true },
-    { id: 'tech-1', tenantId: 'tenant-a', role: 'SUPPORT', name: 'Técnico 1', isActive: true },
-    { id: 'tech-2', tenantId: 'tenant-a', role: 'SUPPORT', name: 'Técnico 2', isActive: true },
+    {
+      id: 'admin-1',
+      tenantId: 'tenant-a',
+      role: 'ADMIN',
+      name: 'Diretor',
+      isActive: true,
+    },
+    {
+      id: 'manager-1',
+      tenantId: 'tenant-a',
+      role: 'MANAGER',
+      name: 'Gestor',
+      isActive: true,
+    },
+    {
+      id: 'sales-1',
+      tenantId: 'tenant-a',
+      role: 'SALES',
+      name: 'Comercial',
+      isActive: true,
+    },
+    {
+      id: 'tech-1',
+      tenantId: 'tenant-a',
+      role: 'SUPPORT',
+      name: 'Técnico 1',
+      isActive: true,
+    },
+    {
+      id: 'tech-2',
+      tenantId: 'tenant-a',
+      role: 'SUPPORT',
+      name: 'Técnico 2',
+      isActive: true,
+    },
   ];
   calendarEvents: Row[] = [{ id: 'event-1', tenantId: 'tenant-a', title: 'Atendimento' }];
   proposals: Row[] = [];
@@ -104,6 +148,34 @@ export class FakeDocumentPrisma {
         row.updatedAt = new Date();
         this.createNested(row, items as { create?: Record<string, unknown>[] } | undefined);
         return present(row);
+      },
+      updateMany: async ({
+        where,
+        data,
+      }: {
+        where?: Record<string, unknown>;
+        data: Record<string, unknown>;
+      }) => {
+        let count = 0;
+        for (const row of rows) {
+          if (!matches(row, where)) continue;
+          for (const [key, value] of Object.entries(data)) {
+            if (value === undefined) continue;
+            if (
+              value &&
+              typeof value === 'object' &&
+              'increment' in (value as Record<string, unknown>)
+            ) {
+              row[key] =
+                Number(row[key] ?? 0) + Number((value as Record<string, unknown>).increment);
+            } else {
+              row[key] = value;
+            }
+          }
+          row.updatedAt = new Date();
+          count += 1;
+        }
+        return { count };
       },
       deleteMany: async ({ where }: { where?: Record<string, unknown> }) => {
         const before = rows.length;
@@ -206,7 +278,9 @@ export class FakeDocumentPrisma {
       create,
       update,
     }: {
-      where: { tenantId_kind_year: { tenantId: string; kind: string; year: number } };
+      where: {
+        tenantId_kind_year: { tenantId: string; kind: string; year: number };
+      };
       create: Record<string, unknown>;
       update: { lastValue: { increment: number } };
     }) => {
@@ -223,6 +297,10 @@ export class FakeDocumentPrisma {
       return { ...row };
     },
   };
+
+  // Lock de linha (SELECT ... FOR UPDATE): no fake é no-op; a serialização
+  // real é provada no teste de integração com Postgres.
+  $queryRaw = async (): Promise<unknown[]> => [];
 
   withTenant = async <T>(_tenantId: string, fn: (tx: unknown) => Promise<T>): Promise<T> =>
     fn(this);

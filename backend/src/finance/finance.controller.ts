@@ -46,8 +46,20 @@ export class FinanceController {
   @Post()
   @Roles(UserRole.ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Create invoice' })
-  create(@TenantId() tenantId: string, @Body() dto: CreateInvoiceDto) {
-    return this.financeService.create(tenantId, dto);
+  async create(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Body() dto: CreateInvoiceDto,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    return unwrapIdempotent(
+      response,
+      await this.financeService.createIdempotent(tenantId, dto, {
+        actorId: user.sub,
+        idempotencyKey,
+      }),
+    );
   }
 
   @Patch(':id')

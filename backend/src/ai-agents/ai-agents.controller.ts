@@ -1,4 +1,7 @@
-import { Body, Controller, Get, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Res } from '@nestjs/common';
+import { IdempotencyKey, unwrapIdempotent } from '../idempotency/idempotency-key.decorator';
+import type { Response } from 'express';
+
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '../generated/prisma/client';
 import { Roles } from '../common/constants';
@@ -35,19 +38,38 @@ export class AiAgentsController {
 
   @Post(':agentId/run')
   @Roles(...AGENT_ROLES)
-  @ApiOperation({ summary: 'Executar agente: gera sugestão pendente de aprovação humana' })
-  run(
+  @ApiOperation({
+    summary: 'Executar agente: gera sugestão pendente de aprovação humana',
+  })
+  async run(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload,
     @Param('agentId') agentId: string,
     @Body() body: RunInput,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.agents.run(tenantId, user.role, user.sub, agentId, body ?? { context: '' });
+    return unwrapIdempotent(
+      response,
+      await this.agents.runIdempotent(
+        tenantId,
+        user.role,
+        user.sub,
+        agentId,
+        body ?? { context: '' },
+        {
+          actorId: user.sub,
+          idempotencyKey,
+        },
+      ),
+    );
   }
 
   @Post('runs/:id/approve')
   @Roles(...AGENT_ROLES)
-  @ApiOperation({ summary: 'Aprovar sugestão para execução humana (não executa ação externa)' })
+  @ApiOperation({
+    summary: 'Aprovar sugestão para execução humana (não executa ação externa)',
+  })
   approve(@TenantId() tenantId: string, @CurrentUser() user: JwtPayload, @Param('id') id: string) {
     return this.agents.decide(tenantId, user.role, user.sub, id, 'approve');
   }

@@ -9,6 +9,7 @@ import {
   Query,
   HttpCode,
   HttpStatus,
+  Res,
 } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { UserRole } from '../generated/prisma/client';
@@ -18,6 +19,8 @@ import { CurrentUser, TenantId } from '../common/decorators/tenant.decorator';
 import { JwtPayload, Roles } from '../common/constants';
 import { resolveActorId } from '../common/audit-fields';
 import { ListQueryInput } from '../common/list-query';
+import { IdempotencyKey, unwrapIdempotent } from '../idempotency/idempotency-key.decorator';
+import type { Response } from 'express';
 
 @ApiTags('companies')
 @ApiBearerAuth()
@@ -50,12 +53,20 @@ export class CompaniesController {
 
   @Post()
   @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES)
-  create(
+  async create(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload | undefined,
     @Body() dto: CreateCompanyDto,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.companiesService.create(tenantId, dto, resolveActorId(user?.sub));
+    return unwrapIdempotent(
+      response,
+      await this.companiesService.createIdempotent(tenantId, dto, resolveActorId(user?.sub), {
+        actorId: resolveActorId(user?.sub),
+        idempotencyKey,
+      }),
+    );
   }
 
   @Patch(':id')
