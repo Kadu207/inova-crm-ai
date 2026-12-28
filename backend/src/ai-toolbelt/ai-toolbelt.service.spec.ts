@@ -166,7 +166,7 @@ describe('AiToolbeltService (Spec 034)', () => {
       messages: [],
     });
     events.publish.mockResolvedValue({ eventId: 'e1', duplicate: true });
-    const key = '123e4567-e89b-42d3-a456-426614174000';
+    const key = `test-assist-${'a'.repeat(24)}`;
     const result = await service.requestAssistAsync(
       tenantA,
       conversationId,
