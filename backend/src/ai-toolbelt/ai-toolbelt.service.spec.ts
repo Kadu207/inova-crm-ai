@@ -144,11 +144,49 @@ describe('AiToolbeltService (Spec 034)', () => {
 
     const result = await service.requestAssistAsync(tenantA, conversationId, 'summarize');
 
-    expect(events.publish).toHaveBeenCalledWith(tenantA, 'ai.assist.requested', {
+    expect(events.publish).toHaveBeenCalledWith(
+      tenantA,
+      'ai.assist.requested',
+      { conversationId, kind: 'summarize' },
+      {},
+    );
+    expect(result).toEqual({
+      status: 'queued',
       conversationId,
       kind: 'summarize',
+      duplicate: false,
     });
-    expect(result).toEqual({ status: 'queued', conversationId, kind: 'summarize' });
+  });
+
+  it('requestAssistAsync com chave da tentativa deduplica no outbox (fatia 3b)', async () => {
+    conversationsService.findOne.mockResolvedValue({
+      id: conversationId,
+      channel: 'telegram',
+      status: 'OPEN',
+      messages: [],
+    });
+    events.publish.mockResolvedValue({ eventId: 'e1', duplicate: true });
+    const key = `test-assist-${'a'.repeat(24)}`;
+    const result = await service.requestAssistAsync(
+      tenantA,
+      conversationId,
+      'reply',
+      'user-1',
+      key,
+    );
+    expect(events.publish).toHaveBeenCalledWith(
+      tenantA,
+      'ai.assist.requested',
+      { conversationId, kind: 'reply' },
+      { idempotencyKey: `ai.assist.requested:user-1:${key}` },
+    );
+    expect(result.duplicate).toBe(true);
+    await expect(
+      service.requestAssistAsync(tenantA, conversationId, 'reply', 'user-1', 'curta'),
+    ).rejects.toThrow('Idempotency-Key inválida');
+    await expect(
+      service.requestAssistAsync(tenantA, conversationId, 'outro' as never, 'user-1', key),
+    ).rejects.toThrow('kind inválido');
   });
 
   it('suggestNextStep includes conversation context when conversationId provided', async () => {

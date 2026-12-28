@@ -16,8 +16,9 @@ import { runWithTenant } from '../tenancy/tenant-context';
  *   entregou) pode ser reenviado pelo sweep `retryPending`, com o mesmo
  *   texto gravado, até o teto de tentativas e a janela de idade.
  * - O texto fica gravado para o retry; é o mesmo conteúdo já presente no
- *   domínio/outbox do tenant e a tabela nasce com RLS. Retenção segue a
- *   política LGPD do tenant (expurgo por idade fica para a fatia 3b).
+ *   domínio/outbox do tenant e a tabela nasce com RLS. Retenção (fatia
+ *   3b): o cron LGPD limpa o texto de entregas terminais antigas
+ *   (RETENTION_NOTIFICATION_TEXT_DAYS, padrão 30); sem texto, sem retry.
  */
 
 export type DeliveryOutcome = 'sent' | 'failed' | 'unknown';
@@ -136,6 +137,8 @@ export class NotificationsService {
         continue;
       }
       if (row.attempts >= NOTIFICATION_MAX_ATTEMPTS) continue;
+      // Texto expurgado pela retenção (fatia 3b): sem texto não há retry.
+      if (!row.text) continue;
       const claim = await runWithTenant(tenantId, () =>
         this.claim(tenantId, row.channel, row.kind, row.dedupKey, row.text),
       );

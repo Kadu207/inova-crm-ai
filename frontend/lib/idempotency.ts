@@ -36,6 +36,8 @@ const IDEMPOTENT_ATTEMPT_ROUTES: RegExp[] = [
   /^\/ai\/agents\/[^/]+\/run$/,
   /^\/bulk\/(import|export)$/,
   /^\/service-orders\/[^/]+\/(entries|photos)$/,
+  // Fatia 3b: assist-async deduplica no outbox pela chave da tentativa.
+  /^\/ai\/conversations\/[^/]+\/assist-async$/,
 ];
 
 export function isIdempotentAttemptRoute(method: string, path: string): boolean {
