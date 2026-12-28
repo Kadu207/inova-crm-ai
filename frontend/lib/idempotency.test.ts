@@ -56,6 +56,7 @@ describe('rotas das fatias 1 e 2b/3 (spec 061)', () => {
     '/bulk/export',
     '/service-orders/abc/entries',
     '/service-orders/abc/photos',
+    '/ai/conversations/abc/assist-async',
   ])('POST %s leva Idempotency-Key', (path) => {
     expect(isIdempotentAttemptRoute('POST', path)).toBe(true);
   });

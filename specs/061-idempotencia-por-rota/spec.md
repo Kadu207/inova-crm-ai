@@ -752,30 +752,72 @@ reenvio com token fora), integração Postgres real (contato repetido
 sequencial e 10× paralelo = um efeito, aprovação de proposta em
 corrida = uma auditoria, bulk import repetido sem duplicar linhas).
 
-**Fatia 3b (restante documentado, não nesta entrega):** onboard de
-tenant e `POST /auth/register` (claim não cabe antes de o tenant
-existir por FK/RLS; unique de slug/e-mail barra duplicado com 409,
-sem replay — exige saga desenhada); reenvio de proposta/OS e link de
-cliente com token (token cru só aparece uma vez e não pode ir para
-snapshot; replay com chave não devolveria o token — fencing de
-corrida já feito, replay por chave exige desenho próprio); uploads
-foto/assinatura da fila offline do slatec (fatia 4); refresh token,
-OAuth/sync de calendário, ai-toolbelt qualify/assist-async e demais
-transições não tocadas; alerta Telegram de segurança (sem
-tenant/contexto para ledger RLS; segue cooldown em memória);
-WhatsApp/e-mail (sem envio direto equivalente hoje; ledger pronto
-para reuso); PIX futuro com `txid` determinístico; expurgo/retenção
-do texto em `notification_deliveries`; registro durável completo de
-execução dos crons lgpd/sla além dos locks/dedups existentes; ligar
-as flags opt-in (`IDEMPOTENCY_REQUIRE_KEY`,
-`WEBHOOK_N8N_REQUIRE_EVENT_ID`, `WEBHOOK_CHATWOOT_REQUIRE_EVENT_ID`)
-após deploy e conferência em produção.
+**Fatia 3b/4 (esta entrega, sobre main `7dadbc99b97c`):** maior
+subconjunto coerente e seguro do restante, sem migration nova (nenhuma
+tabela nasce; RLS existente das tabelas tocadas é a barreira) e sem
+enfraquecer auth/permissões:
+- **Fatia 4 — upload foto/assinatura do slatec:** intenção de upload
+  com chave persistente por 7 dias no aparelho (`localStorage`, só
+  metadado: evento+tipo+fingerprint do arquivo/desenho; sucesso encerra,
+  arquivo/desenho novo gera chave nova, expiração de 7 dias gera chave
+  nova). Backend (`uploadPhoto`/`uploadSignature`) deduplica pela
+  `field_sync_operations` unique(tenant,chave) com fingerprint incluindo
+  hash do conteúdo: mesma chave+mesmo conteúdo = replay do resultado sem
+  duplicar foto/storage/auditoria (chave de storage determinística na
+  corrida); mesma chave+outro conteúdo/ator/atendimento = 409 sem
+  sobrescrever; autorização (papel do banco + dono) é conferida antes
+  do replay. Sem chave, comportamento anterior (legado). Limite honesto:
+  o blob ainda não entra em fila offline (IndexedDB) — sem rede o envio
+  segue bloqueado com aviso e o arquivo/desenho fica na tela; a chave
+  cobre retry/sync tardio quando o técnico reenvia, inclusive dias
+  depois. Fila de blobs com flush automático é desenho próprio (quota,
+  ordem assinatura→conclusão, teste em aparelho).
+- **Retenção/expurgo (ledger e registros):** cron LGPD limpa o texto de
+  `notification_deliveries` terminais (`sent|unknown|failed`) mais
+  antigas que `RETENTION_NOTIFICATION_TEXT_DAYS` (padrão 30; retry só
+  usa texto na janela de 24h e sweep ignora texto expurgado), expurga
+  `idempotency_records` expirados e `field_sync_operations` mais antigas
+  que `RETENTION_FIELD_SYNC_DAYS` (padrão 30, acima da janela de 7 dias
+  da chave). Tudo por tenant via `withTenant` (RLS); repetir o expurgo
+  é no-op.
+- **ai-toolbelt `assist-async`:** com `Idempotency-Key` da tentativa, o
+  fato `ai.assist.requested` do outbox é determinístico
+  (tenant+ator+chave) e retry não enfileira outro assist nem republica
+  webhook (`duplicate: true` na resposta); frontend gera a chave nessa
+  rota. `kind` inválido vira 400 (antes enfileirava qualquer valor).
+  `qualify` já é transição guardada do lead (fatia 3); sugestões
+  síncronas (summarize/reply/next-step) seguem classe D por desenho
+  (nova chamada = nova sugestão/custo, decisão do usuário).
+- **Refresh token — corrida segura:** rotação atômica já existia;
+  agora o perdedor de uma corrida de refresh (token rotacionado há
+  instantes, janela `REFRESH_REUSE_GRACE_MS` padrão 60s) recebe 401
+  **sem** revogar a sessão nova do vencedor, sem bumpar `tokenVersion`
+  e sem emitir token novo a partir do velho. Reuso fora da janela
+  continua matando todas as sessões (detecção de roubo inalterada).
+**Pronto (3b/4):** testes de repetição foto/assinatura (mesma chave,
+chave nova, 409 divergente, outro técnico 403), fila/intenção no
+frontend (retry após dias, intenção nova, sucesso, expiração 7d),
+expurgo repetido no-op, assist-async duplicado e refresh em corrida vs
+reuso tardio — unidade + CI do PR.
 
-### Fatia 4 — offline slatec completo
-Foto/assinatura na fila com a mesma chave por 7 dias; intenção nova gera
-chave nova; sincronização repetida após dias deduplica.
-**Pronto:** teste de fila repetida e de intenção nova verdes no aparelho e
-na API.
+**Restante documentado (não nesta entrega, com motivo):** onboard de
+tenant e `POST /auth/register` (claim não cabe antes de o tenant
+existir por FK/RLS; unique de slug/e-mail barra duplicado com 409, sem
+replay — exige saga desenhada); reenvio de proposta/OS e link de
+cliente com token (token cru só aparece uma vez e não pode ir para
+snapshot; fencing de corrida já feito, replay por chave exige desenho
+próprio); fila offline de blobs foto/assinatura (IndexedDB, acima);
+OAuth/sync de calendário e demais transições não tocadas; alerta
+Telegram de segurança (sem tenant/contexto para ledger RLS; segue
+cooldown em memória); WhatsApp/e-mail (sem envio direto equivalente
+hoje; ledger pronto para reuso); PIX futuro com `txid` determinístico;
+registro durável completo de execução dos crons lgpd/sla (cron é
+platform-wide sem tenant: tabela nova exige desenho de RLS/isolamento
+próprio para não vazar linha de plataforma entre tenants — locks Redis
++ dedups de domínio existentes seguem valendo); ligar
+`WEBHOOK_N8N_REQUIRE_EVENT_ID`/`WEBHOOK_CHATWOOT_REQUIRE_EVENT_ID`
+somente após prova de que o remetente sempre manda o ID
+(`IDEMPOTENCY_REQUIRE_KEY` já ligado em produção).
 
 ## Critério de pronto geral
 

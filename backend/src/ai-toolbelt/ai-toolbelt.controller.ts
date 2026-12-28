@@ -2,8 +2,9 @@ import { Controller, Post, Get, Body, Param, Query } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { UserRole } from '../generated/prisma/client';
 import { AiAssistKind, AiToolbeltService } from './ai-toolbelt.service';
-import { TenantId } from '../common/decorators/tenant.decorator';
-import { Roles } from '../common/constants';
+import { CurrentUser, TenantId } from '../common/decorators/tenant.decorator';
+import { JwtPayload, Roles } from '../common/constants';
+import { IdempotencyKey } from '../idempotency/idempotency-key.decorator';
 
 const ASSIST_ROLES = [UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES] as const;
 
@@ -54,10 +55,18 @@ export class AiToolbeltController {
   @ApiOperation({ summary: 'Enqueue async AI assist via outbox (Spec 034 P2)' })
   assistAsync(
     @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload,
     @Param('id') id: string,
     @Body() body: { kind: AiAssistKind },
+    @IdempotencyKey() idempotencyKey: string | undefined,
   ) {
-    return this.aiToolbeltService.requestAssistAsync(tenantId, id, body.kind);
+    return this.aiToolbeltService.requestAssistAsync(
+      tenantId,
+      id,
+      body.kind,
+      user.sub,
+      idempotencyKey,
+    );
   }
 
   @Get('suggestions')

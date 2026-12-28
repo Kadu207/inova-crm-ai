@@ -17,6 +17,9 @@ export type LgpdPurgeResult = {
     auditLogs: number;
     fieldClientLinks: number;
     acceptanceTokensCleared: number;
+    notificationTextsCleared: number;
+    idempotencyRecords: number;
+    fieldSyncOperations: number;
   };
 };
 
@@ -61,12 +64,26 @@ export class LgpdService {
       auditLogs: 0,
       fieldClientLinks: 0,
       acceptanceTokensCleared: 0,
+      notificationTextsCleared: 0,
+      idempotencyRecords: 0,
+      fieldSyncOperations: 0,
     };
     const refreshCutoff = new Date(
       Date.now() - this.envDays('RETENTION_REFRESH_TOKEN_DAYS', 30) * 24 * 60 * 60 * 1000,
     );
     const auditCutoff = new Date(
       Date.now() - this.envDays('RETENTION_AUDIT_LOG_DAYS', 730) * 24 * 60 * 60 * 1000,
+    );
+    // Spec 061 fatia 3b: texto do ledger de notificação só é necessário
+    // p/ retry (janela de 24h); depois do prazo o texto (PII) é limpo e
+    // fica só o registro de entrega. Registros de idempotência expirados
+    // e operações de sync de campo antigas (> janela de 7 dias da chave)
+    // são expurgados — repetir o expurgo é no-op (idempotente).
+    const notificationTextCutoff = new Date(
+      Date.now() - this.envDays('RETENTION_NOTIFICATION_TEXT_DAYS', 30) * 24 * 60 * 60 * 1000,
+    );
+    const fieldSyncCutoff = new Date(
+      Date.now() - this.envDays('RETENTION_FIELD_SYNC_DAYS', 30) * 24 * 60 * 60 * 1000,
     );
 
     for (const tenant of tenants) {
@@ -85,6 +102,9 @@ export class LgpdService {
           fieldClientLinks,
           proposalTokens,
           serviceOrderTokens,
+          notificationTexts,
+          idempotencyRecords,
+          fieldSyncOperations,
         ] = await Promise.all([
           tx.company.deleteMany({ where: tenantWhere }),
           tx.contact.deleteMany({ where: tenantWhere }),
@@ -127,6 +147,22 @@ export class LgpdService {
             },
             data: { acceptanceTokenHash: null },
           }),
+          // Texto limpo só em estado terminal; pending com lease vivo não.
+          tx.notificationDelivery.updateMany({
+            where: {
+              tenantId: tenant.id,
+              state: { in: ['sent', 'unknown', 'failed'] },
+              text: { not: '' },
+              createdAt: { lte: notificationTextCutoff },
+            },
+            data: { text: '' },
+          }),
+          tx.idempotencyRecord.deleteMany({
+            where: { tenantId: tenant.id, expiresAt: { lte: new Date() } },
+          }),
+          tx.fieldSyncOperation.deleteMany({
+            where: { tenantId: tenant.id, createdAt: { lte: fieldSyncCutoff } },
+          }),
         ]);
         return {
           companies: companies.count,
@@ -140,6 +176,9 @@ export class LgpdService {
           auditLogs: auditLogs.count,
           fieldClientLinks: fieldClientLinks.count,
           acceptanceTokensCleared: proposalTokens.count + serviceOrderTokens.count,
+          notificationTextsCleared: notificationTexts.count,
+          idempotencyRecords: idempotencyRecords.count,
+          fieldSyncOperations: fieldSyncOperations.count,
         };
       });
 
@@ -154,6 +193,9 @@ export class LgpdService {
       totals.auditLogs += counts.auditLogs;
       totals.fieldClientLinks += counts.fieldClientLinks;
       totals.acceptanceTokensCleared += counts.acceptanceTokensCleared;
+      totals.notificationTextsCleared += counts.notificationTextsCleared;
+      totals.idempotencyRecords += counts.idempotencyRecords;
+      totals.fieldSyncOperations += counts.fieldSyncOperations;
     }
 
     const result: LgpdPurgeResult = {

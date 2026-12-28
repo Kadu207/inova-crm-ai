@@ -23,6 +23,9 @@ import {
   isSameDay,
   nextActions,
   parseOfflineQueue,
+  parseUploadIntents,
+  uploadIntentKey,
+  completeUploadIntent,
   photoKindLabel,
   routeOrder,
   statusLabel,
@@ -53,6 +56,7 @@ type ExecutionDetail = {
 };
 
 const QUEUE_KEY = 'inova-field-offline-queue';
+const UPLOAD_INTENTS_KEY = 'inova-field-upload-intents';
 const ACTION_LABEL: Record<string, string> = {
   EN_ROUTE: 'Estou a caminho',
   IN_PROGRESS: 'Cheguei, iniciar atendimento',
@@ -73,6 +77,27 @@ function saveQueue(queue: OfflineTransition[]) {
     window.localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
   } catch {
     /* fila é best-effort; backend continua sendo a fonte da verdade */
+  }
+}
+
+/**
+ * Spec 061 fatia 4: chave da intenção de upload foto/assinatura persiste
+ * por 7 dias no aparelho (só metadado). Retry/sync tardio repete a
+ * chave e o backend deduplica; sucesso encerra a intenção.
+ */
+function loadUploadIntents() {
+  try {
+    return parseUploadIntents(window.localStorage.getItem(UPLOAD_INTENTS_KEY));
+  } catch {
+    return [];
+  }
+}
+
+function saveUploadIntents(intents: ReturnType<typeof parseUploadIntents>) {
+  try {
+    window.localStorage.setItem(UPLOAD_INTENTS_KEY, JSON.stringify(intents));
+  } catch {
+    /* best-effort; sem persistir, o retry na mesma tela ainda repete */
   }
 }
 
@@ -334,11 +359,25 @@ export function FieldAppClient() {
       setError(blocked);
       return;
     }
+    const fingerprint = [
+      pendingPhoto.name,
+      pendingPhoto.size,
+      pendingPhoto.lastModified,
+      photoKind,
+      photoCaption.trim(),
+    ].join(':');
+    const intent = uploadIntentKey(loadUploadIntents(), {
+      eventId: detail.event.id,
+      kind: 'photo',
+      fingerprint,
+    });
+    saveUploadIntents(intent.intents);
     const form = new FormData();
     form.append('photo', pendingPhoto);
     form.append('kind', photoKind);
     if (photoCaption.trim()) form.append('caption', photoCaption.trim());
     form.append('takenAt', new Date(pendingPhoto.lastModified).toISOString());
+    form.append('idempotencyKey', intent.key);
     setBusy(true);
     const result = await apiUploadForm(
       `/calendar/events/${detail.event.id}/field/photos/upload`,
@@ -354,6 +393,13 @@ export function FieldAppClient() {
       );
       return;
     }
+    saveUploadIntents(
+      completeUploadIntent(loadUploadIntents(), {
+        eventId: detail.event.id,
+        kind: 'photo',
+        fingerprint,
+      }),
+    );
     setPendingPhoto(null);
     setPhotoCaption('');
     setError(null);
@@ -420,9 +466,20 @@ export function FieldAppClient() {
       setError('Não foi possível gerar a imagem da assinatura; assine de novo.');
       return;
     }
+    const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+    const fingerprint = `${signatureName.trim()}:${[...new Uint8Array(digest)]
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('')}`;
+    const intent = uploadIntentKey(loadUploadIntents(), {
+      eventId: detail.event.id,
+      kind: 'signature',
+      fingerprint,
+    });
+    saveUploadIntents(intent.intents);
     const form = new FormData();
     form.append('signature', blob, 'assinatura.png');
     form.append('signatureName', signatureName.trim());
+    form.append('idempotencyKey', intent.key);
     setBusy(true);
     const result = await apiUploadForm(
       `/calendar/events/${detail.event.id}/field/signature/upload`,
@@ -438,6 +495,13 @@ export function FieldAppClient() {
       );
       return;
     }
+    saveUploadIntents(
+      completeUploadIntent(loadUploadIntents(), {
+        eventId: detail.event.id,
+        kind: 'signature',
+        fingerprint,
+      }),
+    );
     clearSignature();
     setError(null);
     setNotice('Assinatura salva no atendimento.');

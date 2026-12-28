@@ -169,6 +169,88 @@ export function enqueueOffline(
   return [...queue, item];
 }
 
+/**
+ * Spec 061 fatia 4 — intenção de upload foto/assinatura com chave
+ * persistente por 7 dias (mesma janela do backend). A chave nasce com a
+ * intenção (evento + tipo + fingerprint do arquivo/desenho), sobrevive a
+ * reload/fechar o app no localStorage e é repetida no retry/sync tardio;
+ * sucesso encerra a intenção e arquivo/desenho novo (fingerprint novo)
+ * gera chave nova. Só metadado (sem conteúdo do arquivo) é persistido.
+ * O blob em si ainda não entra em fila offline (IndexedDB): sem rede o
+ * envio segue bloqueado com aviso honesto — ver spec 061 fatia 3b/4.
+ */
+export type UploadIntentKind = 'photo' | 'signature';
+export type UploadIntent = {
+  eventId: string;
+  kind: UploadIntentKind;
+  fingerprint: string;
+  idempotencyKey: string;
+  createdAt: string;
+};
+export const UPLOAD_INTENT_TTL_MS = 7 * 24 * 60 * 60_000;
+
+function pruneUploadIntents(intents: UploadIntent[], now: number): UploadIntent[] {
+  return intents.filter((i) => now - new Date(i.createdAt).getTime() < UPLOAD_INTENT_TTL_MS);
+}
+
+export function parseUploadIntents(raw: string | null, now = Date.now()): UploadIntent[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return pruneUploadIntents(
+      parsed.filter(
+        (e): e is UploadIntent =>
+          Boolean(e) &&
+          typeof e === 'object' &&
+          typeof (e as UploadIntent).eventId === 'string' &&
+          ((e as UploadIntent).kind === 'photo' || (e as UploadIntent).kind === 'signature') &&
+          typeof (e as UploadIntent).fingerprint === 'string' &&
+          typeof (e as UploadIntent).idempotencyKey === 'string' &&
+          typeof (e as UploadIntent).createdAt === 'string',
+      ),
+      now,
+    );
+  } catch {
+    return [];
+  }
+}
+
+/** Mesma intenção = mesma chave; intenção nova/expirada = chave nova. */
+export function uploadIntentKey(
+  intents: UploadIntent[],
+  input: { eventId: string; kind: UploadIntentKind; fingerprint: string },
+  options: { now?: number; newKey?: () => string } = {},
+): { key: string; intents: UploadIntent[] } {
+  const now = options.now ?? Date.now();
+  const alive = pruneUploadIntents(intents, now);
+  const existing = alive.find(
+    (i) =>
+      i.eventId === input.eventId && i.kind === input.kind && i.fingerprint === input.fingerprint,
+  );
+  if (existing) return { key: existing.idempotencyKey, intents: alive };
+  const key = options.newKey ? options.newKey() : globalThis.crypto.randomUUID();
+  return {
+    key,
+    intents: [...alive, { ...input, idempotencyKey: key, createdAt: new Date(now).toISOString() }],
+  };
+}
+
+/** Sucesso: encerra a intenção; repetir o mesmo arquivo é intenção nova. */
+export function completeUploadIntent(
+  intents: UploadIntent[],
+  input: { eventId: string; kind: UploadIntentKind; fingerprint: string },
+): UploadIntent[] {
+  return intents.filter(
+    (i) =>
+      !(
+        i.eventId === input.eventId &&
+        i.kind === input.kind &&
+        i.fingerprint === input.fingerprint
+      ),
+  );
+}
+
 export function parseOfflineQueue(raw: string | null): OfflineTransition[] {
   if (!raw) return [];
   try {
