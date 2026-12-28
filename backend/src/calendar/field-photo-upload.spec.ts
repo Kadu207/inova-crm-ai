@@ -458,3 +458,109 @@ describe('assinatura desenhada (spec 038 foto/assinatura)', () => {
     expect(JSON.stringify(view)).not.toContain('Cliente Exemplo');
   });
 });
+
+describe('spec 061 fatia 4 — upload foto/assinatura com chave persistente', () => {
+  it('foto repetida com a mesma chave (sync tardio) não duplica foto, storage nem auditoria', async () => {
+    const { service, actor, tx, storage } = setup();
+    const dto = { kind: 'BEFORE' as const, caption: 'Antes', idempotencyKey: 'upload-photo-key-1' };
+    const first = await service.uploadPhoto(
+      TENANT,
+      actor('tech-1', 'SUPPORT'),
+      'ev-1',
+      file(JPEG, 'image/jpeg'),
+      dto,
+    );
+    const again = await service.uploadPhoto(
+      TENANT,
+      actor('tech-1', 'SUPPORT'),
+      'ev-1',
+      file(JPEG, 'image/jpeg'),
+      dto,
+    );
+    expect(again.id).toBe(first.id);
+    expect(tx.fieldPhoto.rows).toHaveLength(1);
+    expect(tx.auditLog.rows).toHaveLength(1);
+    expect(storage.putObject).toHaveBeenCalledTimes(1);
+    // Intenção nova (chave nova, mesmo arquivo) cria foto nova.
+    const fresh = await service.uploadPhoto(
+      TENANT,
+      actor('tech-1', 'SUPPORT'),
+      'ev-1',
+      file(JPEG, 'image/jpeg'),
+      { ...dto, idempotencyKey: 'upload-photo-key-2' },
+    );
+    expect(fresh.id).not.toBe(first.id);
+    expect(tx.fieldPhoto.rows).toHaveLength(2);
+  });
+
+  it('mesma chave com outro conteúdo é 409 e não sobrescreve', async () => {
+    const { service, actor, tx } = setup();
+    await service.uploadPhoto(
+      TENANT,
+      actor('tech-1', 'SUPPORT'),
+      'ev-1',
+      file(JPEG, 'image/jpeg'),
+      { kind: 'BEFORE', idempotencyKey: 'upload-photo-key-1' },
+    );
+    await expect(
+      service.uploadPhoto(TENANT, actor('tech-1', 'SUPPORT'), 'ev-1', file(PNG, 'image/png'), {
+        kind: 'BEFORE',
+        idempotencyKey: 'upload-photo-key-1',
+      }),
+    ).rejects.toThrow('outro upload');
+    expect(tx.fieldPhoto.rows).toHaveLength(1);
+  });
+
+  it('assinatura repetida com a mesma chave não regrava nem audita de novo; chave nova regrava', async () => {
+    const { service, actor, tx, storage } = setup();
+    const dto = { signatureName: 'Cliente Exemplo', idempotencyKey: 'upload-signature-key-1' };
+    const first = await service.uploadSignature(
+      TENANT,
+      actor('tech-1', 'SUPPORT'),
+      'ev-1',
+      file(PNG, 'image/png'),
+      dto,
+    );
+    const again = await service.uploadSignature(
+      TENANT,
+      actor('tech-1', 'SUPPORT'),
+      'ev-1',
+      file(PNG, 'image/png'),
+      dto,
+    );
+    expect(again.id).toBe(first.id);
+    expect(tx.auditLog.rows).toHaveLength(1);
+    expect(storage.putObject).toHaveBeenCalledTimes(1);
+    await service.uploadSignature(
+      TENANT,
+      actor('tech-1', 'SUPPORT'),
+      'ev-1',
+      file(PNG, 'image/png'),
+      { ...dto, idempotencyKey: 'upload-signature-key-2' },
+    );
+    expect(tx.auditLog.rows).toHaveLength(2);
+  });
+
+  it('chave de outro técnico/atendimento não replaya (403/409, sem vazar resultado)', async () => {
+    const { service, actor } = setup();
+    await service.uploadPhoto(
+      TENANT,
+      actor('tech-1', 'SUPPORT'),
+      'ev-1',
+      file(JPEG, 'image/jpeg'),
+      { kind: 'BEFORE', idempotencyKey: 'upload-photo-key-1' },
+    );
+    await expect(
+      service.uploadPhoto(TENANT, actor('tech-2', 'SUPPORT'), 'ev-1', file(JPEG, 'image/jpeg'), {
+        kind: 'BEFORE',
+        idempotencyKey: 'upload-photo-key-1',
+      }),
+    ).rejects.toThrow(ForbiddenException);
+    await expect(
+      service.uploadPhoto(TENANT, actor('admin-1', 'ADMIN'), 'ev-1', file(JPEG, 'image/jpeg'), {
+        kind: 'BEFORE',
+        idempotencyKey: 'upload-photo-key-1',
+      }),
+    ).rejects.toThrow('outro upload');
+  });
+});

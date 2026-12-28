@@ -65,6 +65,18 @@ export type FieldPhotoView = Omit<FieldPhoto, 'storageKey'> & { downloadPath: st
 export const MAX_FIELD_PHOTOS = 50;
 export const MAX_SIGNATURE_BYTES = 2 * 1024 * 1024;
 
+type UploadSyncContext = {
+  operation: string;
+  eventId: string;
+  actorId: string;
+  key: string;
+  payloadHash: string;
+};
+
+function isUniqueViolation(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 'P2002';
+}
+
 const MANAGER_ROLES: UserRole[] = [UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER];
 /** Quem executa em campo: técnico atribuído, ou dono/admin atuando em campo. */
 const FIELD_WRITER_ROLES: UserRole[] = [UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.SUPPORT];
@@ -445,7 +457,7 @@ export class FieldExecutionService {
     user: JwtPayload,
     eventId: string,
     file: FieldUploadFile | undefined,
-    dto: { kind: FieldPhotoKind; caption?: string; takenAt?: string },
+    dto: { kind: FieldPhotoKind; caption?: string; takenAt?: string; idempotencyKey?: string },
   ): Promise<FieldPhotoView> {
     const actor = await this.authorizeWrite(tenantId, user, eventId);
     if (!Object.values(FieldPhotoKind).includes(dto.kind)) {
@@ -463,6 +475,19 @@ export class FieldExecutionService {
     if (!this.storage) {
       throw new BadRequestException('Armazenamento de fotos indisponível');
     }
+    // Spec 061 fatia 4: chave da intenção (7 dias no aparelho) deduplica
+    // retry/sync tardio. Fingerprint inclui o hash do conteúdo: mesma
+    // chave com outro arquivo é 409, nunca sobrescreve em silêncio.
+    const sync = this.uploadSyncContext('field-photo-upload', eventId, actor, dto.idempotencyKey, {
+      kind: dto.kind,
+      caption: dto.caption?.trim() || null,
+      takenAt: takenAt?.toISOString() ?? null,
+      contentHash: hashToken(file!.buffer.toString('base64')),
+    });
+    if (sync) {
+      const replay = await this.findUploadReplay<FieldPhotoView>(tenantId, sync);
+      if (replay) return replay;
+    }
     // Limite conferido antes de gravar o arquivo (e de novo no registro).
     await this.prisma.withTenant(tenantId, async (tx) => {
       const execution = await tx.fieldExecution.findFirst({
@@ -470,35 +495,70 @@ export class FieldExecutionService {
       });
       if (execution) await this.assertPhotoLimit(tx, tenantId, execution.id);
     });
-    const storageKey = `${tenantId}/field/${eventId}/photos/${randomUUID()}.${kind.extension}`;
+    // Com chave, a chave de storage é determinística: corrida da mesma
+    // intenção grava os mesmos bytes no mesmo objeto, sem órfãos novos.
+    const storageKey = sync
+      ? `${tenantId}/field/${eventId}/photos/${hashToken(sync.key)}.${kind.extension}`
+      : `${tenantId}/field/${eventId}/photos/${randomUUID()}.${kind.extension}`;
     await this.storage.putObject(storageKey, file!.buffer, kind.mimetype);
-    return this.prisma.withTenant(tenantId, async (tx) => {
-      const event = await this.loadEvent(tx, tenantId, eventId);
-      const execution = await this.ensureExecution(tx, tenantId, event, actor);
-      await this.assertPhotoLimit(tx, tenantId, execution.id);
-      const photo = await tx.fieldPhoto.create({
-        data: {
-          tenantId,
-          executionId: execution.id,
-          kind: dto.kind,
-          storageKey,
-          caption: dto.caption?.trim().slice(0, 500) || undefined,
-          takenAt,
-          uploadedById: actor.id,
-        },
+    try {
+      return await this.prisma.withTenant(tenantId, async (tx) => {
+        if (sync) {
+          const replay = await this.findUploadReplayInTx<FieldPhotoView>(tx, tenantId, sync);
+          if (replay) return replay;
+        }
+        const event = await this.loadEvent(tx, tenantId, eventId);
+        const execution = await this.ensureExecution(tx, tenantId, event, actor);
+        const existingPhoto = sync
+          ? await tx.fieldPhoto.findFirst({ where: { tenantId, storageKey } })
+          : null;
+        if (existingPhoto) {
+          if (
+            existingPhoto.kind !== dto.kind ||
+            (existingPhoto.caption ?? null) !== (dto.caption?.trim().slice(0, 500) || null)
+          ) {
+            throw new ConflictException(
+              'Chave de idempotência já usada com outro upload; reenvio recusado',
+            );
+          }
+          const view = presentPhoto(eventId, existingPhoto);
+          await this.recordUploadSync(tx, tenantId, sync!, view);
+          return view;
+        }
+        await this.assertPhotoLimit(tx, tenantId, execution.id);
+        const photo = await tx.fieldPhoto.create({
+          data: {
+            tenantId,
+            executionId: execution.id,
+            kind: dto.kind,
+            storageKey,
+            caption: dto.caption?.trim().slice(0, 500) || undefined,
+            takenAt,
+            uploadedById: actor.id,
+          },
+        });
+        await tx.auditLog.create({
+          data: {
+            tenantId,
+            userId: actor.id,
+            action: AuditAction.CREATE,
+            entityType: 'field_photo',
+            entityId: photo.id,
+            metadata: { source: 'slatec', calendarEventId: eventId, kind: dto.kind },
+          },
+        });
+        const view = presentPhoto(eventId, photo);
+        if (sync) await this.recordUploadSync(tx, tenantId, sync, view);
+        return view;
       });
-      await tx.auditLog.create({
-        data: {
-          tenantId,
-          userId: actor.id,
-          action: AuditAction.CREATE,
-          entityType: 'field_photo',
-          entityId: photo.id,
-          metadata: { source: 'slatec', calendarEventId: eventId, kind: dto.kind },
-        },
-      });
-      return presentPhoto(eventId, photo);
-    });
+    } catch (err) {
+      // Corrida: o vencedor gravou a operação; devolve o resultado dele.
+      if (sync && isUniqueViolation(err)) {
+        const replay = await this.findUploadReplay<FieldPhotoView>(tenantId, sync);
+        if (replay) return replay;
+      }
+      throw err;
+    }
   }
 
   /** Foto de campo: exige login e leitura do atendimento; VIEWER/SALES nunca. */
@@ -539,7 +599,7 @@ export class FieldExecutionService {
     user: JwtPayload,
     eventId: string,
     file: FieldUploadFile | undefined,
-    dto: { signatureName?: string },
+    dto: { signatureName?: string; idempotencyKey?: string },
   ): Promise<FieldExecutionView> {
     const actor = await this.authorizeWrite(tenantId, user, eventId);
     const signatureName = dto.signatureName?.trim();
@@ -557,31 +617,132 @@ export class FieldExecutionService {
     if (!this.storage) {
       throw new BadRequestException('Armazenamento de assinatura indisponível');
     }
-    const storageKey = `${tenantId}/field/${eventId}/signature/${randomUUID()}.png`;
+    // Spec 061 fatia 4: mesma chave + mesmo desenho/nome = replay sem
+    // regravar nem auditar de novo; desenho novo pede chave nova (409).
+    const sync = this.uploadSyncContext(
+      'field-signature-upload',
+      eventId,
+      actor,
+      dto.idempotencyKey,
+      {
+        signatureName: signatureName.slice(0, 200),
+        contentHash: hashToken(file!.buffer.toString('base64')),
+      },
+    );
+    if (sync) {
+      const replay = await this.findUploadReplay<FieldExecutionView>(tenantId, sync);
+      if (replay) return replay;
+    }
+    const storageKey = sync
+      ? `${tenantId}/field/${eventId}/signature/${hashToken(sync.key)}.png`
+      : `${tenantId}/field/${eventId}/signature/${randomUUID()}.png`;
     await this.storage.putObject(storageKey, file!.buffer, 'image/png');
-    return this.prisma.withTenant(tenantId, async (tx) => {
-      const event = await this.loadEvent(tx, tenantId, eventId);
-      const execution = await this.ensureExecution(tx, tenantId, event, actor);
-      const updated = await tx.fieldExecution.update({
-        where: { id: execution.id },
-        data: {
-          signatureName: signatureName.slice(0, 200),
-          signatureStorageKey: storageKey,
-          signatureWaivedReason: null,
-          updatedById: actor.id,
-        },
+    try {
+      return await this.prisma.withTenant(tenantId, async (tx) => {
+        if (sync) {
+          const replay = await this.findUploadReplayInTx<FieldExecutionView>(tx, tenantId, sync);
+          if (replay) return replay;
+        }
+        const event = await this.loadEvent(tx, tenantId, eventId);
+        const execution = await this.ensureExecution(tx, tenantId, event, actor);
+        const updated = await tx.fieldExecution.update({
+          where: { id: execution.id },
+          data: {
+            signatureName: signatureName.slice(0, 200),
+            signatureStorageKey: storageKey,
+            signatureWaivedReason: null,
+            updatedById: actor.id,
+          },
+        });
+        await tx.auditLog.create({
+          data: {
+            tenantId,
+            userId: actor.id,
+            action: AuditAction.UPDATE,
+            entityType: 'field_execution',
+            entityId: execution.id,
+            metadata: { source: 'slatec', calendarEventId: eventId, signature: 'drawn' },
+          },
+        });
+        const view = presentExecution(updated);
+        if (sync) await this.recordUploadSync(tx, tenantId, sync, view);
+        return view;
       });
-      await tx.auditLog.create({
-        data: {
-          tenantId,
-          userId: actor.id,
-          action: AuditAction.UPDATE,
-          entityType: 'field_execution',
-          entityId: execution.id,
-          metadata: { source: 'slatec', calendarEventId: eventId, signature: 'drawn' },
-        },
-      });
-      return presentExecution(updated);
+    } catch (err) {
+      if (sync && isUniqueViolation(err)) {
+        const replay = await this.findUploadReplay<FieldExecutionView>(tenantId, sync);
+        if (replay) return replay;
+      }
+      throw err;
+    }
+  }
+
+  /** Contexto de dedup do upload (fatia 4) ou null sem chave (legado). */
+  private uploadSyncContext(
+    operation: string,
+    eventId: string,
+    actor: Actor,
+    key: string | undefined,
+    payload: Record<string, unknown>,
+  ): UploadSyncContext | null {
+    const trimmed = key?.trim();
+    if (!trimmed) return null;
+    if (trimmed.length < 8 || trimmed.length > 200) {
+      throw new BadRequestException('Chave de idempotência do upload inválida');
+    }
+    return {
+      operation,
+      eventId,
+      actorId: actor.id,
+      key: trimmed,
+      payloadHash: hashPayload({ operation, eventId, actorId: actor.id, ...payload }),
+    };
+  }
+
+  private async findUploadReplay<T>(tenantId: string, sync: UploadSyncContext): Promise<T | null> {
+    return this.prisma.withTenant(tenantId, (tx) =>
+      this.findUploadReplayInTx<T>(tx, tenantId, sync),
+    );
+  }
+
+  private async findUploadReplayInTx<T>(
+    tx: Tx,
+    tenantId: string,
+    sync: UploadSyncContext,
+  ): Promise<T | null> {
+    const previous = await tx.fieldSyncOperation.findFirst({
+      where: { tenantId, idempotencyKey: sync.key },
+    });
+    if (!previous) return null;
+    if (
+      previous.payloadHash !== sync.payloadHash ||
+      previous.calendarEventId !== sync.eventId ||
+      previous.operation !== sync.operation ||
+      previous.userId !== sync.actorId
+    ) {
+      throw new ConflictException(
+        'Chave de idempotência já usada com outro upload; reenvio recusado',
+      );
+    }
+    return previous.result as unknown as T;
+  }
+
+  private async recordUploadSync(
+    tx: Tx,
+    tenantId: string,
+    sync: UploadSyncContext,
+    result: unknown,
+  ): Promise<void> {
+    await tx.fieldSyncOperation.create({
+      data: {
+        tenantId,
+        idempotencyKey: sync.key,
+        userId: sync.actorId,
+        calendarEventId: sync.eventId,
+        operation: sync.operation,
+        payloadHash: sync.payloadHash,
+        result: JSON.parse(JSON.stringify(result)) as Prisma.InputJsonValue,
+      },
     });
   }
 

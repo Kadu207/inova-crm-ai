@@ -103,7 +103,8 @@ describe('AuthService hardening', () => {
       userId: 'u1',
       familyId: 'f1',
       expiresAt: new Date(Date.now() + 60_000),
-      revokedAt: new Date(),
+      revokedAt: new Date(Date.now() - 10 * 60_000),
+      lastUsedAt: new Date(Date.now() - 10 * 60_000),
       user,
     });
     await expect(
@@ -119,6 +120,27 @@ describe('AuthService hardening', () => {
         data: { tokenVersion: { increment: 1 } },
       }),
     );
+  });
+
+  it('corrida de refresh recém-rotacionado: 401 sem revogar a sessão nova (fatia 3b)', async () => {
+    const { service, tx, user } = setup();
+    tx.refreshToken.findUnique.mockResolvedValue({
+      id: 'r1',
+      tenantId: 't1',
+      userId: 'u1',
+      familyId: 'f1',
+      expiresAt: new Date(Date.now() + 60_000),
+      revokedAt: new Date(),
+      lastUsedAt: new Date(),
+      user,
+    });
+    await expect(
+      service.refresh({ tenantSlug: 'inova', refreshToken: 'old-token' }),
+    ).rejects.toThrow(UnauthorizedException);
+    // Nem revoga as sessões nem emite token novo a partir do velho.
+    expect(tx.refreshToken.updateMany).not.toHaveBeenCalled();
+    expect(tx.refreshToken.create).not.toHaveBeenCalled();
+    expect(tx.user.update).not.toHaveBeenCalled();
   });
 
   it('change password requires current password, revokes refresh tokens and bumps tokenVersion', async () => {

@@ -165,3 +165,21 @@ describe('Spec 061 fatia 2b — ledger de notificação (Telegram)', () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('Spec 061 fatia 3b — texto expurgado não reenvia', () => {
+  it('failed com texto limpo pela retenção é ignorado pelo sweep', async () => {
+    const { prisma, rows } = makeFake();
+    const svc = new NotificationsService(prisma as never);
+    await svc.deliverOnce({
+      tenantId: 't1',
+      kind: 'receivables',
+      dedupKey: 'recv:old',
+      text: 'cobrança',
+      send: async () => ({ outcome: 'failed' as const, error: 'HTTP 500' }),
+    });
+    rows[0].text = '';
+    const send = jest.fn(async (_text: string) => ({ outcome: 'sent' as const }));
+    expect(await svc.retryPending('t1', send)).toEqual({ retried: 0, delivered: 0 });
+    expect(send).not.toHaveBeenCalled();
+  });
+});
