@@ -504,34 +504,104 @@ export class ServiceOrdersService {
     tenantId: string,
     actor: Actor,
     id: string,
+    attempt: IdempotencyAttempt = {},
   ): Promise<Record<string, unknown>> {
+    return (await this.sendAcceptanceIdempotent(tenantId, actor, id, attempt)).result;
+  }
+
+  /**
+   * Spec 061 fatia 5 (classe D com chave da tentativa): mesma regra do
+   * envio de proposta — retry da mesma tentativa não rotaciona o token
+   * (link já entregue segue válido, sem nova auditoria) e o replay nunca
+   * devolve o token cru (`acceptanceToken: null`,
+   * `idempotencyReplayed: true`); chave nova é reenvio intencional e
+   * rotaciona. Fencing pelo hash lido na transação fecha a corrida entre
+   * tentativas diferentes, que antes sobrescrevia o token em silêncio.
+   */
+  async sendAcceptanceIdempotent(
+    tenantId: string,
+    actor: Actor,
+    id: string,
+    attempt: IdempotencyAttempt = {},
+  ): Promise<IdempotentResult<Record<string, unknown>>> {
     assertCommercial(actor);
-    const current = await this.getOrThrow(tenantId, id);
-    if (current.status !== ServiceOrderStatus.COMPLETED) {
-      throw new ConflictException('Aceite do cliente só pode ser enviado com a OS concluída');
-    }
-    const { token, tokenHash } = generateAcceptanceToken();
-    const expiresAt = acceptanceExpiry(null);
-    const updated = await this.prisma.withTenant(tenantId, async (tx) => {
-      const order = await tx.serviceOrder.update({
-        where: { id },
-        data: {
-          acceptanceTokenHash: tokenHash,
-          acceptanceTokenExpiresAt: expiresAt,
-          updatedById: actor.sub,
-        },
-        include: ORDER_INCLUDE,
-      });
-      await auditDocumentEvent(tx, tenantId, actor.sub, 'ServiceOrder', id, 'acceptance_sent', {
-        acceptanceTokenExpiresAt: expiresAt.toISOString(),
-      });
-      return order;
+    return this.idempotency.execute<Record<string, unknown>>({
+      tenantId,
+      actorType: 'user',
+      actorId: attempt.actorId ?? actor.sub,
+      operationId: 'service-order.send-acceptance',
+      key: attempt.idempotencyKey,
+      fingerprintPayload: { serviceOrderId: id },
+      execute: async (tx) => {
+        const current = await tx.serviceOrder.findFirst({
+          where: { id, tenantId },
+          include: ORDER_INCLUDE,
+        });
+        if (!current) throw new NotFoundException('Ordem de serviço não encontrada');
+        if (current.status !== ServiceOrderStatus.COMPLETED) {
+          throw new ConflictException('Aceite do cliente só pode ser enviado com a OS concluída');
+        }
+        const { token, tokenHash } = generateAcceptanceToken();
+        const expiresAt = acceptanceExpiry(null);
+        const claimed = await tx.serviceOrder.updateMany({
+          where: {
+            id,
+            tenantId,
+            status: ServiceOrderStatus.COMPLETED,
+            acceptanceTokenHash: current.acceptanceTokenHash,
+          },
+          data: {
+            acceptanceTokenHash: tokenHash,
+            acceptanceTokenExpiresAt: expiresAt,
+            updatedById: actor.sub,
+          },
+        });
+        if (claimed.count === 0) {
+          throw new ConflictException(
+            'Aceite foi enviado por outra tentativa; confira o link atual',
+          );
+        }
+        const order = await tx.serviceOrder.findFirstOrThrow({
+          where: { id, tenantId },
+          include: ORDER_INCLUDE,
+        });
+        await auditDocumentEvent(tx, tenantId, actor.sub, 'ServiceOrder', id, 'acceptance_sent', {
+          acceptanceTokenExpiresAt: expiresAt.toISOString(),
+        });
+        return {
+          result: {
+            ...presentServiceOrder(order, actor),
+            acceptanceToken: token,
+            acceptanceTokenExpiresAt: expiresAt,
+            idempotencyReplayed: false,
+          },
+          status: 201,
+          resourceType: 'service-order',
+          resourceId: id,
+          snapshot: { acceptanceTokenExpiresAt: expiresAt.toISOString() },
+        };
+      },
+      authorizeReplay: async (tx) => {
+        await assertCurrentActorRole(tx, tenantId, actor.sub, [
+          UserRole.ADMIN,
+          UserRole.MANAGER,
+          UserRole.SALES,
+        ]);
+      },
+      replay: async (tx) => {
+        const order = await tx.serviceOrder.findFirst({
+          where: { id, tenantId },
+          include: ORDER_INCLUDE,
+        });
+        if (!order) throw new GoneException('Ordem de serviço desta tentativa não existe mais');
+        return {
+          ...presentServiceOrder(order, actor),
+          acceptanceToken: null,
+          acceptanceTokenExpiresAt: order.acceptanceTokenExpiresAt,
+          idempotencyReplayed: true,
+        };
+      },
     });
-    return {
-      ...presentServiceOrder(updated, actor),
-      acceptanceToken: token,
-      acceptanceTokenExpiresAt: expiresAt,
-    };
   }
 
   /** Técnicos que podem receber OS (para o seletor da tela; regra no backend). */

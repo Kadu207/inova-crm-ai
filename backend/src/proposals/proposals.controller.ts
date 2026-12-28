@@ -120,8 +120,20 @@ export class ProposalsController {
 
   @Post(':id/send')
   @Roles(...COMMERCIAL)
-  send(@TenantId() tenantId: string, @CurrentUser() user: JwtPayload, @Param('id') id: string) {
-    return this.proposalsService.send(tenantId, user, id);
+  async send(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    return unwrapIdempotent(
+      response,
+      await this.proposalsService.sendIdempotent(tenantId, user, id, {
+        actorId: user.sub,
+        idempotencyKey,
+      }),
+    );
   }
 
   @Post(':id/convert-to-service-order')

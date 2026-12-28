@@ -800,21 +800,56 @@ frontend (retry após dias, intenção nova, sucesso, expiração 7d),
 expurgo repetido no-op, assist-async duplicado e refresh em corrida vs
 reuso tardio — unidade + CI do PR.
 
+**Fatia 5 — reenvio com token (esta entrega, sobre main `48abc75fa2bc`):**
+`POST /proposals/:id/send` (`proposal.send`),
+`POST /service-orders/:id/send-acceptance`
+(`service-order.send-acceptance`) e
+`POST /calendar/events/:id/field/client-link` (`field.client-link.create`)
+ligados ao núcleo `idempotency_records` existente (sem migration nova;
+RLS da tabela e das tabelas de domínio é a barreira). Desenho que
+resolve o bloqueio anterior sem guardar segredo: o token cru continua
+aparecendo uma única vez e **nunca** vai para snapshot (snapshot guarda
+só a validade); retry/clique duplo da mesma tentativa **não rotaciona**
+o token — o link já entregue segue válido, sem nova auditoria e sem
+revogar o link do cliente (spec 049) — e o replay devolve o estado
+atual com token `null` + `idempotencyReplayed: true` + header
+`Idempotency-Replayed`. Quem perdeu a resposta gera link novo com
+tentativa nova (chave nova = reenvio intencional classe D, rotaciona e
+invalida o anterior, como antes). Mesma chave com outro recurso/
+validade = 422; replay reautoriza pelo papel atual no banco
+(rebaixamento nega); replay após revogação do link do cliente não
+recria link; recurso sumido = 410. OS ganhou o fencing por hash que a
+proposta já tinha (corrida entre tentativas diferentes não sobrescreve
+o token em silêncio: perdedor recebe 409). Frontend gera a chave nessas
+três rotas e avisa na tela quando o replay vem sem token. Como
+`IDEMPOTENCY_REQUIRE_KEY` já está ligado em produção, backend e
+frontend vão no mesmo PR/deploy.
+**Pronto (5):** repetição sem rotação/revogação/auditoria nova, chave
+nova rotacionando, 422 divergente, replay negado após rebaixamento,
+snapshot sem token — unidade (fake stateful de `idempotency_records`)
++ frontend (rotas) + CI do PR. Corrida real entre tentativas continua
+arbitrada pelo INSERT unique + fencing, provados nas fatias 1/3 em
+Postgres real; sem tabela nova, sem prova RLS nova a fazer.
+
 **Restante documentado (não nesta entrega, com motivo):** onboard de
 tenant e `POST /auth/register` (claim não cabe antes de o tenant
 existir por FK/RLS; unique de slug/e-mail barra duplicado com 409, sem
-replay — exige saga desenhada); reenvio de proposta/OS e link de
-cliente com token (token cru só aparece uma vez e não pode ir para
-snapshot; fencing de corrida já feito, replay por chave exige desenho
-próprio); fila offline de blobs foto/assinatura (IndexedDB, acima);
-OAuth/sync de calendário e demais transições não tocadas; alerta
-Telegram de segurança (sem tenant/contexto para ledger RLS; segue
-cooldown em memória); WhatsApp/e-mail (sem envio direto equivalente
-hoje; ledger pronto para reuso); PIX futuro com `txid` determinístico;
-registro durável completo de execução dos crons lgpd/sla (cron é
-platform-wide sem tenant: tabela nova exige desenho de RLS/isolamento
-próprio para não vazar linha de plataforma entre tenants — locks Redis
-+ dedups de domínio existentes seguem valendo); ligar
+replay — exige saga desenhada e decisão sobre o que o replay devolve
+sem vazar existência de tenant/e-mail); fila offline de blobs
+foto/assinatura (IndexedDB: quota, ordem assinatura→conclusão e teste
+em aparelho são desenho próprio); OAuth/sync de calendário (código
+OAuth é de uso único no provedor e o sync já converge por
+`unique(tenant,provider,externalId)`; replay de exchange exige provar
+a semântica do provedor); alerta Telegram de segurança (sem
+tenant/contexto para ledger RLS; segue cooldown em memória — dedup
+durável pede claim Redis com ciclo de vida próprio no interceptor
+global); WhatsApp/e-mail (sem envio direto equivalente hoje; ledger
+pronto para reuso quando o canal existir); PIX futuro com `txid`
+determinístico desde o nascimento; registro durável completo de
+execução dos crons lgpd/sla (cron é platform-wide sem tenant: tabela
+nova exige desenho de RLS/isolamento próprio para não vazar linha de
+plataforma entre tenants — locks Redis + dedups de domínio existentes
+seguem valendo); ligar
 `WEBHOOK_N8N_REQUIRE_EVENT_ID`/`WEBHOOK_CHATWOOT_REQUIRE_EVENT_ID`
 somente após prova de que o remetente sempre manda o ID
 (`IDEMPOTENCY_REQUIRE_KEY` já ligado em produção).

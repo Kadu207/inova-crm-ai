@@ -176,12 +176,20 @@ export class ServiceOrdersController {
 
   @Post(':id/send-acceptance')
   @Roles(...COMMERCIAL)
-  sendAcceptance(
+  async sendAcceptance(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload,
     @Param('id') id: string,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.serviceOrdersService.sendAcceptance(tenantId, user, id);
+    return unwrapIdempotent(
+      response,
+      await this.serviceOrdersService.sendAcceptanceIdempotent(tenantId, user, id, {
+        actorId: user.sub,
+        idempotencyKey,
+      }),
+    );
   }
 }
 

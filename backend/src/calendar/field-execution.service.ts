@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  GoneException,
   Injectable,
   NotFoundException,
   Optional,
@@ -21,6 +22,11 @@ import { JwtPayload } from '../common/constants';
 import { detectPhotoKind, MAX_PHOTO_BYTES } from '../common/photo-validation';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
+import {
+  IdempotencyAttempt,
+  IdempotencyService,
+  IdempotentResult,
+} from '../idempotency/idempotency.service';
 
 /**
  * Spec 038 etapa 1 — execução em campo do app do técnico.
@@ -103,10 +109,14 @@ const STATUS_LABEL: Record<string, string> = {
 
 @Injectable()
 export class FieldExecutionService {
+  private readonly idempotency: IdempotencyService;
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly storage?: StorageService,
-  ) {}
+    @Optional() idempotency?: IdempotencyService,
+  ) {
+    this.idempotency = idempotency ?? new IdempotencyService(prisma);
+  }
 
   /** Agenda de campo: SUPPORT só vê os próprios; gestor/admin vê a equipe. */
   async listFieldAppointments(
@@ -775,39 +785,95 @@ export class FieldExecutionService {
     user: JwtPayload,
     eventId: string,
     dto: { expiresInHours?: number },
-  ) {
+    attempt: IdempotencyAttempt = {},
+  ): Promise<{ token: string | null; expiresAt: Date; idempotencyReplayed: boolean }> {
+    return (await this.createClientLinkIdempotent(tenantId, user, eventId, dto, attempt)).result;
+  }
+
+  /**
+   * Spec 061 fatia 5 (classe C/D com chave da tentativa): retry da mesma
+   * tentativa não cria link novo nem revoga o já entregue (spec 049: um
+   * token ativo por atendimento) e o replay nunca devolve o token cru
+   * (`token: null`, `idempotencyReplayed: true`) — quem perdeu a resposta
+   * gera link novo com tentativa nova. Replay após revogação não recria
+   * o link. Claim + revogação dos anteriores + criação na mesma transação;
+   * snapshot guarda só a validade, sem segredo.
+   */
+  async createClientLinkIdempotent(
+    tenantId: string,
+    user: JwtPayload,
+    eventId: string,
+    dto: { expiresInHours?: number },
+    attempt: IdempotencyAttempt = {},
+  ): Promise<
+    IdempotentResult<{ token: string | null; expiresAt: Date; idempotencyReplayed: boolean }>
+  > {
     const hours = dto.expiresInHours ?? 72;
     if (!Number.isInteger(hours) || hours < 1 || hours > 720) {
       throw new BadRequestException('expiresInHours deve estar entre 1 e 720');
     }
-    return this.prisma.withTenant(tenantId, async (tx) => {
-      const actor = await this.resolveActor(tx, tenantId, user);
-      if (!MANAGER_ROLES.includes(actor.role)) {
-        throw new ForbiddenException('Somente gestor/admin gera o link do cliente');
-      }
-      await this.loadEvent(tx, tenantId, eventId);
-      const tenant = await tx.tenant.findFirst({ where: { id: tenantId } });
-      if (!tenant) throw new NotFoundException('Tenant não encontrado');
-      const secret = randomBytes(32).toString('base64url');
-      const expiresAt = new Date(Date.now() + hours * 60 * 60_000);
-      // Spec 049: um token ativo por atendimento — link novo revoga os
-      // anteriores ainda vivos, em vez de acumular tokens válidos.
-      await tx.fieldClientLink.updateMany({
-        where: { tenantId, calendarEventId: eventId, revokedAt: null },
-        data: { revokedAt: new Date() },
-      });
-      await tx.fieldClientLink.create({
-        data: {
-          tenantId,
-          calendarEventId: eventId,
-          tokenHash: hashToken(secret),
-          expiresAt,
-          revokedAt: null,
-          createdById: actor.id,
-        },
-      });
-      // Token em claro só nesta resposta; no banco fica apenas o hash.
-      return { token: `${tenant.slug}.${secret}`, expiresAt };
+    return this.idempotency.execute<{
+      token: string | null;
+      expiresAt: Date;
+      idempotencyReplayed: boolean;
+    }>({
+      tenantId,
+      actorType: 'user',
+      actorId: attempt.actorId ?? user.sub,
+      operationId: 'field.client-link.create',
+      key: attempt.idempotencyKey,
+      fingerprintPayload: { eventId, expiresInHours: hours },
+      execute: async (tx) => {
+        const actor = await this.resolveActor(tx, tenantId, user);
+        if (!MANAGER_ROLES.includes(actor.role)) {
+          throw new ForbiddenException('Somente gestor/admin gera o link do cliente');
+        }
+        await this.loadEvent(tx, tenantId, eventId);
+        const tenant = await tx.tenant.findFirst({ where: { id: tenantId } });
+        if (!tenant) throw new NotFoundException('Tenant não encontrado');
+        const secret = randomBytes(32).toString('base64url');
+        const expiresAt = new Date(Date.now() + hours * 60 * 60_000);
+        // Spec 049: um token ativo por atendimento — link novo revoga os
+        // anteriores ainda vivos, em vez de acumular tokens válidos.
+        await tx.fieldClientLink.updateMany({
+          where: { tenantId, calendarEventId: eventId, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
+        const link = await tx.fieldClientLink.create({
+          data: {
+            tenantId,
+            calendarEventId: eventId,
+            tokenHash: hashToken(secret),
+            expiresAt,
+            revokedAt: null,
+            createdById: actor.id,
+          },
+        });
+        return {
+          // Token em claro só nesta resposta; no banco fica apenas o hash.
+          result: { token: `${tenant.slug}.${secret}`, expiresAt, idempotencyReplayed: false },
+          status: 201,
+          resourceType: 'field-client-link',
+          resourceId: link.id,
+          snapshot: { expiresAt: expiresAt.toISOString() },
+        };
+      },
+      authorizeReplay: async (tx) => {
+        // Papel atual lido do banco: rebaixamento nega o replay.
+        const actor = await this.resolveActor(tx, tenantId, user);
+        if (!MANAGER_ROLES.includes(actor.role)) {
+          throw new ForbiddenException('Somente gestor/admin gera o link do cliente');
+        }
+      },
+      replay: async (tx, record) => {
+        const link = record.resource_id
+          ? await tx.fieldClientLink.findFirst({
+              where: { id: record.resource_id, tenantId, calendarEventId: eventId },
+            })
+          : null;
+        if (!link) throw new GoneException('Link desta tentativa não existe mais');
+        return { token: null, expiresAt: link.expiresAt, idempotencyReplayed: true };
+      },
     });
   }
 

@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  GoneException,
   Injectable,
   NotFoundException,
   Optional,
@@ -43,6 +44,7 @@ import { presentProposal, PROPOSAL_INCLUDE, ProposalWithItems } from './proposal
 import { buildProposalPdf } from '../common/document-pdf';
 import { computeProposalTotals, computeServiceOrderTotals, money } from './proposal-totals';
 import {
+  assertCurrentActorRole,
   IdempotencyAttempt,
   IdempotencyService,
   IdempotentResult,
@@ -370,67 +372,124 @@ export class ProposalsService {
    * Envia ao cliente: gera o token de aceite e devolve o token cru uma única
    * vez. Só proposta aprovada pelo diretor pode ser enviada.
    */
-  async send(tenantId: string, actor: Actor, id: string): Promise<Record<string, unknown>> {
+  async send(
+    tenantId: string,
+    actor: Actor,
+    id: string,
+    attempt: IdempotencyAttempt = {},
+  ): Promise<Record<string, unknown>> {
+    return (await this.sendIdempotent(tenantId, actor, id, attempt)).result;
+  }
+
+  /**
+   * Spec 061 fatia 5 (classe D com chave da tentativa): reenvio intencional
+   * (chave nova) gera link novo e invalida o anterior, mas retry/clique
+   * duplo da MESMA tentativa não rotaciona o token — o link já entregue
+   * continua válido e a auditoria não republica. O replay nunca devolve o
+   * token cru (só hash fica no banco; snapshot guarda só a validade, sem
+   * segredo): devolve a proposta atual com `acceptanceToken: null` e
+   * `idempotencyReplayed: true`; quem perdeu a resposta gera link novo
+   * com uma tentativa nova. Claim + rotação + auditoria na mesma transação.
+   */
+  async sendIdempotent(
+    tenantId: string,
+    actor: Actor,
+    id: string,
+    attempt: IdempotencyAttempt = {},
+  ): Promise<IdempotentResult<Record<string, unknown>>> {
     assertCommercial(actor);
-    const current = await this.getOrThrow(tenantId, id);
-    // Reenvio de proposta já enviada gera um link novo e invalida o anterior
-    // (o token cru só aparece uma vez; se o comercial perdeu, precisa reenviar).
-    if (current.status !== ProposalStatus.APPROVED && current.status !== ProposalStatus.SENT) {
-      throw new ConflictException(
-        'Proposta só pode ser enviada ao cliente depois da aprovação do diretor',
-      );
-    }
-    if (current.validUntil && current.validUntil.getTime() < Date.now()) {
-      throw new BadRequestException('Proposta vencida; ajuste a validade antes de enviar');
-    }
-    const { token, tokenHash } = generateAcceptanceToken();
-    const expiresAt = acceptanceExpiry(current.validUntil);
-    const updated = await this.prisma.withTenant(tenantId, async (tx) => {
-      // Reenvio intencional gera link novo (classe D), mas clique duplo/
-      // corrida não invalida em silêncio o token que o outro acabou de
-      // gerar: fencing pelo hash lido; quem perde recebe 409.
-      const claimed = await tx.proposal.updateMany({
-        where: {
-          id,
+    return this.idempotency.execute<Record<string, unknown>>({
+      tenantId,
+      actorType: 'user',
+      actorId: attempt.actorId ?? actor.sub,
+      operationId: 'proposal.send',
+      key: attempt.idempotencyKey,
+      fingerprintPayload: { proposalId: id },
+      execute: async (tx) => {
+        const current = await tx.proposal.findFirst({
+          where: { id, tenantId },
+          include: ITEMS_INCLUDE,
+        });
+        if (!current) throw new NotFoundException('Proposta não encontrada');
+        if (current.status !== ProposalStatus.APPROVED && current.status !== ProposalStatus.SENT) {
+          throw new ConflictException(
+            'Proposta só pode ser enviada ao cliente depois da aprovação do diretor',
+          );
+        }
+        if (current.validUntil && current.validUntil.getTime() < Date.now()) {
+          throw new BadRequestException('Proposta vencida; ajuste a validade antes de enviar');
+        }
+        const { token, tokenHash } = generateAcceptanceToken();
+        const expiresAt = acceptanceExpiry(current.validUntil);
+        // Fencing pelo hash lido na transação: corrida com outra tentativa
+        // (chave diferente) não invalida em silêncio o token recém-gerado.
+        const claimed = await tx.proposal.updateMany({
+          where: {
+            id,
+            tenantId,
+            status: current.status,
+            acceptanceTokenHash: current.acceptanceTokenHash,
+          },
+          data: {
+            status: ProposalStatus.SENT,
+            sentAt: new Date(),
+            acceptanceTokenHash: tokenHash,
+            acceptanceTokenExpiresAt: expiresAt,
+            updatedById: actor.sub,
+          },
+        });
+        if (claimed.count === 0) {
+          throw new ConflictException(
+            'Proposta foi enviada por outra tentativa; confira o link atual',
+          );
+        }
+        const proposal = await tx.proposal.findFirstOrThrow({
+          where: { id, tenantId },
+          include: ITEMS_INCLUDE,
+        });
+        await auditDocumentEvent(
+          tx,
           tenantId,
-          status: current.status,
-          acceptanceTokenHash: current.acceptanceTokenHash,
-        },
-        data: {
-          status: ProposalStatus.SENT,
-          sentAt: new Date(),
-          acceptanceTokenHash: tokenHash,
-          acceptanceTokenExpiresAt: expiresAt,
-          updatedById: actor.sub,
-        },
-      });
-      if (claimed.count === 0) {
-        throw new ConflictException(
-          'Proposta foi enviada por outra tentativa; confira o link atual',
+          actor.sub,
+          'Proposal',
+          id,
+          current.status === ProposalStatus.SENT ? 'resent_to_client' : 'sent_to_client',
+          { acceptanceTokenExpiresAt: expiresAt.toISOString() },
         );
-      }
-      const proposal = await tx.proposal.findFirstOrThrow({
-        where: { id, tenantId },
-        include: ITEMS_INCLUDE,
-      });
-      await auditDocumentEvent(
-        tx,
-        tenantId,
-        actor.sub,
-        'Proposal',
-        id,
-        current.status === ProposalStatus.SENT ? 'resent_to_client' : 'sent_to_client',
-        {
-          acceptanceTokenExpiresAt: expiresAt.toISOString(),
-        },
-      );
-      return proposal;
+        return {
+          result: {
+            ...presentProposal(proposal, actor),
+            acceptanceToken: token,
+            acceptanceTokenExpiresAt: expiresAt,
+            idempotencyReplayed: false,
+          },
+          status: 201,
+          resourceType: 'proposal',
+          resourceId: id,
+          snapshot: { acceptanceTokenExpiresAt: expiresAt.toISOString() },
+        };
+      },
+      authorizeReplay: async (tx) => {
+        await assertCurrentActorRole(tx, tenantId, actor.sub, [
+          UserRole.ADMIN,
+          UserRole.MANAGER,
+          UserRole.SALES,
+        ]);
+      },
+      replay: async (tx) => {
+        const proposal = await tx.proposal.findFirst({
+          where: { id, tenantId },
+          include: ITEMS_INCLUDE,
+        });
+        if (!proposal) throw new GoneException('Proposta desta tentativa não existe mais');
+        return {
+          ...presentProposal(proposal, actor),
+          acceptanceToken: null,
+          acceptanceTokenExpiresAt: proposal.acceptanceTokenExpiresAt,
+          idempotencyReplayed: true,
+        };
+      },
     });
-    return {
-      ...presentProposal(updated, actor),
-      acceptanceToken: token,
-      acceptanceTokenExpiresAt: expiresAt,
-    };
   }
 
   /**

@@ -291,6 +291,12 @@ export function ServiceOrderDetailClient() {
       return;
     }
     applyOrder(result.data);
+    if (result.data.idempotencyReplayed) {
+      setError(
+        'Esta tentativa já tinha gerado o link de aceite (ele continua válido). Se não copiou, clique em enviar novamente para gerar um link novo.',
+      );
+      return;
+    }
     if (result.data.acceptanceToken && session) {
       setAcceptanceLink(
         buildAcceptanceLink(

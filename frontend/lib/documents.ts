@@ -140,7 +140,8 @@ export type Proposal = ClientAddress & {
   approvedBy?: { id: string; name: string } | null;
   serviceOrder?: { id: string; number: string | null; status: string } | null;
   tenantName?: string;
-  acceptanceToken?: string;
+  acceptanceToken?: string | null;
+  idempotencyReplayed?: boolean;
 };
 
 export type ServiceOrderItem = {
@@ -225,7 +226,8 @@ export type ServiceOrder = ClientAddress & {
   assignedTo?: { id: string; name: string; role: string } | null;
   proposal?: { id: string; number: string | null; status: string } | null;
   tenantName?: string;
-  acceptanceToken?: string;
+  acceptanceToken?: string | null;
+  idempotencyReplayed?: boolean;
 };
 
 export const PROPOSAL_STATUS_LABEL: Record<string, string> = {

@@ -166,6 +166,14 @@ export function ProposalDetailClient() {
 
   async function sendToClient() {
     const sent = await action(`/proposals/${id}/send`);
+    if (sent?.idempotencyReplayed) {
+      // Retry da mesma tentativa: o link já gerado segue válido e o token
+      // cru não é devolvido de novo. Novo clique gera link novo.
+      setError(
+        'Esta tentativa já tinha gerado o link (ele continua válido). Se não copiou, clique em enviar novamente para gerar um link novo.',
+      );
+      return;
+    }
     if (sent?.acceptanceToken && session) {
       setAcceptanceLink(
         buildAcceptanceLink(
