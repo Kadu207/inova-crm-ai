@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Build context: ai-services/ (spec 052: runtime pinado, usuario nao-root)
 
-FROM python:3.11-slim
+FROM python:3.15-slim
 
 WORKDIR /app
 
