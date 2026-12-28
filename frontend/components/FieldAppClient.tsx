@@ -112,6 +112,16 @@ export function FieldAppClient() {
     layout === 'A'
       ? 'inline-flex min-h-11 items-center justify-center rounded-md border border-black/25 bg-transparent px-4 py-2.5 text-sm font-medium text-[#1b1b1d] transition-colors hover:border-[#fb640a] hover:text-[#c24e00] sm:min-h-0 sm:py-2'
       : 'btn-ghost';
+  // Spec 070: sem color-scheme, a lista nativa do select abre branca no
+  // Chrome/Windows e as option herdam o texto claro do tema grafite
+  // (nomes quase invisíveis no layout B). Fundo/texto/color-scheme
+  // explícitos por layout, no select e nas option.
+  const technicianSelectClass =
+    layout === 'A'
+      ? 'w-full rounded-lg border border-black/25 bg-white p-3 text-sm text-[#1b1b1d] [color-scheme:light]'
+      : 'w-full rounded-lg border border-line bg-[#232326] p-3 text-sm text-[#f4f1ec] [color-scheme:dark]';
+  const technicianOptionClass =
+    layout === 'A' ? 'bg-white text-[#1b1b1d]' : 'bg-[#232326] text-[#f4f1ec]';
   const [appointments, setAppointments] = useState<FieldAppointment[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<ExecutionDetail | null>(null);
@@ -575,12 +585,14 @@ export function FieldAppClient() {
       <select
         value={reminderTechId}
         onChange={(event) => pickReminderTech(event.target.value)}
-        className="w-full rounded-lg border border-line bg-transparent p-3 text-sm"
+        className={technicianSelectClass}
         aria-label="Técnico do lembrete"
       >
-        <option value="">Selecione o técnico…</option>
+        <option value="" className={technicianOptionClass}>
+          Selecione o técnico…
+        </option>
         {technicians.map((tech) => (
-          <option key={tech.id} value={tech.id}>
+          <option key={tech.id} value={tech.id} className={technicianOptionClass}>
             {tech.name}
           </option>
         ))}
