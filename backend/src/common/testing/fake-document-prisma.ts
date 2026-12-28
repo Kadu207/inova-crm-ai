@@ -6,6 +6,11 @@
  * O isolamento real entre tenants é provado pelo teste de integração RLS.
  */
 
+import {
+  FakeIdempotencyRecord,
+  fakeIdempotencyRaw,
+} from './fake-idempotency-records';
+
 type Row = Record<string, unknown> & { id: string };
 
 let counter = 0;
@@ -98,6 +103,7 @@ export class FakeDocumentPrisma {
   serviceOrderEntries: Row[] = [];
   documentSequences: Row[] = [];
   auditLogs: Row[] = [];
+  idempotencyRecords: FakeIdempotencyRecord[] = [];
 
   private delegate(rows: Row[], prefix: string, attach?: (row: Row) => Row) {
     const present = (row: Row) => (attach ? attach({ ...row }) : { ...row });
@@ -298,9 +304,12 @@ export class FakeDocumentPrisma {
     },
   };
 
-  // Lock de linha (SELECT ... FOR UPDATE): no fake é no-op; a serialização
-  // real é provada no teste de integração com Postgres.
-  $queryRaw = async (): Promise<unknown[]> => [];
+  // idempotency_records stateful (spec 061): claim/replay sem Postgres.
+  // Lock de linha (SELECT ... FOR UPDATE) é no-op; a serialização real é
+  // provada no teste de integração com Postgres.
+  private readonly idempotencyRaw = fakeIdempotencyRaw(this.idempotencyRecords);
+  $queryRaw = this.idempotencyRaw.$queryRaw;
+  $executeRaw = this.idempotencyRaw.$executeRaw;
 
   withTenant = async <T>(_tenantId: string, fn: (tx: unknown) => Promise<T>): Promise<T> =>
     fn(this);

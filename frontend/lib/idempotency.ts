@@ -16,10 +16,10 @@
  */
 
 /**
- * Rotas POST que aceitam a chave no backend (fatias 1 e 2b/3 da spec
- * 061). Só criações classe C/D ligadas no backend entram aqui; reenvio
- * com token (proposta/OS) fica fora até o desenho da fatia 3b, porque o
- * replay não pode devolver o token cru.
+ * Rotas POST que aceitam a chave no backend (spec 061). Só operações
+ * ligadas no backend entram aqui. Reenvio com token (fatia 5) leva a
+ * chave: o replay não devolve o token cru, mas também não rotaciona o
+ * link já entregue — a tela avisa e um novo clique gera link novo.
  */
 const IDEMPOTENT_ATTEMPT_ROUTES: RegExp[] = [
   /^\/invoices\/[^/]+\/(payments|pay|reopen|charge)$/,
@@ -38,6 +38,10 @@ const IDEMPOTENT_ATTEMPT_ROUTES: RegExp[] = [
   /^\/service-orders\/[^/]+\/(entries|photos)$/,
   // Fatia 3b: assist-async deduplica no outbox pela chave da tentativa.
   /^\/ai\/conversations\/[^/]+\/assist-async$/,
+  // Fatia 5: reenvio com token de proposta/OS e link do cliente.
+  /^\/proposals\/[^/]+\/send$/,
+  /^\/service-orders\/[^/]+\/send-acceptance$/,
+  /^\/calendar\/events\/[^/]+\/field\/client-link$/,
 ];
 
 export function isIdempotentAttemptRoute(method: string, path: string): boolean {

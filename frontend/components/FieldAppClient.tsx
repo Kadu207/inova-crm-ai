@@ -520,12 +520,24 @@ export function FieldAppClient() {
 
   async function generateClientLink() {
     if (!detail) return;
-    const result = await apiFetch<{ token: string; expiresAt: string }>(
-      `/calendar/events/${detail.event.id}/field/client-link`,
-      { method: 'POST', body: {} },
-    );
+    const result = await apiFetch<{
+      token: string | null;
+      expiresAt: string;
+      idempotencyReplayed?: boolean;
+    }>(`/calendar/events/${detail.event.id}/field/client-link`, {
+      method: 'POST',
+      body: {},
+    });
     if (!result.ok) {
       setError(result.error.message);
+      return;
+    }
+    if (!result.data.token) {
+      // Retry da mesma tentativa: link já gerado segue válido, token cru
+      // não volta. Novo clique gera link novo (e revoga o anterior).
+      setNotice(
+        'Esta tentativa já tinha gerado o link do cliente (ele continua válido). Se não copiou, gere novamente para criar um link novo.',
+      );
       return;
     }
     setClientLink(`${window.location.origin}/acompanhar#${result.data.token}`);

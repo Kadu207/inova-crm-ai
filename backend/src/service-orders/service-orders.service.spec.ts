@@ -331,3 +331,66 @@ describe('OS — endereço do cliente (BuscaCEP)', () => {
     ).rejects.toThrow(BadRequestException);
   });
 });
+
+describe('OS — aceite com token idempotente (spec 061 fatia 5)', () => {
+  const KEY = '11111111-2222-4333-8444-555555555555';
+  const KEY2 = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+
+  async function completedOrder(orders: ServiceOrdersService) {
+    const order = await manualOrder(orders);
+    await orders.updateExecution(TENANT, tecnico, order.id as string, {
+      status: ServiceOrderStatus.IN_PROGRESS,
+    });
+    await orders.updateExecution(TENANT, tecnico, order.id as string, {
+      status: ServiceOrderStatus.COMPLETED,
+      checklist: { garantiaExplicada: true, clienteOrientado: true },
+    });
+    return order.id as string;
+  }
+
+  it('retry com a mesma chave não rotaciona o token; replay sem token cru e sem nova auditoria', async () => {
+    const { prisma, orders } = makeServices();
+    const id = await completedOrder(orders);
+    const attempt = { actorId: gestor.sub, idempotencyKey: KEY };
+    const first = await orders.sendAcceptance(TENANT, gestor, id, attempt);
+    expect(first.acceptanceToken).toBeTruthy();
+    expect(first.idempotencyReplayed).toBe(false);
+
+    const replay = await orders.sendAcceptance(TENANT, gestor, id, attempt);
+    expect(replay.idempotencyReplayed).toBe(true);
+    expect(replay.acceptanceToken).toBeNull();
+    const view = await orders.publicView('inova', first.acceptanceToken as string);
+    expect(view.status).toBe(ServiceOrderStatus.COMPLETED);
+    const audits = prisma.auditLogs.filter(
+      (log) => (log.metadata as Record<string, unknown>)?.event === 'acceptance_sent',
+    );
+    expect(audits).toHaveLength(1);
+    expect(JSON.stringify(prisma.idempotencyRecords)).not.toContain(
+      first.acceptanceToken as string,
+    );
+  });
+
+  it('chave nova rotaciona; mesma chave em outra OS é 422; replay após rebaixamento é negado', async () => {
+    const { prisma, orders } = makeServices();
+    const id = await completedOrder(orders);
+    const otherId = await completedOrder(orders);
+    const attempt = { actorId: gestor.sub, idempotencyKey: KEY };
+    const first = await orders.sendAcceptance(TENANT, gestor, id, attempt);
+    await expect(orders.sendAcceptance(TENANT, gestor, otherId, attempt)).rejects.toMatchObject({
+      status: 422,
+    });
+    const second = await orders.sendAcceptance(TENANT, gestor, id, {
+      actorId: gestor.sub,
+      idempotencyKey: KEY2,
+    });
+    expect(second.acceptanceToken).not.toBe(first.acceptanceToken);
+    await expect(orders.publicView('inova', first.acceptanceToken as string)).rejects.toThrow(
+      NotFoundException,
+    );
+    const user = prisma.users.find((u) => u.id === gestor.sub);
+    if (user) user.role = UserRole.SUPPORT;
+    await expect(orders.sendAcceptance(TENANT, gestor, id, attempt)).rejects.toThrow(
+      ForbiddenException,
+    );
+  });
+});

@@ -57,6 +57,10 @@ describe('rotas das fatias 1 e 2b/3 (spec 061)', () => {
     '/service-orders/abc/entries',
     '/service-orders/abc/photos',
     '/ai/conversations/abc/assist-async',
+    // Fatia 5: reenvio com token (replay sem token cru).
+    '/proposals/abc/send',
+    '/service-orders/abc/send-acceptance',
+    '/calendar/events/abc/field/client-link',
   ])('POST %s leva Idempotency-Key', (path) => {
     expect(isIdempotentAttemptRoute('POST', path)).toBe(true);
   });
@@ -67,9 +71,6 @@ describe('rotas das fatias 1 e 2b/3 (spec 061)', () => {
     ['POST', '/invoices/abc/charge/extra'],
     ['POST', '/calendar/events/abc/field/transition'],
     ['POST', '/auth/login'],
-    // Reenvio com token: replay não devolve token cru (fatia 3b).
-    ['POST', '/proposals/abc/send'],
-    ['POST', '/service-orders/abc/send-acceptance'],
     ['POST', '/leads/abc/convert'],
   ])('%s %s não leva chave (fora das fatias ligadas)', (method, path) => {
     expect(isIdempotentAttemptRoute(method, path)).toBe(false);

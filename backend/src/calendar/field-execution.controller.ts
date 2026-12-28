@@ -34,6 +34,7 @@ import {
   MAX_SIGNATURE_BYTES,
 } from './field-execution.service';
 import { MAX_PHOTO_BYTES } from '../common/photo-validation';
+import { IdempotencyKey, unwrapIdempotent } from '../idempotency/idempotency-key.decorator';
 
 /**
  * Spec 038 etapa 1 — rotas de campo do app do técnico.
@@ -196,13 +197,21 @@ export class FieldExecutionController {
   @ApiOperation({
     summary: 'Gestor gera link seguro de acompanhamento do cliente (uso único de leitura)',
   })
-  createClientLink(
+  async createClientLink(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload,
     @Param('id') id: string,
     @Body() dto: CreateClientLinkDto,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.field.createClientLink(tenantId, user, id, dto);
+    return unwrapIdempotent(
+      response,
+      await this.field.createClientLinkIdempotent(tenantId, user, id, dto, {
+        actorId: user.sub,
+        idempotencyKey,
+      }),
+    );
   }
 
   @Delete('events/:id/field/client-link')
