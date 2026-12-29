@@ -16,13 +16,27 @@ describe('AiAgentsService (Spec 039)', () => {
     conversation: { count: jest.fn() },
     proposal: { count: jest.fn() },
   };
-  const events = { publish: jest.fn() };
+  const events = {
+    publish: jest.fn(),
+    publishInTx: jest.fn().mockResolvedValue({ eventId: 'ev-1', duplicate: false }),
+    dispatchAfterCommit: jest.fn().mockResolvedValue(undefined),
+  };
+  // Spec 061 fatia 3: run/decide na transação do núcleo (fake = tx).
+  (prisma as Record<string, unknown>).withTenant = jest.fn(
+    (_t: string, fn: (tx: unknown) => Promise<unknown>) => fn(prisma),
+  );
+  (prisma as Record<string, unknown>).$queryRaw = jest.fn().mockResolvedValue([{ id: 'claim-1' }]);
+  (prisma as Record<string, unknown>).$executeRaw = jest.fn().mockResolvedValue(1);
   let service: AiAgentsService;
 
   beforeEach(() => {
     jest.clearAllMocks();
     prisma.aiSuggestion.create.mockImplementation(({ data }: never) =>
-      Promise.resolve({ id: 'run-1', createdAt: new Date(), ...(data as object) }),
+      Promise.resolve({
+        id: 'run-1',
+        createdAt: new Date(),
+        ...(data as object),
+      }),
     );
     prisma.auditLog.create.mockResolvedValue({});
     events.publish.mockResolvedValue(undefined);
@@ -38,7 +52,10 @@ describe('AiAgentsService (Spec 039)', () => {
     expect(run.content).toContain('orçamento');
     expect(prisma.aiSuggestion.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ tenantId: tenantA, kind: 'agent:atendimento' }),
+        data: expect.objectContaining({
+          tenantId: tenantA,
+          kind: 'agent:atendimento',
+        }),
       }),
     );
   });
@@ -53,11 +70,15 @@ describe('AiAgentsService (Spec 039)', () => {
 
   it('VIEWER e papel fora da matriz são barrados no backend', async () => {
     await expect(
-      service.run(tenantA, UserRole.VIEWER, 'u', 'atendimento', { context: 'oi' }),
+      service.run(tenantA, UserRole.VIEWER, 'u', 'atendimento', {
+        context: 'oi',
+      }),
     ).rejects.toBeInstanceOf(ForbiddenException);
     // Spec 048: técnico (SUPPORT) não acessa agentes de IA.
     await expect(
-      service.run(tenantA, UserRole.SUPPORT, 'u', 'atendimento', { context: 'oi' }),
+      service.run(tenantA, UserRole.SUPPORT, 'u', 'atendimento', {
+        context: 'oi',
+      }),
     ).rejects.toBeInstanceOf(ForbiddenException);
     await expect(
       service.run(tenantA, UserRole.SUPPORT, 'u', 'tecnico', { context: 'oi' }),
@@ -81,10 +102,14 @@ describe('AiAgentsService (Spec 039)', () => {
     prisma.lead.count.mockResolvedValue(3);
     prisma.conversation.count.mockResolvedValue(2);
     prisma.proposal.count.mockResolvedValue(1);
-    const run = await service.run(tenantA, UserRole.MANAGER, 'u', 'gestor', { context: 'dia' });
+    const run = await service.run(tenantA, UserRole.MANAGER, 'u', 'gestor', {
+      context: 'dia',
+    });
     expect(run.content).toContain('3');
     expect(prisma.lead.count).toHaveBeenCalledWith(
-      expect.objectContaining({ where: expect.objectContaining({ tenantId: tenantA }) }),
+      expect.objectContaining({
+        where: expect.objectContaining({ tenantId: tenantA }),
+      }),
     );
   });
 
@@ -94,7 +119,11 @@ describe('AiAgentsService (Spec 039)', () => {
       tenantId: tenantA,
       kind: 'agent:atendimento',
       content: 'rascunho',
-      metadata: { agentId: 'atendimento', action: 'draft_reply', status: 'pending_approval' },
+      metadata: {
+        agentId: 'atendimento',
+        action: 'draft_reply',
+        status: 'pending_approval',
+      },
     });
     prisma.aiSuggestion.update.mockImplementation(({ data }: never) =>
       Promise.resolve({
@@ -107,7 +136,9 @@ describe('AiAgentsService (Spec 039)', () => {
     const decided = await service.decide(tenantA, UserRole.MANAGER, 'boss', 'run-1', 'approve');
     expect(decided.status).toBe('approved_for_human_execution');
     expect(prisma.aiSuggestion.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: expect.objectContaining({ tenantId: tenantA }) }),
+      expect.objectContaining({
+        where: expect.objectContaining({ tenantId: tenantA }),
+      }),
     );
 
     prisma.aiSuggestion.findFirst.mockResolvedValue({

@@ -6,7 +6,9 @@ import { FormEvent, useCallback, useEffect, useState } from 'react';
 import {
   AcceptanceLinkBox,
   ClientAddressFields,
+  ClientDataFields,
   Field,
+  PaymentFields,
   ItemsEditor,
   itemDraftsToPayload,
   type ItemDraft,
@@ -20,10 +22,18 @@ import { getSession } from '@/lib/auth';
 import {
   acceptanceMessage,
   buildAcceptanceLink,
+  CLIENT_FIELD_LABEL,
   clientAddressDraft,
   clientAddressPayload,
+  clientDataDraft,
+  clientDataPayload,
   clientLabel,
   emptyClientAddress,
+  emptyClientData,
+  emptyPayment,
+  paymentDraft,
+  paymentPayload,
+  paymentSummary,
   formatClientAddress,
   formatBrl,
   formatDate,
@@ -64,7 +74,10 @@ export function ProposalDetailClient() {
   const [outOfScope, setOutOfScope] = useState('');
   const [scheduleSummary, setScheduleSummary] = useState('');
   const [warrantyTerms, setWarrantyTerms] = useState('');
+  const [clientData, setClientData] = useState(emptyClientData());
   const [clientAddress, setClientAddress] = useState(emptyClientAddress());
+  const [payment, setPayment] = useState(emptyPayment());
+  const [editingClient, setEditingClient] = useState(false);
   const [discount, setDiscount] = useState('0');
   const [draftItems, setDraftItems] = useState<ItemDraft[]>([]);
 
@@ -72,6 +85,7 @@ export function ProposalDetailClient() {
   const role = session?.role ?? '';
   const isDirector = role === 'ADMIN' || role === 'SUPER_ADMIN';
   const isCommercial = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'SALES'].includes(role);
+  const canEditFee = ['SUPER_ADMIN', 'ADMIN', 'MANAGER'].includes(role);
 
   const load = useCallback(async () => {
     const result = await apiFetch<Proposal>(`/proposals/${id}`);
@@ -107,7 +121,9 @@ export function ProposalDetailClient() {
     setOutOfScope(proposal.outOfScope ?? '');
     setScheduleSummary(proposal.scheduleSummary ?? '');
     setWarrantyTerms(proposal.warrantyTerms ?? '');
+    setClientData(clientDataDraft(proposal));
     setClientAddress(clientAddressDraft(proposal));
+    setPayment(paymentDraft(proposal));
     setDiscount(String(money(proposal.discountValue)));
     setDraftItems(
       proposal.items.map((item) => ({
@@ -150,7 +166,9 @@ export function ProposalDetailClient() {
         outOfScope: outOfScope.trim() || undefined,
         scheduleSummary: scheduleSummary.trim() || undefined,
         warrantyTerms: warrantyTerms.trim() || undefined,
+        ...clientDataPayload(clientData),
         ...clientAddressPayload(clientAddress),
+        ...paymentPayload(payment, canEditFee),
         discountValue: Number(discount.replace(',', '.')) || 0,
         items: itemDraftsToPayload(draftItems),
       },
@@ -164,8 +182,47 @@ export function ProposalDetailClient() {
     setEditing(false);
   }
 
+  function startEditingClient() {
+    if (!proposal) return;
+    setClientData(clientDataDraft(proposal));
+    setClientAddress(clientAddressDraft(proposal));
+    setPayment(paymentDraft(proposal));
+    setEditingClient(true);
+  }
+
+  /** APPROVED: diretor completa só o bloco do cliente (valores congelados). */
+  async function saveClient(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    const result = await apiFetch<Proposal>(`/proposals/${id}`, {
+      method: 'PATCH',
+      body: {
+        ...clientDataPayload(clientData),
+        ...clientAddressPayload(clientAddress),
+        ...(proposal && (proposal.paymentOptions?.length ?? 0) < 2
+          ? paymentPayload(payment, canEditFee)
+          : {}),
+      },
+    });
+    setBusy(false);
+    if (!result.ok) {
+      setError(result.error.message);
+      return;
+    }
+    setProposal(result.data);
+    setEditingClient(false);
+  }
+
   async function sendToClient() {
     const sent = await action(`/proposals/${id}/send`);
+    if (sent?.idempotencyReplayed) {
+      // Retry da mesma tentativa: o link já gerado segue válido e o token
+      // cru não é devolvido de novo. Novo clique gera link novo.
+      setError(
+        'Esta tentativa já tinha gerado o link (ele continua válido). Se não copiou, clique em enviar novamente para gerar um link novo.',
+      );
+      return;
+    }
     if (sent?.acceptanceToken && session) {
       setAcceptanceLink(
         buildAcceptanceLink(
@@ -287,6 +344,16 @@ export function ProposalDetailClient() {
         ) : null}
       </div>
 
+      {proposal.missingClientFields && proposal.missingClientFields.length > 0 ? (
+        <p className="mb-4 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-bone">
+          Dados do cliente incompletos — falta informar:{' '}
+          {proposal.missingClientFields
+            .map((field) => CLIENT_FIELD_LABEL[field] ?? field)
+            .join(', ')}
+          . Sem completar, a proposta não vai para aprovação nem para o cliente.
+        </p>
+      ) : null}
+
       <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div className="card-panel">
           <p className="text-xs uppercase tracking-wide text-faint">Investimento total</p>
@@ -328,10 +395,19 @@ export function ProposalDetailClient() {
           <p className="text-xs uppercase tracking-wide text-faint">Cliente</p>
           <p className="mt-1 text-base font-medium text-bone">{clientLabel(proposal)}</p>
           <p className="mt-1 text-xs text-smoke">
-            {[proposal.contact?.name, proposal.contact?.phone, proposal.contact?.email]
+            {[
+              proposal.clientDocument,
+              proposal.clientContactName ?? proposal.contact?.name,
+              proposal.clientPhone ?? proposal.contact?.phone,
+              proposal.clientWhatsapp,
+              proposal.clientEmail ?? proposal.contact?.email,
+            ]
               .filter(Boolean)
-              .join(' · ') || 'Sem contato vinculado'}
+              .join(' · ') || 'Dados do cliente não informados'}
           </p>
+          {paymentSummary(proposal) ? (
+            <p className="mt-1 text-xs text-smoke">{paymentSummary(proposal)}</p>
+          ) : null}
           {formatClientAddress(proposal) ? (
             <p className="mt-1 text-xs text-smoke">{formatClientAddress(proposal)}</p>
           ) : null}
@@ -351,8 +427,8 @@ export function ProposalDetailClient() {
           <AcceptanceLinkBox
             link={acceptanceLink}
             message={acceptanceMessage('proposta', proposal.number, acceptanceLink)}
-            phone={proposal.contact?.phone}
-            email={proposal.contact?.email}
+            phone={proposal.clientWhatsapp ?? proposal.clientPhone ?? proposal.contact?.phone}
+            email={proposal.clientEmail ?? proposal.contact?.email}
             subject={`Proposta ${proposal.number ?? ''} — Inova TI`}
             expiresAt={proposal.acceptanceTokenExpiresAt}
           />
@@ -434,14 +510,42 @@ export function ProposalDetailClient() {
           </p>
         ) : null}
         {proposal.status === 'APPROVED' && isCommercial ? (
-          <button
-            type="button"
-            className="btn-primary"
-            disabled={busy}
-            onClick={() => void sendToClient()}
-          >
-            Gerar link e enviar ao cliente
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={busy}
+              onClick={() => void sendToClient()}
+            >
+              Gerar link e enviar ao cliente
+            </button>
+            {isDirector ? (
+              <>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  disabled={busy}
+                  onClick={editingClient ? () => setEditingClient(false) : startEditingClient}
+                >
+                  {editingClient ? 'Cancelar' : 'Editar dados do cliente'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  disabled={busy}
+                  onClick={() => void action(`/proposals/${id}/return`, {})}
+                >
+                  Devolver para rascunho (editar valores)
+                </button>
+              </>
+            ) : null}
+          </div>
+        ) : null}
+        {proposal.status === 'APPROVED' && isDirector ? (
+          <p className="text-xs text-smoke">
+            Diretor: em proposta aprovada só os dados do cliente podem ser completados; valores e
+            condições estão congelados. Para mudar valores, devolva para rascunho e reaprove.
+          </p>
         ) : null}
         {proposal.status === 'SENT' && isCommercial ? (
           <div className="space-y-2">
@@ -507,6 +611,24 @@ export function ProposalDetailClient() {
           </p>
         )}
       </div>
+
+      {editingClient ? (
+        <form className="card-panel mb-4 space-y-4" onSubmit={(e) => void saveClient(e)}>
+          <h2 className="font-display text-lg text-bone">Dados do cliente (proposta aprovada)</h2>
+          <ClientDataFields value={clientData} onChange={setClientData} />
+          <ClientAddressFields value={clientAddress} onChange={setClientAddress} />
+          {!proposal.paymentMethod ? (
+            <PaymentFields value={payment} onChange={setPayment} canEditFee={canEditFee} />
+          ) : (
+            <p className="text-xs text-smoke">
+              Pagamento já definido: {paymentSummary(proposal) ?? '—'}
+            </p>
+          )}
+          <button type="submit" className="btn-primary" disabled={busy}>
+            {busy ? 'Salvando…' : 'Salvar dados do cliente'}
+          </button>
+        </form>
+      ) : null}
 
       {editing ? (
         <form className="card-panel mb-4 space-y-4" onSubmit={(e) => void save(e)}>
@@ -587,7 +709,19 @@ export function ProposalDetailClient() {
               />
             </Field>
           </div>
+          <ClientDataFields value={clientData} onChange={setClientData} />
           <ClientAddressFields value={clientAddress} onChange={setClientAddress} />
+          <PaymentFields value={payment} onChange={setPayment} canEditFee={canEditFee} />
+          {proposal.paymentSimulation?.companyNet ? (
+            <p className="text-xs text-smoke">
+              Simulação do backend: total do cliente{' '}
+              {formatBrl(proposal.paymentSimulation.customerTotal)} · líquido da empresa{' '}
+              {formatBrl(proposal.paymentSimulation.companyNet)}
+              {proposal.paymentSimulation.feeValue
+                ? ` · taxa ${formatBrl(proposal.paymentSimulation.feeValue)}`
+                : ''}
+            </p>
+          ) : null}
           <ItemsEditor items={draftItems} onChange={setDraftItems} kinds={KINDS} showCost />
           <button type="submit" className="btn-primary" disabled={busy}>
             {busy ? 'Salvando…' : 'Salvar rascunho'}

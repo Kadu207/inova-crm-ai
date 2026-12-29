@@ -5,6 +5,10 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { FieldExecutionService } from './field-execution.service';
+import {
+  FakeIdempotencyRecord,
+  fakeIdempotencyRaw,
+} from '../common/testing/fake-idempotency-records';
 
 /**
  * Spec 038 etapa 1 — matriz de acesso negado (§11) e regras de campo,
@@ -129,7 +133,11 @@ function setup() {
     fieldSyncOperation: delegate([], 'sync'),
     fieldClientLink: delegate([], 'link'),
     auditLog: delegate([], 'audit'),
+    idempotencyRecords: [] as FakeIdempotencyRecord[],
+    ...fakeIdempotencyRaw([]),
   };
+  // O raw precisa enxergar o mesmo array exposto no tx.
+  Object.assign(tx, fakeIdempotencyRaw(tx.idempotencyRecords));
   const prisma = {
     withTenant: jest.fn((_tenantId: string, fn: (t: typeof tx) => Promise<unknown>) => fn(tx)),
     tenant: tx.tenant,
@@ -333,14 +341,14 @@ describe('FieldExecutionService — link do cliente', () => {
     });
     expect(created.token).toMatch(/^inova\./);
     // só o hash fica gravado
-    expect(JSON.stringify(tx.fieldClientLink.rows)).not.toContain(created.token.split('.')[1]);
-    const view = await service.publicClientView(created.token);
+    expect(JSON.stringify(tx.fieldClientLink.rows)).not.toContain((created.token as string).split('.')[1]);
+    const view = await service.publicClientView(created.token as string);
     expect(view.status).toBe('CONFIRMED');
     expect(view.technicianName).toBe('Carlos');
     expect(view).not.toHaveProperty('notes');
 
     await service.revokeClientLinks(TENANT, actor('manager-1', 'MANAGER'), 'ev-1');
-    await expect(service.publicClientView(created.token)).rejects.toThrow(NotFoundException);
+    await expect(service.publicClientView(created.token as string)).rejects.toThrow(NotFoundException);
     await expect(service.publicClientView('inova.token-invalido')).rejects.toThrow(
       NotFoundException,
     );
@@ -348,7 +356,7 @@ describe('FieldExecutionService — link do cliente', () => {
 
     const expiring = await service.createClientLink(TENANT, actor('admin-1', 'ADMIN'), 'ev-1', {});
     (tx.fieldClientLink.rows.at(-1) as Row).expiresAt = new Date(Date.now() - 1000);
-    await expect(service.publicClientView(expiring.token)).rejects.toThrow(NotFoundException);
+    await expect(service.publicClientView(expiring.token as string)).rejects.toThrow(NotFoundException);
   });
 
   it('SUPPORT não cria link do cliente; gestor cria', async () => {
@@ -368,14 +376,105 @@ describe('FieldExecutionService — um link de acompanhamento ativo (spec 049)',
       'ev-1',
       {},
     );
-    expect((await service.publicClientView(first.token)).status).toBe('CONFIRMED');
+    expect((await service.publicClientView(first.token as string)).status).toBe('CONFIRMED');
     const second = await service.createClientLink(
       TENANT,
       actor('manager-1', 'MANAGER'),
       'ev-1',
       {},
     );
-    await expect(service.publicClientView(first.token)).rejects.toThrow(NotFoundException);
-    expect((await service.publicClientView(second.token)).status).toBe('CONFIRMED');
+    await expect(service.publicClientView(first.token as string)).rejects.toThrow(NotFoundException);
+    expect((await service.publicClientView(second.token as string)).status).toBe('CONFIRMED');
+  });
+});
+
+describe('FieldExecutionService — link do cliente idempotente (spec 061 fatia 5)', () => {
+  const KEY = '11111111-2222-4333-8444-555555555555';
+  const KEY2 = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+
+  it('retry com a mesma chave não cria nem revoga link; replay sem token cru', async () => {
+    const { service, actor, tx } = setup();
+    const attempt = { actorId: 'manager-1', idempotencyKey: KEY };
+    const first = await service.createClientLink(
+      TENANT,
+      actor('manager-1', 'MANAGER'),
+      'ev-1',
+      { expiresInHours: 48 },
+      attempt,
+    );
+    expect(first.token).toMatch(/^inova\./);
+    expect(first.idempotencyReplayed).toBe(false);
+
+    const replay = await service.createClientLink(
+      TENANT,
+      actor('manager-1', 'MANAGER'),
+      'ev-1',
+      { expiresInHours: 48 },
+      attempt,
+    );
+    expect(replay.idempotencyReplayed).toBe(true);
+    expect(replay.token).toBeNull();
+    expect(tx.fieldClientLink.rows).toHaveLength(1);
+    // Link da primeira tentativa segue válido.
+    expect((await service.publicClientView(first.token as string)).status).toBe('CONFIRMED');
+    expect(JSON.stringify(tx.idempotencyRecords)).not.toContain(
+      (first.token as string).split('.')[1],
+    );
+  });
+
+  it('chave nova gera link novo e revoga o anterior; mesma chave com outra validade é 422', async () => {
+    const { service, actor, tx } = setup();
+    const first = await service.createClientLink(
+      TENANT,
+      actor('manager-1', 'MANAGER'),
+      'ev-1',
+      { expiresInHours: 48 },
+      { actorId: 'manager-1', idempotencyKey: KEY },
+    );
+    await expect(
+      service.createClientLink(
+        TENANT,
+        actor('manager-1', 'MANAGER'),
+        'ev-1',
+        { expiresInHours: 24 },
+        { actorId: 'manager-1', idempotencyKey: KEY },
+      ),
+    ).rejects.toMatchObject({ status: 422 });
+    const second = await service.createClientLink(
+      TENANT,
+      actor('manager-1', 'MANAGER'),
+      'ev-1',
+      { expiresInHours: 48 },
+      { actorId: 'manager-1', idempotencyKey: KEY2 },
+    );
+    expect(second.token).toBeTruthy();
+    expect(tx.fieldClientLink.rows).toHaveLength(2);
+    await expect(service.publicClientView(first.token as string)).rejects.toThrow(
+      NotFoundException,
+    );
+    expect((await service.publicClientView(second.token as string)).status).toBe('CONFIRMED');
+  });
+
+  it('replay após revogação não recria link; replay após rebaixamento é negado', async () => {
+    const { service, actor, tx } = setup();
+    const attempt = { actorId: 'manager-1', idempotencyKey: KEY };
+    await service.createClientLink(TENANT, actor('manager-1', 'MANAGER'), 'ev-1', {}, attempt);
+    await service.revokeClientLinks(TENANT, actor('manager-1', 'MANAGER'), 'ev-1');
+    const replay = await service.createClientLink(
+      TENANT,
+      actor('manager-1', 'MANAGER'),
+      'ev-1',
+      {},
+      attempt,
+    );
+    expect(replay.token).toBeNull();
+    expect(tx.fieldClientLink.rows).toHaveLength(1);
+    expect(tx.fieldClientLink.rows[0].revokedAt).toBeTruthy();
+
+    const manager = tx.user.rows.find((u) => u.id === 'manager-1') as Row;
+    manager.role = 'SUPPORT';
+    await expect(
+      service.createClientLink(TENANT, actor('manager-1', 'MANAGER'), 'ev-1', {}, attempt),
+    ).rejects.toThrow(ForbiddenException);
   });
 });

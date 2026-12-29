@@ -5,9 +5,14 @@ import { IdentityService } from './identity.service';
 describe('IdentityService', () => {
   it('normalizes identity, defaults new users to SUPPORT and never returns password hash', async () => {
     const create = jest.fn(async ({ data }: any) => ({ id: 'u1', ...data }));
-    const prisma = {
-      user: { findUnique: jest.fn(async () => null), create },
-    } as any;
+    const prisma: any = {
+      user: {
+        findUnique: jest.fn(async () => null),
+        findFirst: jest.fn(async () => null),
+        create,
+      },
+    };
+    prisma.withTenant = async (_id: string, fn: (tx: unknown) => Promise<unknown>) => fn(prisma);
     const service = new IdentityService(prisma);
     const user = await service.create('t1', {
       name: '  Técnico  ',

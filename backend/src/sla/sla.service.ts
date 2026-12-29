@@ -2,9 +2,11 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  GoneException,
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import {
@@ -29,6 +31,12 @@ import {
 } from './sla-clock';
 import { DEFAULT_SLA_POLICIES, SLA_MILESTONE_LABEL, SLA_PRIORITY_LABEL } from './sla-policies';
 import { SlaTelegramNotifier } from './sla-telegram-notifier';
+import {
+  IdempotencyAttempt,
+  IdempotencyService,
+  IdempotentResult,
+} from '../idempotency/idempotency.service';
+import { NotificationsService } from '../notifications/notifications.service';
 
 /**
  * Spec 040 — SLA com protocolo. Regra só no backend:
@@ -91,11 +99,18 @@ const PAUSE_REASONS: SlaPauseReason[] = ['WAITING_CLIENT', 'WAITING_PART', 'WAIT
 @Injectable()
 export class SlaService {
   private readonly logger = new Logger(SlaService.name);
+  private readonly idempotency: IdempotencyService;
+  private readonly notifications: NotificationsService;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifier: SlaTelegramNotifier,
-  ) {}
+    @Optional() idempotency?: IdempotencyService,
+    @Optional() notifications?: NotificationsService,
+  ) {
+    this.idempotency = idempotency ?? new IdempotencyService(prisma);
+    this.notifications = notifications ?? new NotificationsService(prisma);
+  }
 
   // ─── Políticas ────────────────────────────────────────────────────────────
 
@@ -152,93 +167,157 @@ export class SlaService {
 
   // ─── Abertura / protocolo ─────────────────────────────────────────────────
 
-  async openTicket(tenantId: string, user: JwtPayload, dto: OpenSlaTicketDto, now = new Date()) {
-    return this.prisma.withTenant(tenantId, async (tx) => {
-      const actor = await this.resolveActor(tx, tenantId, user);
-      if (actor.role === UserRole.VIEWER) {
-        throw new ForbiddenException('Perfil de leitura não abre atendimento.');
-      }
-      const title = dto.title?.trim();
-      if (!title || title.length > 200) {
-        throw new BadRequestException('Título obrigatório (até 200 caracteres).');
-      }
-      const channel = dto.channel ?? 'MANUAL';
-      if (!CHANNELS.includes(channel)) throw new BadRequestException('Canal inválido.');
-      const priority = dto.priority ?? 'NORMAL';
-      if (!PRIORITIES.includes(priority)) throw new BadRequestException('Prioridade inválida.');
+  async openTicket(
+    tenantId: string,
+    user: JwtPayload,
+    dto: OpenSlaTicketDto,
+    now = new Date(),
+    attempt: IdempotencyAttempt = {},
+  ) {
+    return (await this.openTicketIdempotent(tenantId, user, dto, now, attempt)).result;
+  }
 
-      let customerKind: SlaCustomerKind = dto.customerKind ?? 'AVULSO';
-      if (customerKind !== 'AVULSO' && customerKind !== 'CONTRATO') {
-        throw new BadRequestException('Tipo de cliente inválido (AVULSO ou CONTRATO).');
-      }
-      let companyId = dto.companyId ?? null;
-      if (dto.contractId) {
-        const contract = await tx.contract.findFirst({
-          where: { id: dto.contractId, tenantId },
-        });
-        if (!contract) throw new BadRequestException('Contrato não encontrado neste tenant.');
-        customerKind = 'CONTRATO';
-        companyId = companyId ?? contract.companyId;
-      }
-      await this.requireRef(tx, tenantId, 'company', companyId, 'Empresa');
-      await this.requireRef(tx, tenantId, 'contact', dto.contactId, 'Contato');
-      await this.requireRef(tx, tenantId, 'conversation', dto.conversationId, 'Conversa');
-      await this.requireRef(tx, tenantId, 'calendarEvent', dto.calendarEventId, 'Evento da agenda');
-      if (dto.assignedToId) await this.requireTechnician(tx, tenantId, dto.assignedToId);
+  /**
+   * Spec 061 fatia 3 (classe C): claim + ticket + protocolo na mesma
+   * transação; retry não consome protocolo novo nem duplica atendimento.
+   */
+  async openTicketIdempotent(
+    tenantId: string,
+    user: JwtPayload,
+    dto: OpenSlaTicketDto,
+    now = new Date(),
+    attempt: IdempotencyAttempt = {},
+  ): Promise<IdempotentResult<Awaited<ReturnType<SlaService['ticketView']>>>> {
+    const outcome = await this.idempotency.execute({
+      tenantId,
+      actorType: 'user',
+      actorId: attempt.actorId ?? user.sub,
+      operationId: 'sla.ticket.create',
+      key: attempt.idempotencyKey,
+      fingerprintPayload: { dto },
+      execute: async (tx) => {
+        const view = await this.openTicketInTx(tx, tenantId, user, dto, now);
+        return {
+          result: view,
+          status: 201,
+          resourceType: 'sla-ticket',
+          resourceId: view.id,
+        };
+      },
+      authorizeReplay: async (tx) => {
+        const actor = await this.resolveActor(tx, tenantId, user);
+        if (actor.role === UserRole.VIEWER) {
+          throw new ForbiddenException('Perfil de leitura não abre atendimento.');
+        }
+      },
+      replay: async (tx, record) => {
+        const ticket = record.resource_id
+          ? await tx.slaTicket.findFirst({
+              where: { id: record.resource_id, tenantId },
+            })
+          : null;
+        if (!ticket) throw new GoneException('Atendimento criado nesta tentativa não existe mais');
+        const blocks = await this.companyBlocks(tx, tenantId, ticket.openedAt);
+        return this.ticketView(ticket, [], blocks, now);
+      },
+    });
+    return outcome;
+  }
 
-      const policies = await this.ensurePolicies(tx, tenantId);
-      const policy = policies.find(
-        (p) => p.customerKind === customerKind && p.priority === priority,
-      );
-      if (!policy) throw new ConflictException('Política de SLA não encontrada.');
+  private async openTicketInTx(
+    tx: Tx,
+    tenantId: string,
+    user: JwtPayload,
+    dto: OpenSlaTicketDto,
+    now: Date,
+  ) {
+    const actor = await this.resolveActor(tx, tenantId, user);
+    if (actor.role === UserRole.VIEWER) {
+      throw new ForbiddenException('Perfil de leitura não abre atendimento.');
+    }
+    const title = dto.title?.trim();
+    if (!title || title.length > 200) {
+      throw new BadRequestException('Título obrigatório (até 200 caracteres).');
+    }
+    const channel = dto.channel ?? 'MANUAL';
+    if (!CHANNELS.includes(channel)) throw new BadRequestException('Canal inválido.');
+    const priority = dto.priority ?? 'NORMAL';
+    if (!PRIORITIES.includes(priority)) throw new BadRequestException('Prioridade inválida.');
 
-      const dayKey = protocolDayKey(now);
-      const sequence = await tx.slaProtocolSequence.upsert({
-        where: { tenantId_dayKey: { tenantId, dayKey } },
-        create: { tenantId, dayKey, lastValue: 1 },
-        update: { lastValue: { increment: 1 } },
+    let customerKind: SlaCustomerKind = dto.customerKind ?? 'AVULSO';
+    if (customerKind !== 'AVULSO' && customerKind !== 'CONTRATO') {
+      throw new BadRequestException('Tipo de cliente inválido (AVULSO ou CONTRATO).');
+    }
+    let companyId = dto.companyId ?? null;
+    if (dto.contractId) {
+      const contract = await tx.contract.findFirst({
+        where: { id: dto.contractId, tenantId },
       });
-      const protocol = `INV-${dayKey}-${String(sequence.lastValue).padStart(4, '0')}`;
+      if (!contract) throw new BadRequestException('Contrato não encontrado neste tenant.');
+      customerKind = 'CONTRATO';
+      companyId = companyId ?? contract.companyId;
+    }
+    await this.requireRef(tx, tenantId, 'company', companyId, 'Empresa');
+    await this.requireRef(tx, tenantId, 'contact', dto.contactId, 'Contato');
+    await this.requireRef(tx, tenantId, 'conversation', dto.conversationId, 'Conversa');
+    await this.requireRef(tx, tenantId, 'calendarEvent', dto.calendarEventId, 'Evento da agenda');
+    if (dto.assignedToId) await this.requireTechnician(tx, tenantId, dto.assignedToId);
 
-      const ticket = await tx.slaTicket.create({
-        data: {
-          tenantId,
-          protocol,
-          title,
-          description: dto.description?.trim() || null,
-          channel,
+    const policies = await this.ensurePolicies(tx, tenantId);
+    const policy = policies.find((p) => p.customerKind === customerKind && p.priority === priority);
+    if (!policy) throw new ConflictException('Política de SLA não encontrada.');
+
+    const dayKey = protocolDayKey(now);
+    const sequence = await tx.slaProtocolSequence.upsert({
+      where: { tenantId_dayKey: { tenantId, dayKey } },
+      create: { tenantId, dayKey, lastValue: 1 },
+      update: { lastValue: { increment: 1 } },
+    });
+    const protocol = `INV-${dayKey}-${String(sequence.lastValue).padStart(4, '0')}`;
+
+    const ticket = await tx.slaTicket.create({
+      data: {
+        tenantId,
+        protocol,
+        title,
+        description: dto.description?.trim() || null,
+        channel,
+        customerKind,
+        priority,
+        status: 'OPEN',
+        companyId,
+        contactId: dto.contactId ?? null,
+        conversationId: dto.conversationId ?? null,
+        calendarEventId: dto.calendarEventId ?? null,
+        contractId: dto.contractId ?? null,
+        assignedToId: dto.assignedToId ?? null,
+        createdById: actor.id,
+        openedAt: now,
+        firstResponseMinutes: policy.firstResponseMinutes,
+        diagnosisMinutes: policy.diagnosisMinutes,
+        resolutionMinutes: policy.resolutionMinutes,
+        afterHours: policy.afterHours,
+        policySnapshot: {
           customerKind,
           priority,
-          status: 'OPEN',
-          companyId,
-          contactId: dto.contactId ?? null,
-          conversationId: dto.conversationId ?? null,
-          calendarEventId: dto.calendarEventId ?? null,
-          contractId: dto.contractId ?? null,
-          assignedToId: dto.assignedToId ?? null,
-          createdById: actor.id,
-          openedAt: now,
           firstResponseMinutes: policy.firstResponseMinutes,
           diagnosisMinutes: policy.diagnosisMinutes,
           resolutionMinutes: policy.resolutionMinutes,
           afterHours: policy.afterHours,
-          policySnapshot: {
-            customerKind,
-            priority,
-            firstResponseMinutes: policy.firstResponseMinutes,
-            diagnosisMinutes: policy.diagnosisMinutes,
-            resolutionMinutes: policy.resolutionMinutes,
-            afterHours: policy.afterHours,
-            capturedAt: now.toISOString(),
-          },
+          capturedAt: now.toISOString(),
         },
-      });
-      await tx.slaEvent.create({
-        data: { tenantId, ticketId: ticket.id, type: 'CREATED', actorId: actor.id },
-      });
-      const blocks = await this.companyBlocks(tx, tenantId, ticket.openedAt);
-      return this.ticketView(ticket, [], blocks, now);
+      },
     });
+    await tx.slaEvent.create({
+      data: {
+        tenantId,
+        ticketId: ticket.id,
+        type: 'CREATED',
+        actorId: actor.id,
+      },
+    });
+    const blocks = await this.companyBlocks(tx, tenantId, ticket.openedAt);
+    return this.ticketView(ticket, [], blocks, now);
   }
 
   // ─── Leitura: painel, meus prazos, detalhe, busca ─────────────────────────
@@ -265,7 +344,11 @@ export class SlaService {
         throw new ForbiddenException('Sem prazos de técnico para este perfil.');
       }
       const tickets = await tx.slaTicket.findMany({
-        where: { tenantId, assignedToId: actor.id, status: { in: ['OPEN', 'PAUSED'] } },
+        where: {
+          tenantId,
+          assignedToId: actor.id,
+          status: { in: ['OPEN', 'PAUSED'] },
+        },
         orderBy: { openedAt: 'asc' },
       });
       const views = await this.viewsFor(tx, tenantId, tickets, now);
@@ -324,7 +407,10 @@ export class SlaService {
         data.status = 'RESOLVED';
         await this.closeOpenPause(tx, tenantId, ticket.id, actor.id, now);
       }
-      const updated = await tx.slaTicket.update({ where: { id: ticket.id }, data });
+      const updated = await tx.slaTicket.update({
+        where: { id: ticket.id },
+        data,
+      });
       await tx.slaEvent.create({
         data: {
           tenantId,
@@ -397,7 +483,12 @@ export class SlaService {
         data: { status: 'OPEN' },
       });
       await tx.slaEvent.create({
-        data: { tenantId, ticketId: ticket.id, type: 'RESUMED', actorId: actor.id },
+        data: {
+          tenantId,
+          ticketId: ticket.id,
+          type: 'RESUMED',
+          actorId: actor.id,
+        },
       });
       return this.detailView(tx, tenantId, updated, now);
     });
@@ -422,6 +513,10 @@ export class SlaService {
       }
       if (ticket.status === 'RESOLVED' || ticket.status === 'CANCELLED') {
         throw new ConflictException('Atendimento já encerrado.');
+      }
+      // Repetição com a mesma prioridade é no-op (sem evento duplicado).
+      if (ticket.priority === dto.priority) {
+        return this.detailView(tx, tenantId, ticket, now);
       }
       const policies = await this.ensurePolicies(tx, tenantId);
       const policy = policies.find(
@@ -454,7 +549,11 @@ export class SlaService {
           ticketId: ticket.id,
           type: 'PRIORITY_CHANGED',
           actorId: actor.id,
-          detail: { from: ticket.priority, to: dto.priority, reason: dto.reason.trim() },
+          detail: {
+            from: ticket.priority,
+            to: dto.priority,
+            reason: dto.reason.trim(),
+          },
         },
       });
       return this.detailView(tx, tenantId, updated, now);
@@ -473,6 +572,10 @@ export class SlaService {
       this.requireManager(actor, 'atribuir técnico');
       const ticket = await this.loadTicket(tx, tenantId, id);
       if (dto.assignedToId) await this.requireTechnician(tx, tenantId, dto.assignedToId);
+      // Repetição com o mesmo responsável é no-op (sem evento duplicado).
+      if (ticket.assignedToId === (dto.assignedToId ?? null)) {
+        return this.detailView(tx, tenantId, ticket, now);
+      }
       const updated = await tx.slaTicket.update({
         where: { id: ticket.id },
         data: { assignedToId: dto.assignedToId ?? null },
@@ -509,7 +612,11 @@ export class SlaService {
       await this.closeOpenPause(tx, tenantId, ticket.id, actor.id, now);
       const updated = await tx.slaTicket.update({
         where: { id: ticket.id },
-        data: { status: 'CANCELLED', cancelledAt: now, cancelReason: dto.reason.trim() },
+        data: {
+          status: 'CANCELLED',
+          cancelledAt: now,
+          cancelReason: dto.reason.trim(),
+        },
       });
       await tx.slaEvent.create({
         data: {
@@ -540,7 +647,7 @@ export class SlaService {
         where: { tenantId, status: 'OPEN' },
         orderBy: { openedAt: 'asc' },
       });
-      if (tickets.length === 0) return [] as string[];
+      if (tickets.length === 0) return [] as { dedupKey: string; text: string }[];
       const pauses = await tx.slaPause.findMany({
         where: { tenantId, ticketId: { in: tickets.map((t) => t.id) } },
       });
@@ -558,7 +665,7 @@ export class SlaService {
         new Date(Math.min(...tickets.map((t) => t.openedAt.getTime()))),
       );
       const companyNames = await this.companyNames(tx, tenantId, tickets);
-      const out: string[] = [];
+      const out: { dedupKey: string; text: string }[] = [];
       for (const ticket of tickets) {
         const ticketPauses = pauses.filter((p) => p.ticketId === ticket.id);
         for (const view of this.milestoneViews(ticket, ticketPauses, blocks, now)) {
@@ -581,7 +688,10 @@ export class SlaService {
                 ticketId: ticket.id,
                 type,
                 milestone: view.milestone,
-                detail: { percent: view.percent, remainingMinutes: view.remainingMinutes },
+                detail: {
+                  percent: view.percent,
+                  remainingMinutes: view.remainingMinutes,
+                },
               },
             });
           } catch {
@@ -593,8 +703,9 @@ export class SlaService {
               : type === 'ALERT_80'
                 ? '🟠 SLA em risco (80% do prazo)'
                 : '🟡 SLA em atenção (50% do prazo)';
-          out.push(
-            [
+          out.push({
+            dedupKey: `sla-alert:${ticket.id}:${type}:${view.milestone}`,
+            text: [
               headline,
               `Protocolo: ${ticket.protocol}`,
               `Atendimento: ${ticket.title}`,
@@ -609,14 +720,24 @@ export class SlaService {
             ]
               .filter(Boolean)
               .join('\n'),
-          );
+          });
         }
       }
       return out;
     });
+    // Spec 061 fatia 2b: cada alerta passa pelo ledger (dedup por
+    // ticket+tipo+marco). O slaEvent já barrava realerta; o ledger soma
+    // entrega provada: failed reenvia no sweep, unknown nunca reenvia.
     let delivered = 0;
     for (const message of messages) {
-      if (await this.notifier.notifySlaAlert(message)) delivered += 1;
+      const result = await this.notifications.deliverOnce({
+        tenantId,
+        kind: 'sla-alert',
+        dedupKey: message.dedupKey,
+        text: message.text,
+        send: () => this.notifier.sendOutcome(message.text),
+      });
+      if (result.delivered) delivered += 1;
     }
     return { alerts: messages.length, delivered };
   }
@@ -631,6 +752,7 @@ export class SlaService {
       });
       for (const tenant of tenants) {
         await this.checkAlerts(tenant.id);
+        await this.notifications.retryPending(tenant.id, (text) => this.notifier.sendOutcome(text));
       }
     } catch (error) {
       this.logger.warn(
@@ -694,7 +816,11 @@ export class SlaService {
             avgMinutes: number | null;
           }
         > = {};
-        const breaches: { protocol: string; milestone: string; percent: number }[] = [];
+        const breaches: {
+          protocol: string;
+          milestone: string;
+          percent: number;
+        }[] = [];
         let pauseCount = 0;
         let pauseMinutes = 0;
         for (const ticket of group) {
@@ -814,7 +940,9 @@ export class SlaService {
   }
 
   private async requireTechnician(tx: Tx, tenantId: string, userId: string): Promise<void> {
-    const technician = await tx.user.findFirst({ where: { id: userId, tenantId } });
+    const technician = await tx.user.findFirst({
+      where: { id: userId, tenantId },
+    });
     if (!technician || !technician.isActive) {
       throw new BadRequestException('Técnico não encontrado ou inativo neste tenant.');
     }
@@ -830,7 +958,9 @@ export class SlaService {
   }
 
   private async resolveActor(tx: Tx, tenantId: string, user: JwtPayload): Promise<Actor> {
-    const found = await tx.user.findFirst({ where: { id: user.sub, tenantId } });
+    const found = await tx.user.findFirst({
+      where: { id: user.sub, tenantId },
+    });
     if (!found || !found.isActive)
       throw new ForbiddenException('Usuário sem acesso a este tenant.');
     return { id: found.id, role: found.role, name: found.name };
@@ -856,6 +986,10 @@ export class SlaService {
   }
 
   private async loadTicket(tx: Tx, tenantId: string, id: string): Promise<SlaTicket> {
+    // Spec 061 fatia 3 (classe B): lock de linha serializa transições
+    // concorrentes do mesmo ticket (marco/pausa/cancelamento não duplicam
+    // evento nem sobrescrevem um ao outro).
+    await tx.$queryRaw`SELECT id FROM sla_tickets WHERE id = ${id} AND tenant_id = ${tenantId} FOR UPDATE`;
     const ticket = await tx.slaTicket.findFirst({ where: { id, tenantId } });
     if (!ticket) throw new NotFoundException('Atendimento não encontrado.');
     return ticket;
@@ -1017,8 +1151,16 @@ export class SlaService {
         target: ticket.firstResponseMinutes,
         completedAt: ticket.firstResponseAt,
       },
-      { milestone: 'DIAGNOSIS', target: ticket.diagnosisMinutes, completedAt: ticket.diagnosisAt },
-      { milestone: 'RESOLUTION', target: ticket.resolutionMinutes, completedAt: ticket.resolvedAt },
+      {
+        milestone: 'DIAGNOSIS',
+        target: ticket.diagnosisMinutes,
+        completedAt: ticket.diagnosisAt,
+      },
+      {
+        milestone: 'RESOLUTION',
+        target: ticket.resolutionMinutes,
+        completedAt: ticket.resolvedAt,
+      },
     ];
     return definitions
       .filter((d) => d.target !== null)
@@ -1054,7 +1196,10 @@ export class SlaService {
           : openPause
             ? null
             : remaining > 0
-              ? addBusinessMinutes(now, remaining, { blocks, afterHours: ticket.afterHours })
+              ? addBusinessMinutes(now, remaining, {
+                  blocks,
+                  afterHours: ticket.afterHours,
+                })
               : addBusinessMinutes(ticket.openedAt, target, {
                   blocks,
                   pauses: pauseIntervals,

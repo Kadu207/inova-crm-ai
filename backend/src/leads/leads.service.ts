@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import {
   Contact,
   Lead,
@@ -6,6 +7,7 @@ import {
   LeadStatus,
   Opportunity,
   Prisma,
+  UserRole,
 } from '../generated/prisma/client';
 import { actorCreateFields, actorUpdateFields, detailOwnerInclude } from '../common/audit-fields';
 import { listResult, ListQueryInput, ListResult, parseListQuery } from '../common/list-query';
@@ -29,6 +31,11 @@ import {
   QualifyLeadDto,
   UpdateLeadDto,
 } from './dto/lead.dto';
+import {
+  IdempotencyAttempt,
+  IdempotencyService,
+  IdempotentResult,
+} from '../idempotency/idempotency.service';
 
 const OPEN_LEAD_STATUSES: LeadStatus[] = [
   LeadStatus.NEW,
@@ -59,11 +66,15 @@ function parseChatwootSentAt(raw?: string): Date {
 
 @Injectable()
 export class LeadsService {
+  private readonly idempotency: IdempotencyService;
   constructor(
     private readonly prisma: PrismaService,
     private readonly events: EventsService,
     private readonly customFields: CustomFieldsService,
-  ) {}
+    @Optional() idempotency?: IdempotencyService,
+  ) {
+    this.idempotency = idempotency ?? new IdempotencyService(prisma);
+  }
 
   async findAll(tenantId: string, query: ListQueryInput = {}): Promise<ListResult<Lead>> {
     const q = parseListQuery(query);
@@ -130,50 +141,184 @@ export class LeadsService {
     return lead;
   }
 
-  async create(tenantId: string, dto: CreateLeadDto, actorUserId?: string): Promise<Lead> {
-    if (dto.contactId) {
-      const dup = await this.findOpenLeadByContact(tenantId, dto.contactId);
-      if (dup) {
-        throw new BadRequestException(
-          `Duplicate open lead for contact ${dto.contactId}: ${dup.id}`,
-        );
-      }
-    }
+  async create(
+    tenantId: string,
+    dto: CreateLeadDto,
+    actorUserId?: string,
+    attempt: IdempotencyAttempt = {},
+  ): Promise<Lead> {
+    return (await this.createIdempotent(tenantId, dto, actorUserId, attempt)).result;
+  }
 
+  /**
+   * Spec 061 fatia 3 (classe C): claim + lead + outbox na mesma transação;
+   * replay devolve o mesmo lead e re-despacha o evento com o mesmo
+   * event_id (ledger do webhook de saída barra reenvio já entregue).
+   * Lead aberto duplicado p/ o contato segue barrado dentro da transação.
+   */
+  async createIdempotent(
+    tenantId: string,
+    dto: CreateLeadDto,
+    actorUserId?: string,
+    attempt: IdempotencyAttempt = {},
+  ): Promise<IdempotentResult<Lead>> {
     const customFields = await this.customFields.validateCustomFields(
       tenantId,
       'LEAD',
       dto.customFields,
     );
-
-    const lead = await this.prisma.lead.create({
-      data: {
-        tenantId,
-        title: dto.title,
-        status: dto.status,
-        source: dto.source,
-        contactId: dto.contactId,
-        companyId: dto.companyId,
-        notes: dto.notes,
-        customFields,
-        ...actorCreateFields(actorUserId),
+    const pending: { payload: Record<string, unknown>; eventId: string }[] = [];
+    const outcome = await this.idempotency.executeCreate<Lead>({
+      tenantId,
+      attempt: {
+        actorId: attempt.actorId ?? actorUserId,
+        idempotencyKey: attempt.idempotencyKey,
       },
+      operationId: 'lead.create',
+      resourceType: 'lead',
+      fingerprintPayload: { dto },
+      replayRoles: [UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES],
+      create: async (tx) => {
+        if (dto.contactId) {
+          const contact = await tx.contact.findFirst({
+            where: { id: dto.contactId, tenantId },
+            select: { id: true },
+          });
+          if (!contact) throw new NotFoundException(`Contact ${dto.contactId} not found`);
+          const dup = await tx.lead.findFirst({
+            where: {
+              tenantId,
+              contactId: dto.contactId,
+              ...notDeleted,
+              status: { in: OPEN_LEAD_STATUSES },
+            },
+            orderBy: { createdAt: 'desc' },
+          });
+          if (dup) {
+            throw new BadRequestException(
+              `Duplicate open lead for contact ${dto.contactId}: ${dup.id}`,
+            );
+          }
+        }
+        if (dto.companyId) {
+          const company = await tx.company.findFirst({
+            where: { id: dto.companyId, tenantId },
+            select: { id: true },
+          });
+          if (!company) throw new NotFoundException(`Company ${dto.companyId} not found`);
+        }
+        const lead = await tx.lead.create({
+          data: {
+            tenantId,
+            title: dto.title,
+            status: dto.status,
+            source: dto.source,
+            contactId: dto.contactId,
+            companyId: dto.companyId,
+            notes: dto.notes,
+            customFields,
+            ...actorCreateFields(actorUserId),
+          },
+        });
+        const payload = {
+          leadId: lead.id,
+          source: lead.source,
+          status: lead.status,
+        };
+        const result = await this.events.publishInTx(tx, tenantId, 'lead.created', payload);
+        pending.push({ payload, eventId: result.eventId });
+        return lead;
+      },
+      reload: (tx, id) => tx.lead.findFirst({ where: { id, tenantId, ...notDeleted } }),
+      snapshot: () =>
+        pending.length ? { events: pending.map((e) => ({ type: 'lead.created', ...e })) } : null,
     });
+    await this.dispatchSnapshotEvents(tenantId, outcome, pending);
+    return outcome;
+  }
 
-    await this.events.publish(tenantId, 'lead.created', {
-      leadId: lead.id,
-      source: lead.source,
-      status: lead.status,
-    });
-
-    return lead;
+  private async dispatchSnapshotEvents(
+    tenantId: string,
+    outcome: IdempotentResult<unknown>,
+    pending: { payload: Record<string, unknown>; eventId: string }[],
+  ): Promise<void> {
+    for (const event of pending) {
+      await this.events.dispatchAfterCommit(tenantId, 'lead.created', event.payload, {
+        eventId: event.eventId,
+        duplicate: false,
+      });
+    }
+    if (outcome.replayed) {
+      const stored = (outcome.snapshot?.events ?? []) as {
+        type: string;
+        payload: Record<string, unknown>;
+        eventId: string;
+      }[];
+      for (const event of stored) {
+        await this.events.dispatchAfterCommit(tenantId, event.type, event.payload, {
+          eventId: event.eventId,
+          duplicate: false,
+        });
+      }
+    }
   }
 
   /**
    * Chatwoot inbound: upsert Contact by phone/email, dedupe open Lead,
    * upsert Conversation linked to lead, persist message when applicable (Spec 033).
    */
+  /**
+   * Spec 061 fatia 2b: com messageId do provedor, a entrega é reivindicada
+   * uma vez só (chave determinística da mensagem). Retry do n8n/Chatwoot
+   * — mesmo event id ou entrega nova do mesmo fato — devolve o lead sem
+   * republicar nota/evento nem duplicar contato/lead/conversa. Sem
+   * messageId não há identidade segura do fato: processa como antes.
+   */
   async inboundFromChatwoot(tenantId: string, dto: InboundLeadDto): Promise<Lead | null> {
+    if (dto.messageId == null) {
+      return this.inboundFromChatwootOnce(tenantId, dto);
+    }
+    const outcome = await this.idempotency.execute<Lead | null>({
+      tenantId,
+      actorType: 'platform',
+      actorId: 'chatwoot-inbound',
+      operationId: 'chatwoot.inbound.message',
+      // Hash: chave determinística sempre no formato aceito pelo núcleo,
+      // qualquer que seja o tamanho do id do provedor.
+      key: `cwmsg-${createHash('sha256').update(String(dto.messageId)).digest('hex')}`,
+      fingerprintPayload: {
+        messageId: dto.messageId,
+        conversationId: dto.conversationId ?? null,
+      },
+      execute: async () => {
+        const lead = await this.inboundFromChatwootOnce(tenantId, dto);
+        return {
+          result: lead,
+          status: 200,
+          resourceType: 'lead',
+          resourceId: lead?.id,
+          snapshot: lead ? { leadId: lead.id } : { leadId: null },
+        };
+      },
+      replay: async (tx, record) => {
+        const leadId =
+          record.resource_id ??
+          (typeof record.response_snapshot?.leadId === 'string'
+            ? record.response_snapshot.leadId
+            : null);
+        if (!leadId) return null;
+        return tx.lead.findFirst({
+          where: { id: leadId, tenantId, ...notDeleted },
+        });
+      },
+    });
+    return outcome.result;
+  }
+
+  private async inboundFromChatwootOnce(
+    tenantId: string,
+    dto: InboundLeadDto,
+  ): Promise<Lead | null> {
     const identity = resolveChatwootIdentity(dto);
 
     // The conversation is the stable identity for anonymous web visitors
@@ -268,7 +413,12 @@ export class LeadsService {
     let lead: Lead;
 
     if (existing) {
-      const notes = [existing.notes, noteLine].filter(Boolean).join('\n---\n');
+      // Nota do mesmo fato não entra duas vezes (crash/retry parcial).
+      const alreadyNoted =
+        dto.messageId != null && (existing.notes ?? '').includes(`messageId=${dto.messageId}`);
+      const notes = alreadyNoted
+        ? existing.notes
+        : [existing.notes, noteLine].filter(Boolean).join('\n---\n');
       await this.prisma.lead.updateMany({
         where: { id: existing.id, tenantId },
         data: {
@@ -277,11 +427,18 @@ export class LeadsService {
         },
       });
       lead = await this.findOne(tenantId, existing.id);
-      await this.events.publish(tenantId, 'lead.updated', {
-        leadId: lead.id,
-        status: lead.status,
-        deduped: true,
-      });
+      await this.events.publish(
+        tenantId,
+        'lead.updated',
+        {
+          leadId: lead.id,
+          status: lead.status,
+          deduped: true,
+        },
+        dto.messageId != null
+          ? { idempotencyKey: `lead.updated:chatwoot-message:${dto.messageId}` }
+          : {},
+      );
     } else {
       lead = await this.prisma.lead.create({
         data: {
@@ -356,18 +513,30 @@ export class LeadsService {
   ): Promise<Lead> {
     await this.findOne(tenantId, id);
     const score = dto.score ?? 80;
-    const result = await this.prisma.lead.updateMany({
-      where: { id, tenantId },
-      data: { status: LeadStatus.QUALIFIED, score, ...actorUpdateFields(actorUserId) },
+    // Spec 061 fatia 3 (classe B): a transição é reivindicada por update
+    // condicional; repetição/concorrência só atualiza o score absoluto e
+    // não republica lead.qualified.
+    const transition = await this.prisma.lead.updateMany({
+      where: { id, tenantId, status: { not: LeadStatus.QUALIFIED } },
+      data: {
+        status: LeadStatus.QUALIFIED,
+        score,
+        ...actorUpdateFields(actorUserId),
+      },
     });
-    if (result.count === 0) throw new NotFoundException(`Lead ${id} not found`);
+    if (transition.count === 0) {
+      const again = await this.prisma.lead.updateMany({
+        where: { id, tenantId },
+        data: { score, ...actorUpdateFields(actorUserId) },
+      });
+      if (again.count === 0) throw new NotFoundException(`Lead ${id} not found`);
+      return this.findOne(tenantId, id);
+    }
     const lead = await this.findOne(tenantId, id);
-
     await this.events.publish(tenantId, 'lead.qualified', {
       leadId: lead.id,
       score: lead.score,
     });
-
     return lead;
   }
 
@@ -411,47 +580,78 @@ export class LeadsService {
       throw new BadRequestException('Stage does not belong to the selected pipeline');
     }
 
-    const opportunity = await this.prisma.opportunity.create({
-      data: {
-        tenantId,
-        pipelineId: pipeline.id,
-        stageId: stage.id,
-        leadId: lead.id,
-        contactId: lead.contactId ?? undefined,
-        title: dto.title?.trim() || lead.title,
-        value: dto.value !== undefined ? new Prisma.Decimal(dto.value) : undefined,
-        status: 'OPEN',
-        ...actorCreateFields(actorUserId),
+    // Spec 061 fatia 3 (classe B): conversão reivindicada por update
+    // condicional do lead dentro da transação — corrida não cria duas
+    // oportunidades; a segunda vê o lead já convertido e barra.
+    const { converted, opportunity, pending } = await this.prisma.withTenant(
+      tenantId,
+      async (tx) => {
+        const claimed = await tx.lead.updateMany({
+          where: {
+            id: lead.id,
+            tenantId,
+            status: {
+              in: [LeadStatus.NEW, LeadStatus.CONTACTED, LeadStatus.QUALIFIED],
+            },
+          },
+          data: {
+            status: LeadStatus.CONVERTED,
+            ...actorUpdateFields(actorUserId),
+          },
+        });
+        if (claimed.count === 0) {
+          throw new BadRequestException(`Lead ${id} already converted`);
+        }
+        const opportunity = await tx.opportunity.create({
+          data: {
+            tenantId,
+            pipelineId: pipeline.id,
+            stageId: stage.id,
+            leadId: lead.id,
+            contactId: lead.contactId ?? undefined,
+            title: dto.title?.trim() || lead.title,
+            value: dto.value !== undefined ? new Prisma.Decimal(dto.value) : undefined,
+            status: 'OPEN',
+            ...actorCreateFields(actorUserId),
+          },
+        });
+        const converted = await tx.lead.findFirstOrThrow({
+          where: { id, tenantId },
+        });
+        const pending: {
+          type: string;
+          payload: Record<string, unknown>;
+          eventId: string;
+        }[] = [];
+        for (const [type, payload] of [
+          ['lead.converted', { leadId: converted.id, opportunityId: opportunity.id }],
+          ['opportunity.created', { opportunityId: opportunity.id, leadId: lead.id }],
+        ] as const) {
+          const result = await this.events.publishInTx(tx, tenantId, type, payload);
+          pending.push({ type, payload, eventId: result.eventId });
+        }
+        return { converted, opportunity, pending };
       },
-    });
-
-    const convertedResult = await this.prisma.lead.updateMany({
-      where: { id: lead.id, tenantId },
-      data: { status: LeadStatus.CONVERTED, ...actorUpdateFields(actorUserId) },
-    });
-    if (convertedResult.count === 0) throw new NotFoundException(`Lead ${id} not found`);
-    const converted = await this.findOne(tenantId, id);
-
-    await this.events.publish(tenantId, 'lead.converted', {
-      leadId: converted.id,
-      opportunityId: opportunity.id,
-    });
-    await this.events.publish(tenantId, 'opportunity.created', {
-      opportunityId: opportunity.id,
-      leadId: lead.id,
-    });
-
+    );
+    for (const event of pending) {
+      await this.events.dispatchAfterCommit(tenantId, event.type, event.payload, {
+        eventId: event.eventId,
+        duplicate: false,
+      });
+    }
     return { lead: converted, opportunity };
   }
 
   async remove(tenantId: string, id: string): Promise<void> {
     await this.findOne(tenantId, id);
-    await this.prisma.lead.updateMany({
-      where: { id, tenantId },
+    // Spec 061: DELETE repetido é no-op e não republica o evento.
+    const result = await this.prisma.lead.updateMany({
+      where: { id, tenantId, deletedAt: null },
       data: { deletedAt: new Date() },
     });
-
-    await this.events.publish(tenantId, 'lead.deleted', { leadId: id });
+    if (result.count === 1) {
+      await this.events.publish(tenantId, 'lead.deleted', { leadId: id });
+    }
   }
 
   async listOpportunities(tenantId: string, leadId: string) {
@@ -500,7 +700,11 @@ export class LeadsService {
 
     if (input.telegramExternalId) {
       const byTg = await this.prisma.contact.findFirst({
-        where: { tenantId, telegramExternalId: input.telegramExternalId, ...notDeleted },
+        where: {
+          tenantId,
+          telegramExternalId: input.telegramExternalId,
+          ...notDeleted,
+        },
       });
       if (byTg) {
         return this.prisma.contact.update({
@@ -517,7 +721,11 @@ export class LeadsService {
 
     if (input.whatsappExternalId) {
       const byWa = await this.prisma.contact.findFirst({
-        where: { tenantId, whatsappExternalId: input.whatsappExternalId, ...notDeleted },
+        where: {
+          tenantId,
+          whatsappExternalId: input.whatsappExternalId,
+          ...notDeleted,
+        },
       });
       if (byWa) {
         return this.prisma.contact.update({

@@ -26,6 +26,7 @@ import {
   UpdateServiceOrderExecutionDto,
 } from './dto/service-order.dto';
 import { ServiceOrdersService } from './service-orders.service';
+import { IdempotencyKey, unwrapIdempotent } from '../idempotency/idempotency-key.decorator';
 
 const COMMERCIAL = [UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES] as const;
 
@@ -43,7 +44,10 @@ export class ServiceOrdersController {
     @Query('status') status?: ServiceOrderStatus,
     @Query('assignedToId') assignedToId?: string,
   ) {
-    return this.serviceOrdersService.findAll(tenantId, user, { status, assignedToId });
+    return this.serviceOrdersService.findAll(tenantId, user, {
+      status,
+      assignedToId,
+    });
   }
 
   /** Técnicos que podem receber OS (seletor da tela; sem dados sensíveis). */
@@ -83,8 +87,12 @@ export class ServiceOrdersController {
     @CurrentUser() user: JwtPayload,
     @Param('id') id: string,
     @UploadedFile() file?: { buffer: Buffer; mimetype: string; size: number },
+    @IdempotencyKey() idempotencyKey?: string,
   ) {
-    return this.serviceOrdersService.uploadPhoto(tenantId, user, id, file);
+    return this.serviceOrdersService.uploadPhoto(tenantId, user, id, file, {
+      actorId: user.sub,
+      idempotencyKey,
+    });
   }
 
   /** Foto da OS: exige login e visibilidade da OS (técnico só a dele). Spec 050: VIEWER não lê foto. */
@@ -111,12 +119,17 @@ export class ServiceOrdersController {
 
   @Post()
   @Roles(...COMMERCIAL)
-  create(
+  async create(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload,
     @Body() dto: CreateServiceOrderDto,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.serviceOrdersService.create(tenantId, user, dto);
+    return unwrapIdempotent(
+      response,
+      await this.serviceOrdersService.createIdempotent(tenantId, user, dto, idempotencyKey),
+    );
   }
 
   @Patch(':id')
@@ -144,23 +157,39 @@ export class ServiceOrdersController {
 
   @Post(':id/entries')
   @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPPORT)
-  addEntry(
+  async addEntry(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload,
     @Param('id') id: string,
     @Body() dto: CreateServiceOrderEntryDto,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.serviceOrdersService.addEntry(tenantId, user, id, dto);
+    return unwrapIdempotent(
+      response,
+      await this.serviceOrdersService.addEntryIdempotent(tenantId, user, id, dto, {
+        actorId: user.sub,
+        idempotencyKey,
+      }),
+    );
   }
 
   @Post(':id/send-acceptance')
   @Roles(...COMMERCIAL)
-  sendAcceptance(
+  async sendAcceptance(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload,
     @Param('id') id: string,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.serviceOrdersService.sendAcceptance(tenantId, user, id);
+    return unwrapIdempotent(
+      response,
+      await this.serviceOrdersService.sendAcceptanceIdempotent(tenantId, user, id, {
+        actorId: user.sub,
+        idempotencyKey,
+      }),
+    );
   }
 }
 

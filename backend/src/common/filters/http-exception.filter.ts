@@ -7,6 +7,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
+import { IdempotencyInProgressException } from '../../idempotency/idempotency.service';
 
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
@@ -60,6 +61,9 @@ export class HttpExceptionFilter implements ExceptionFilter {
       payload.stack = exception.stack;
     }
 
+    if (exception instanceof IdempotencyInProgressException) {
+      response.setHeader('Retry-After', String(exception.retryAfterSeconds));
+    }
     response.status(status).json(payload);
   }
 }

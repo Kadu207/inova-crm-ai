@@ -23,6 +23,9 @@ import {
   isSameDay,
   nextActions,
   parseOfflineQueue,
+  parseUploadIntents,
+  uploadIntentKey,
+  completeUploadIntent,
   photoKindLabel,
   routeOrder,
   statusLabel,
@@ -31,6 +34,7 @@ import {
   type FieldChecklistItem,
   type FieldDayRoute,
   type FieldReminderConfig,
+  type FieldTechnician,
   type FieldPhoto,
   type FieldPhotoKind,
   type FieldLayout,
@@ -52,6 +56,7 @@ type ExecutionDetail = {
 };
 
 const QUEUE_KEY = 'inova-field-offline-queue';
+const UPLOAD_INTENTS_KEY = 'inova-field-upload-intents';
 const ACTION_LABEL: Record<string, string> = {
   EN_ROUTE: 'Estou a caminho',
   IN_PROGRESS: 'Cheguei, iniciar atendimento',
@@ -75,6 +80,27 @@ function saveQueue(queue: OfflineTransition[]) {
   }
 }
 
+/**
+ * Spec 061 fatia 4: chave da intenção de upload foto/assinatura persiste
+ * por 7 dias no aparelho (só metadado). Retry/sync tardio repete a
+ * chave e o backend deduplica; sucesso encerra a intenção.
+ */
+function loadUploadIntents() {
+  try {
+    return parseUploadIntents(window.localStorage.getItem(UPLOAD_INTENTS_KEY));
+  } catch {
+    return [];
+  }
+}
+
+function saveUploadIntents(intents: ReturnType<typeof parseUploadIntents>) {
+  try {
+    window.localStorage.setItem(UPLOAD_INTENTS_KEY, JSON.stringify(intents));
+  } catch {
+    /* best-effort; sem persistir, o retry na mesma tela ainda repete */
+  }
+}
+
 export function FieldAppClient() {
   const role = getSession()?.role ?? null;
   // Espelho de UX da matriz do backend: gestor gere, técnico executa.
@@ -86,6 +112,16 @@ export function FieldAppClient() {
     layout === 'A'
       ? 'inline-flex min-h-11 items-center justify-center rounded-md border border-black/25 bg-transparent px-4 py-2.5 text-sm font-medium text-[#1b1b1d] transition-colors hover:border-[#fb640a] hover:text-[#c24e00] sm:min-h-0 sm:py-2'
       : 'btn-ghost';
+  // Spec 070: sem color-scheme, a lista nativa do select abre branca no
+  // Chrome/Windows e as option herdam o texto claro do tema grafite
+  // (nomes quase invisíveis no layout B). Fundo/texto/color-scheme
+  // explícitos por layout, no select e nas option.
+  const technicianSelectClass =
+    layout === 'A'
+      ? 'w-full rounded-lg border border-black/25 bg-white p-3 text-sm text-[#1b1b1d] [color-scheme:light]'
+      : 'w-full rounded-lg border border-line bg-[#232326] p-3 text-sm text-[#f4f1ec] [color-scheme:dark]';
+  const technicianOptionClass =
+    layout === 'A' ? 'bg-white text-[#1b1b1d]' : 'bg-[#232326] text-[#f4f1ec]';
   const [appointments, setAppointments] = useState<FieldAppointment[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<ExecutionDetail | null>(null);
@@ -103,6 +139,8 @@ export function FieldAppClient() {
   // Spec 044: rota do dia + lembretes (regra no backend; aqui só apresenta).
   const [dayRoute, setDayRoute] = useState<FieldDayRoute | null>(null);
   const [reminderConfigs, setReminderConfigs] = useState<FieldReminderConfig[]>([]);
+  const [technicians, setTechnicians] = useState<FieldTechnician[]>([]);
+  const [techniciansError, setTechniciansError] = useState<string | null>(null);
   const [reminderTechId, setReminderTechId] = useState<string>('');
   const [reminderEnabled, setReminderEnabled] = useState(false);
   const [reminderLead, setReminderLead] = useState(60);
@@ -163,7 +201,19 @@ export function FieldAppClient() {
     if (route.ok) setDayRoute(route.data);
     const configs = await apiFetch<FieldReminderConfig[]>('/calendar/field/reminders/configs');
     if (configs.ok) setReminderConfigs(configs.data);
-  }, [today]);
+    // Spec 068: seletor de técnico vem do backend (ativos de campo do
+    // tenant), nunca dos atendimentos da janela — sem atendimento na
+    // semana o seletor ficava vazio nos layouts A e B.
+    if (isManager) {
+      const techs = await apiFetch<FieldTechnician[]>('/calendar/field/technicians');
+      if (techs.ok) {
+        setTechnicians(techs.data);
+        setTechniciansError(null);
+      } else {
+        setTechniciansError(`Não foi possível carregar os técnicos: ${techs.error.message}`);
+      }
+    }
+  }, [today, isManager]);
 
   const loadDetail = useCallback(async (id: string) => {
     const result = await apiFetch<ExecutionDetail>(`/calendar/events/${id}/field`);
@@ -319,11 +369,25 @@ export function FieldAppClient() {
       setError(blocked);
       return;
     }
+    const fingerprint = [
+      pendingPhoto.name,
+      pendingPhoto.size,
+      pendingPhoto.lastModified,
+      photoKind,
+      photoCaption.trim(),
+    ].join(':');
+    const intent = uploadIntentKey(loadUploadIntents(), {
+      eventId: detail.event.id,
+      kind: 'photo',
+      fingerprint,
+    });
+    saveUploadIntents(intent.intents);
     const form = new FormData();
     form.append('photo', pendingPhoto);
     form.append('kind', photoKind);
     if (photoCaption.trim()) form.append('caption', photoCaption.trim());
     form.append('takenAt', new Date(pendingPhoto.lastModified).toISOString());
+    form.append('idempotencyKey', intent.key);
     setBusy(true);
     const result = await apiUploadForm(
       `/calendar/events/${detail.event.id}/field/photos/upload`,
@@ -339,6 +403,13 @@ export function FieldAppClient() {
       );
       return;
     }
+    saveUploadIntents(
+      completeUploadIntent(loadUploadIntents(), {
+        eventId: detail.event.id,
+        kind: 'photo',
+        fingerprint,
+      }),
+    );
     setPendingPhoto(null);
     setPhotoCaption('');
     setError(null);
@@ -405,9 +476,20 @@ export function FieldAppClient() {
       setError('Não foi possível gerar a imagem da assinatura; assine de novo.');
       return;
     }
+    const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+    const fingerprint = `${signatureName.trim()}:${[...new Uint8Array(digest)]
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('')}`;
+    const intent = uploadIntentKey(loadUploadIntents(), {
+      eventId: detail.event.id,
+      kind: 'signature',
+      fingerprint,
+    });
+    saveUploadIntents(intent.intents);
     const form = new FormData();
     form.append('signature', blob, 'assinatura.png');
     form.append('signatureName', signatureName.trim());
+    form.append('idempotencyKey', intent.key);
     setBusy(true);
     const result = await apiUploadForm(
       `/calendar/events/${detail.event.id}/field/signature/upload`,
@@ -423,6 +505,13 @@ export function FieldAppClient() {
       );
       return;
     }
+    saveUploadIntents(
+      completeUploadIntent(loadUploadIntents(), {
+        eventId: detail.event.id,
+        kind: 'signature',
+        fingerprint,
+      }),
+    );
     clearSignature();
     setError(null);
     setNotice('Assinatura salva no atendimento.');
@@ -431,12 +520,24 @@ export function FieldAppClient() {
 
   async function generateClientLink() {
     if (!detail) return;
-    const result = await apiFetch<{ token: string; expiresAt: string }>(
-      `/calendar/events/${detail.event.id}/field/client-link`,
-      { method: 'POST', body: {} },
-    );
+    const result = await apiFetch<{
+      token: string | null;
+      expiresAt: string;
+      idempotencyReplayed?: boolean;
+    }>(`/calendar/events/${detail.event.id}/field/client-link`, {
+      method: 'POST',
+      body: {},
+    });
     if (!result.ok) {
       setError(result.error.message);
+      return;
+    }
+    if (!result.data.token) {
+      // Retry da mesma tentativa: link já gerado segue válido, token cru
+      // não volta. Novo clique gera link novo (e revoga o anterior).
+      setNotice(
+        'Esta tentativa já tinha gerado o link do cliente (ele continua válido). Se não copiou, gere novamente para criar um link novo.',
+      );
       return;
     }
     setClientLink(`${window.location.origin}/acompanhar#${result.data.token}`);
@@ -454,13 +555,6 @@ export function FieldAppClient() {
     }
   }
 
-  const technicians = Array.from(
-    new Map(
-      appointments
-        .filter((item) => item.assignedTo)
-        .map((item) => [item.assignedTo!.id, item.assignedTo!]),
-    ).values(),
-  );
   const ownReminder = reminderConfigs[0] ?? null;
   const selectedStop = dayRoute?.stops.find((stop) => stop.id === detail?.event.id) ?? null;
 
@@ -495,6 +589,7 @@ export function FieldAppClient() {
   const reminderPanel = isManager ? (
     <section className="space-y-3">
       <h3 className="font-semibold">Lembrete Telegram do técnico (gestor)</h3>
+      {techniciansError ? <p className="text-sm text-red-500">{techniciansError}</p> : null}
       <p className="text-sm opacity-80">
         Aviso pelo bot da Inova antes do atendimento. O técnico precisa ter conversado com o bot;
         informe o id numérico do chat dele.
@@ -502,12 +597,14 @@ export function FieldAppClient() {
       <select
         value={reminderTechId}
         onChange={(event) => pickReminderTech(event.target.value)}
-        className="w-full rounded-lg border border-line bg-transparent p-3 text-sm"
+        className={technicianSelectClass}
         aria-label="Técnico do lembrete"
       >
-        <option value="">Selecione o técnico…</option>
+        <option value="" className={technicianOptionClass}>
+          Selecione o técnico…
+        </option>
         {technicians.map((tech) => (
-          <option key={tech.id} value={tech.id}>
+          <option key={tech.id} value={tech.id} className={technicianOptionClass}>
             {tech.name}
           </option>
         ))}

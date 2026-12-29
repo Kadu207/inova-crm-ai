@@ -9,7 +9,9 @@ import {
   Post,
   Put,
   Query,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CalendarEventStatus, UserRole } from '../generated/prisma/client';
 import { CalendarService } from './calendar.service';
@@ -25,6 +27,7 @@ import {
 import { CurrentUser, TenantId } from '../common/decorators/tenant.decorator';
 import { JwtPayload, Public, Roles } from '../common/constants';
 import { Throttle } from '@nestjs/throttler';
+import { IdempotencyKey, unwrapIdempotent } from '../idempotency/idempotency-key.decorator';
 
 @ApiTags('calendar')
 @ApiBearerAuth()
@@ -100,18 +103,31 @@ export class CalendarController {
   @ApiOperation({
     summary: 'Public booking request (phase 2): creates lead + requested event',
   })
-  publicBookingRequest(@Query('tenant') tenant = 'inova', @Body() dto: PublicBookingRequestDto) {
-    return this.calendar.publicBookingRequest(tenant, dto);
+  async publicBookingRequest(
+    @Query('tenant') tenant = 'inova',
+    @Body() dto: PublicBookingRequestDto,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    return unwrapIdempotent(
+      response,
+      await this.calendar.publicBookingRequestIdempotent(tenant, dto, new Date(), idempotencyKey),
+    );
   }
 
   @Post('events')
   @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES)
-  create(
+  async create(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload | undefined,
     @Body() dto: CreateCalendarEventDto,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.calendar.create(tenantId, dto, user?.sub);
+    return unwrapIdempotent(
+      response,
+      await this.calendar.createIdempotent(tenantId, dto, user?.sub, idempotencyKey),
+    );
   }
 
   @Patch('events/:id')
@@ -130,13 +146,25 @@ export class CalendarController {
   @ApiOperation({
     summary: 'Confirm a pending public request, choosing technician and travel (phase 2)',
   })
-  confirmBookingRequest(
+  async confirmBookingRequest(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload | undefined,
     @Param('id') id: string,
     @Body() dto: ConfirmBookingRequestDto,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.calendar.confirmBookingRequest(tenantId, id, dto, user?.sub);
+    return unwrapIdempotent(
+      response,
+      await this.calendar.confirmBookingRequestIdempotent(
+        tenantId,
+        id,
+        dto,
+        user?.sub,
+        new Date(),
+        idempotencyKey,
+      ),
+    );
   }
 
   @Post('events/:id/reject')
@@ -144,13 +172,25 @@ export class CalendarController {
   @ApiOperation({
     summary: 'Reject a pending public request, freeing the slot and keeping the lead (phase 2)',
   })
-  rejectBookingRequest(
+  async rejectBookingRequest(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload | undefined,
     @Param('id') id: string,
     @Body() dto: RejectBookingRequestDto,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.calendar.rejectBookingRequest(tenantId, id, dto, user?.sub);
+    return unwrapIdempotent(
+      response,
+      await this.calendar.rejectBookingRequestIdempotent(
+        tenantId,
+        id,
+        dto,
+        user?.sub,
+        new Date(),
+        idempotencyKey,
+      ),
+    );
   }
 
   @Delete('events/:id')

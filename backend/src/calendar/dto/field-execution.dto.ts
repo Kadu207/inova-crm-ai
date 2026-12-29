@@ -161,6 +161,14 @@ export class UploadFieldPhotoDto {
   @IsOptional()
   @IsISO8601()
   takenAt?: string;
+
+  @ApiPropertyOptional({
+    description: 'Chave da intenção de upload (spec 061 fatia 4, válida por 7 dias)',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  idempotencyKey?: string;
 }
 
 /** Campos do multipart da assinatura desenhada (arquivo PNG no campo `signature`). */
@@ -169,4 +177,12 @@ export class UploadSignatureDto {
   @IsString()
   @MaxLength(200)
   signatureName!: string;
+
+  @ApiPropertyOptional({
+    description: 'Chave da intenção de upload (spec 061 fatia 4, válida por 7 dias)',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  idempotencyKey?: string;
 }

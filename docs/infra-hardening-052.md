@@ -53,8 +53,9 @@ docker compose --env-file infrastructure/.env \
    `N8N_DB_PASSWORD=<nova>`.
 2. Parar `n8n` e `n8n-worker` (`docker compose ... stop n8n n8n-worker` com os
    dois composes). Sincronizar e rodar `bash infrastructure/scripts/setup-n8n-db-role.sh`
-   (cria o papel, transfere posse só de `n8n_crm`; script recusa rodar com o
-   n8n de pé e recusa senha repetida).
+   (cria o papel, transfere posse só de `n8n_crm` objeto a objeto — nunca
+   `REASSIGN OWNED`, que sempre falha no superuser bootstrap, spec 066;
+   script recusa rodar com o n8n de pé e recusa senha repetida).
 3. Recriar `n8n` e `n8n-worker`, validar: UI abre, um workflow de teste roda,
    lead de teste pelo site/Telegram continua entrando.
 4. Rollback: remover `N8N_DB_USER`/`N8N_DB_PASSWORD` do `.env` (volta ao dono

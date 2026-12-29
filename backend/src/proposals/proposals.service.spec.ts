@@ -45,9 +45,29 @@ const items = [
   },
 ];
 
+// Spec 072: cliente completo + pagamento para passar no portão.
+const clienteCompleto = {
+  clientType: 'PJ' as const,
+  clientName: 'Empresa Exemplo LTDA',
+  clientDocument: '11.222.333/0001-81',
+  clientContactName: 'Maria Responsável',
+  clientPhone: '(31) 3333-4444',
+  clientWhatsapp: '(31) 99999-8888',
+  clientEmail: 'contato@empresaexemplo.com.br',
+  clientPostalCode: '36400-000',
+  clientAddressLine: 'Rua Exemplo',
+  clientAddressNumber: '123',
+  clientNeighborhood: 'Centro',
+  clientCity: 'Conselheiro Lafaiete',
+  clientState: 'MG',
+  paymentMethod: 'PIX' as const,
+  paymentOptions: [{ method: 'PIX' as const }, { method: 'CASH' as const }],
+};
+
 async function draftProposal(service: ProposalsService) {
   return service.create(TENANT, comercial, {
     title: 'CFTV loja',
+    ...clienteCompleto,
     leadId: 'lead-1',
     companyId: 'company-1',
     discountValue: 200,
@@ -284,6 +304,7 @@ describe('Propostas — endereço do cliente (BuscaCEP)', () => {
     const { service } = makeService();
     const draft = await service.create(TENANT, comercial, {
       title: 'CFTV com endereço',
+      ...clienteCompleto,
       leadId: 'lead-1',
       clientPostalCode: '36400000',
       clientAddressLine: ' Rua Exemplo ',
@@ -320,5 +341,79 @@ describe('Propostas — endereço do cliente (BuscaCEP)', () => {
     await expect(
       service.create(TENANT, comercial, { title: 'X', clientState: 'XX', items }),
     ).rejects.toThrow(BadRequestException);
+  });
+});
+
+describe('Propostas — reenvio com token idempotente (spec 061 fatia 5)', () => {
+  const KEY = '11111111-2222-4333-8444-555555555555';
+  const KEY2 = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+
+  async function approvedProposal(service: ProposalsService) {
+    const draft = await draftProposal(service);
+    await service.submitForApproval(TENANT, comercial, draft.id as string);
+    await service.approve(TENANT, diretor, draft.id as string, { note: 'ok' });
+    return draft.id as string;
+  }
+
+  it('retry com a mesma chave não rotaciona o token nem republica auditoria; replay sem token cru', async () => {
+    const { prisma, service } = makeService();
+    const id = await approvedProposal(service);
+    const attempt = { actorId: comercial.sub, idempotencyKey: KEY };
+    const first = await service.send(TENANT, comercial, id, attempt);
+    expect(first.acceptanceToken).toBeTruthy();
+    expect(first.idempotencyReplayed).toBe(false);
+
+    const replay = await service.send(TENANT, comercial, id, attempt);
+    expect(replay.idempotencyReplayed).toBe(true);
+    expect(replay.acceptanceToken).toBeNull();
+    // O link da primeira tentativa continua válido (não foi invalidado).
+    const view = await service.publicView('inova', first.acceptanceToken as string);
+    expect(view.status).toBe(ProposalStatus.SENT);
+    const sentAudits = prisma.auditLogs.filter((log) =>
+      ['sent_to_client', 'resent_to_client'].includes(
+        (log.metadata as Record<string, unknown>)?.event as string,
+      ),
+    );
+    expect(sentAudits).toHaveLength(1);
+    // Snapshot nunca guarda o token cru.
+    expect(JSON.stringify(prisma.idempotencyRecords)).not.toContain(
+      first.acceptanceToken as string,
+    );
+  });
+
+  it('chave nova é reenvio intencional: rotaciona e invalida o link anterior', async () => {
+    const { service } = makeService();
+    const id = await approvedProposal(service);
+    const first = await service.send(TENANT, comercial, id, {
+      actorId: comercial.sub,
+      idempotencyKey: KEY,
+    });
+    const second = await service.send(TENANT, comercial, id, {
+      actorId: comercial.sub,
+      idempotencyKey: KEY2,
+    });
+    expect(second.acceptanceToken).toBeTruthy();
+    expect(second.acceptanceToken).not.toBe(first.acceptanceToken);
+    await expect(service.publicView('inova', first.acceptanceToken as string)).rejects.toThrow(
+      NotFoundException,
+    );
+    expect((await service.publicView('inova', second.acceptanceToken as string)).status).toBe(
+      ProposalStatus.SENT,
+    );
+  });
+
+  it('mesma chave em outra proposta é 422 sem executar; replay após rebaixamento é negado', async () => {
+    const { prisma, service } = makeService();
+    const id = await approvedProposal(service);
+    const otherId = await approvedProposal(service);
+    const attempt = { actorId: comercial.sub, idempotencyKey: KEY };
+    await service.send(TENANT, comercial, id, attempt);
+    await expect(service.send(TENANT, comercial, otherId, attempt)).rejects.toMatchObject({
+      status: 422,
+    });
+    // Rebaixado no banco depois da tentativa: replay não entrega sucesso antigo.
+    const user = prisma.users.find((u) => u.id === comercial.sub);
+    if (user) user.role = UserRole.SUPPORT;
+    await expect(service.send(TENANT, comercial, id, attempt)).rejects.toThrow(ForbiddenException);
   });
 });

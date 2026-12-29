@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { Task, TaskStatus, Prisma, UserRole } from '../generated/prisma/client';
 import { actorCreateFields, actorUpdateFields, detailOwnerInclude } from '../common/audit-fields';
 import { listResult, ListQueryInput, ListResult, parseListQuery } from '../common/list-query';
@@ -6,12 +6,23 @@ import { notDeleted } from '../common/soft-delete';
 import { ftsSearchPage, orderByIds } from '../common/full-text-search';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateTaskDto, UpdateTaskDto } from './dto/task.dto';
+import {
+  IdempotencyAttempt,
+  IdempotencyService,
+  IdempotentResult,
+} from '../idempotency/idempotency.service';
 
 export type TaskActor = { sub: string; role: UserRole };
 
 @Injectable()
 export class TasksService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly idempotency: IdempotencyService;
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() idempotency?: IdempotencyService,
+  ) {
+    this.idempotency = idempotency ?? new IdempotencyService(prisma);
+  }
 
   async findAll(
     tenantId: string,
@@ -69,17 +80,55 @@ export class TasksService {
     return task;
   }
 
-  create(tenantId: string, dto: CreateTaskDto, actorUserId?: string): Promise<Task> {
-    return this.prisma.task.create({
-      data: {
-        tenantId,
-        title: dto.title,
-        description: dto.description,
-        priority: dto.priority,
-        opportunityId: dto.opportunityId,
-        dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
-        ...actorCreateFields(actorUserId),
+  async create(
+    tenantId: string,
+    dto: CreateTaskDto,
+    actorUserId?: string,
+    attempt: IdempotencyAttempt = {},
+  ): Promise<Task> {
+    return (await this.createIdempotent(tenantId, dto, actorUserId, attempt)).result;
+  }
+
+  /** Spec 061 fatia 3 (classe C). */
+  createIdempotent(
+    tenantId: string,
+    dto: CreateTaskDto,
+    actorUserId?: string,
+    attempt: IdempotencyAttempt = {},
+  ): Promise<IdempotentResult<Task>> {
+    return this.idempotency.executeCreate<Task>({
+      tenantId,
+      attempt: {
+        actorId: attempt.actorId ?? actorUserId,
+        idempotencyKey: attempt.idempotencyKey,
       },
+      operationId: 'task.create',
+      resourceType: 'task',
+      fingerprintPayload: { dto },
+      replayRoles: [UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES],
+      create: async (tx) => {
+        if (dto.opportunityId) {
+          const opportunity = await tx.opportunity.findFirst({
+            where: { id: dto.opportunityId, tenantId },
+            select: { id: true },
+          });
+          if (!opportunity) {
+            throw new NotFoundException(`Opportunity ${dto.opportunityId} not found`);
+          }
+        }
+        return tx.task.create({
+          data: {
+            tenantId,
+            title: dto.title,
+            description: dto.description,
+            priority: dto.priority,
+            opportunityId: dto.opportunityId,
+            dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
+            ...actorCreateFields(actorUserId),
+          },
+        });
+      },
+      reload: (tx, id) => tx.task.findFirst({ where: { id, tenantId, ...notDeleted } }),
     });
   }
 

@@ -1,4 +1,7 @@
-import { Body, Controller, Get, Header, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, Header, Param, Post, Res } from '@nestjs/common';
+import { IdempotencyKey, unwrapIdempotent } from '../idempotency/idempotency-key.decorator';
+import type { Response } from 'express';
+
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '../generated/prisma/client';
 import { CurrentUser, TenantId } from '../common/decorators/tenant.decorator';
@@ -35,21 +38,37 @@ export class BulkController {
 
   @Post('export')
   @Roles(UserRole.ADMIN, UserRole.MANAGER)
-  export(
+  async export(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload | undefined,
     @Body() dto: CreateBulkExportDto,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.bulkService.startExport(tenantId, dto, resolveActorId(user?.sub));
+    return unwrapIdempotent(
+      response,
+      await this.bulkService.startExportIdempotent(tenantId, dto, resolveActorId(user?.sub), {
+        actorId: resolveActorId(user?.sub),
+        idempotencyKey,
+      }),
+    );
   }
 
   @Post('import')
   @Roles(UserRole.ADMIN, UserRole.MANAGER)
-  import(
+  async import(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload | undefined,
     @Body() dto: CreateBulkImportDto,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.bulkService.startImport(tenantId, dto, resolveActorId(user?.sub));
+    return unwrapIdempotent(
+      response,
+      await this.bulkService.startImportIdempotent(tenantId, dto, resolveActorId(user?.sub), {
+        actorId: resolveActorId(user?.sub),
+        idempotencyKey,
+      }),
+    );
   }
 }

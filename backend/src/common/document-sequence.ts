@@ -41,7 +41,7 @@ export async function auditDocumentEvent(
       action: event === 'created' ? 'CREATE' : 'UPDATE',
       entityType,
       entityId,
-      metadata: { event, ...metadata } as Prisma.InputJsonValue,
+      metadata: { source: 'crm', event, ...metadata } as Prisma.InputJsonValue,
     },
   });
 }

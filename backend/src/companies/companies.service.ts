@@ -1,15 +1,26 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import { Company, Prisma } from '../generated/prisma/client';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { Company, Prisma, UserRole } from '../generated/prisma/client';
 import { actorCreateFields, actorUpdateFields, detailAuditInclude } from '../common/audit-fields';
 import { listResult, ListQueryInput, ListResult, parseListQuery } from '../common/list-query';
 import { notDeleted } from '../common/soft-delete';
 import { ftsSearchPage, orderByIds } from '../common/full-text-search';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateCompanyDto, UpdateCompanyDto } from './dto/company.dto';
+import {
+  IdempotencyAttempt,
+  IdempotencyService,
+  IdempotentResult,
+} from '../idempotency/idempotency.service';
 
 @Injectable()
 export class CompaniesService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly idempotency: IdempotencyService;
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() idempotency?: IdempotencyService,
+  ) {
+    this.idempotency = idempotency ?? new IdempotencyService(prisma);
+  }
 
   async findAll(tenantId: string, query: ListQueryInput = {}): Promise<ListResult<Company>> {
     const q = parseListQuery(query);
@@ -57,9 +68,37 @@ export class CompaniesService {
     return company;
   }
 
-  create(tenantId: string, dto: CreateCompanyDto, actorUserId?: string): Promise<Company> {
-    return this.prisma.company.create({
-      data: { tenantId, ...dto, ...actorCreateFields(actorUserId) },
+  async create(
+    tenantId: string,
+    dto: CreateCompanyDto,
+    actorUserId?: string,
+    attempt: IdempotencyAttempt = {},
+  ): Promise<Company> {
+    return (await this.createIdempotent(tenantId, dto, actorUserId, attempt)).result;
+  }
+
+  /** Spec 061 fatia 3 (classe C). */
+  createIdempotent(
+    tenantId: string,
+    dto: CreateCompanyDto,
+    actorUserId?: string,
+    attempt: IdempotencyAttempt = {},
+  ): Promise<IdempotentResult<Company>> {
+    return this.idempotency.executeCreate<Company>({
+      tenantId,
+      attempt: {
+        actorId: attempt.actorId ?? actorUserId,
+        idempotencyKey: attempt.idempotencyKey,
+      },
+      operationId: 'company.create',
+      resourceType: 'company',
+      fingerprintPayload: { dto },
+      replayRoles: [UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES],
+      create: (tx) =>
+        tx.company.create({
+          data: { tenantId, ...dto, ...actorCreateFields(actorUserId) },
+        }),
+      reload: (tx, id) => tx.company.findFirst({ where: { id, tenantId, ...notDeleted } }),
     });
   }
 

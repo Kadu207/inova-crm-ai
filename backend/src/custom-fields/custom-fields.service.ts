@@ -1,16 +1,28 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import {
   CustomFieldDefinition,
   CustomFieldModule,
   CustomFieldType,
   Prisma,
+  UserRole,
 } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateCustomFieldDto, UpdateCustomFieldDto } from './dto/custom-field.dto';
+import {
+  IdempotencyAttempt,
+  IdempotencyService,
+  IdempotentResult,
+} from '../idempotency/idempotency.service';
 
 @Injectable()
 export class CustomFieldsService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly idempotency: IdempotencyService;
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() idempotency?: IdempotencyService,
+  ) {
+    this.idempotency = idempotency ?? new IdempotencyService(prisma);
+  }
 
   findAll(tenantId: string, module?: CustomFieldModule): Promise<CustomFieldDefinition[]> {
     return this.prisma.customFieldDefinition.findMany({
@@ -20,22 +32,47 @@ export class CustomFieldsService {
   }
 
   async findOne(tenantId: string, id: string): Promise<CustomFieldDefinition> {
-    const row = await this.prisma.customFieldDefinition.findFirst({ where: { id, tenantId } });
+    const row = await this.prisma.customFieldDefinition.findFirst({
+      where: { id, tenantId },
+    });
     if (!row) throw new NotFoundException(`CustomFieldDefinition ${id} not found`);
     return row;
   }
 
-  create(tenantId: string, dto: CreateCustomFieldDto): Promise<CustomFieldDefinition> {
-    return this.prisma.customFieldDefinition.create({
-      data: {
-        tenantId,
-        module: dto.module,
-        apiName: dto.apiName,
-        label: dto.label,
-        type: dto.type,
-        required: dto.required ?? false,
-        options: dto.options === undefined ? undefined : (dto.options as Prisma.InputJsonValue),
-      },
+  async create(
+    tenantId: string,
+    dto: CreateCustomFieldDto,
+    attempt: IdempotencyAttempt = {},
+  ): Promise<CustomFieldDefinition> {
+    return (await this.createIdempotent(tenantId, dto, attempt)).result;
+  }
+
+  /** Spec 061 fatia 3 (classe C); unique(module,apiName) segue barrando duplicado intencional. */
+  createIdempotent(
+    tenantId: string,
+    dto: CreateCustomFieldDto,
+    attempt: IdempotencyAttempt = {},
+  ): Promise<IdempotentResult<CustomFieldDefinition>> {
+    return this.idempotency.executeCreate<CustomFieldDefinition>({
+      tenantId,
+      attempt,
+      operationId: 'custom-field.create',
+      resourceType: 'custom-field',
+      fingerprintPayload: { dto },
+      replayRoles: [UserRole.ADMIN, UserRole.MANAGER],
+      create: (tx) =>
+        tx.customFieldDefinition.create({
+          data: {
+            tenantId,
+            module: dto.module,
+            apiName: dto.apiName,
+            label: dto.label,
+            type: dto.type,
+            required: dto.required ?? false,
+            options: dto.options === undefined ? undefined : (dto.options as Prisma.InputJsonValue),
+          },
+        }),
+      reload: (tx, id) => tx.customFieldDefinition.findFirst({ where: { id, tenantId } }),
     });
   }
 
@@ -59,7 +96,9 @@ export class CustomFieldsService {
 
   async remove(tenantId: string, id: string): Promise<void> {
     await this.findOne(tenantId, id);
-    await this.prisma.customFieldDefinition.deleteMany({ where: { id, tenantId } });
+    await this.prisma.customFieldDefinition.deleteMany({
+      where: { id, tenantId },
+    });
   }
 
   /**

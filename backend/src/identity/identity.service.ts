@@ -4,12 +4,18 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { User, UserRole } from '../generated/prisma/client';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateUserDto, UpdateUserDto } from './dto/user.dto';
 import { ROLE_PERMISSIONS } from './roles';
+import {
+  IdempotencyAttempt,
+  IdempotencyService,
+  IdempotentResult,
+} from '../idempotency/idempotency.service';
 
 export type SafeUser = Omit<
   User,
@@ -18,7 +24,13 @@ export type SafeUser = Omit<
 
 @Injectable()
 export class IdentityService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly idempotency: IdempotencyService;
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() idempotency?: IdempotencyService,
+  ) {
+    this.idempotency = idempotency ?? new IdempotencyService(prisma);
+  }
 
   permissions() {
     return ROLE_PERMISSIONS;
@@ -35,25 +47,57 @@ export class IdentityService {
     return this.toSafeUser(user);
   }
 
-  async create(tenantId: string, dto: CreateUserDto): Promise<SafeUser> {
+  async create(
+    tenantId: string,
+    dto: CreateUserDto,
+    attempt: IdempotencyAttempt = {},
+  ): Promise<SafeUser> {
+    return (await this.createIdempotent(tenantId, dto, attempt)).result;
+  }
+
+  /**
+   * Spec 061 fatia 3 (classe C): retry com a mesma chave devolve o
+   * usuário criado (sem hash); e-mail duplicado intencional segue 409.
+   * A senha entra só no fingerprint HMAC, nunca em snapshot/resposta.
+   */
+  createIdempotent(
+    tenantId: string,
+    dto: CreateUserDto,
+    attempt: IdempotencyAttempt = {},
+  ): Promise<IdempotentResult<SafeUser>> {
     this.assertAssignableRole(dto.role);
     const name = this.normalizeName(dto.name);
     const email = dto.email.trim().toLowerCase();
-    const existing = await this.prisma.user.findUnique({
-      where: { tenantId_email: { tenantId, email } },
-    });
-    if (existing) throw new ConflictException('Email already exists');
-    const passwordHash = await bcrypt.hash(dto.password, 12);
-    const user = await this.prisma.user.create({
-      data: {
-        tenantId,
-        email,
-        name,
-        passwordHash,
-        role: (dto.role as UserRole | undefined) ?? UserRole.SUPPORT,
+    return this.idempotency.executeCreate<SafeUser & { id: string }>({
+      tenantId,
+      attempt,
+      operationId: 'user.create',
+      resourceType: 'user',
+      fingerprintPayload: { dto: { ...dto, email, name } },
+      replayRoles: [UserRole.ADMIN],
+      create: async (tx) => {
+        const existing = await tx.user.findFirst({
+          where: { tenantId, email },
+          select: { id: true },
+        });
+        if (existing) throw new ConflictException('Email already exists');
+        const passwordHash = await bcrypt.hash(dto.password, 12);
+        const user = await tx.user.create({
+          data: {
+            tenantId,
+            email,
+            name,
+            passwordHash,
+            role: (dto.role as UserRole | undefined) ?? UserRole.SUPPORT,
+          },
+        });
+        return this.toSafeUser(user);
+      },
+      reload: async (tx, id) => {
+        const user = await tx.user.findFirst({ where: { id, tenantId } });
+        return user ? this.toSafeUser(user) : null;
       },
     });
-    return this.toSafeUser(user);
   }
 
   async update(

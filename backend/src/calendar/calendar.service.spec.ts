@@ -2,17 +2,34 @@ import { BadRequestException, ConflictException, NotFoundException } from '@nest
 import { CalendarService } from './calendar.service';
 
 describe('CalendarService', () => {
+  // Spec 061 fatia 1: create/confirm/reject/booking rodam dentro da
+  // transação do núcleo de idempotência (tx), com locks e updateMany
+  // condicional. O mock de tx simula esse caminho.
+  const txState: { current: Record<string, unknown> | null } = {
+    current: null,
+  };
   const tx = {
+    $queryRaw: jest.fn().mockResolvedValue([{ id: 'locked-1' }]),
+    $executeRaw: jest.fn().mockResolvedValue(1),
     tenantConfig: {
       findUnique: jest.fn().mockResolvedValue({ value: { technicianIds: ['user-1', 'user-2'] } }),
     },
-    user: { findMany: jest.fn().mockResolvedValue([{ id: 'user-1' }, { id: 'user-2' }]) },
+    user: {
+      findMany: jest.fn().mockResolvedValue([{ id: 'user-1' }, { id: 'user-2' }]),
+      findFirst: jest.fn().mockResolvedValue({ id: 'user-1' }),
+    },
+    conversation: { findFirst: jest.fn().mockResolvedValue({ id: 'conv-1' }) },
+    task: { findFirst: jest.fn().mockResolvedValue({ id: 'task-1' }) },
     calendarEvent: {
       findMany: jest.fn().mockResolvedValue([]),
-      findFirst: jest.fn().mockResolvedValue(null),
+      findFirst: jest.fn().mockImplementation(() => Promise.resolve(txState.current)),
       update: jest
         .fn()
         .mockImplementation(({ where, data }) => Promise.resolve({ id: where.id, ...data })),
+      updateMany: jest.fn().mockImplementation(({ where, data }) => {
+        txState.current = { ...(txState.current ?? {}), id: where.id, ...data };
+        return Promise.resolve({ count: 1 });
+      }),
       create: jest
         .fn()
         .mockImplementation(({ data }) => Promise.resolve({ id: 'ev-public-1', ...data })),
@@ -55,7 +72,10 @@ describe('CalendarService', () => {
       findFirst: jest.fn().mockResolvedValue({
         id: 'lead-1',
         notes: 'Solicitação pela página pública de horários.',
-        customFields: { origin: 'public-booking', retentionExpiresAt: '2026-12-22T11:00:00.000Z' },
+        customFields: {
+          origin: 'public-booking',
+          retentionExpiresAt: '2026-12-22T11:00:00.000Z',
+        },
       }),
       update: jest.fn().mockResolvedValue({ id: 'lead-1' }),
     },
@@ -73,12 +93,39 @@ describe('CalendarService', () => {
     // never the tenant-scoped delegates (they require ALS tenant context,
     // which @Public routes never get — production 500 regression).
     withTenant: jest.fn((_tenantId: string, fn: (tx: unknown) => Promise<unknown>) => fn(tx)),
+    // Spec 061 fatia 2b: ledger de notificações do booking.
+    notificationDelivery: {
+      create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({
+        id: 'nd-1',
+        ...data,
+      })),
+      findFirst: jest.fn(async () => null),
+      findMany: jest.fn(async () => []),
+      updateMany: jest.fn(async () => ({ count: 1 })),
+    },
   };
   const config = { get: jest.fn().mockReturnValue(undefined) };
-  const telegramNotifier = { notifyNewBookingRequest: jest.fn().mockResolvedValue(undefined) };
+  const telegramNotifier = {
+    notifyNewBookingRequest: jest.fn().mockResolvedValue(undefined),
+    buildText: jest.fn((input: unknown) => JSON.stringify(input)),
+    sendOutcome: jest.fn().mockResolvedValue({ outcome: 'sent' }),
+  };
   const service = new CalendarService(prisma as never, config as never, telegramNotifier as never);
 
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    txState.current = null;
+    tx.$queryRaw.mockResolvedValue([{ id: 'locked-1' }]);
+    tx.$executeRaw.mockResolvedValue(1);
+    tx.calendarEvent.findFirst.mockImplementation(() => Promise.resolve(txState.current));
+    tx.calendarEvent.updateMany.mockImplementation(({ where, data }) => {
+      txState.current = { ...(txState.current ?? {}), id: where.id, ...data };
+      return Promise.resolve({ count: 1 });
+    });
+    tx.user.findFirst.mockResolvedValue({ id: 'user-1' });
+    tx.conversation.findFirst.mockResolvedValue({ id: 'conv-1' });
+    tx.task.findFirst.mockResolvedValue({ id: 'task-1' });
+  });
 
   it('creates a CRM event scoped by tenant', async () => {
     const row = await service.create('tenant-a', {
@@ -88,9 +135,12 @@ describe('CalendarService', () => {
       conversationId: 'conv-1',
     });
     expect(row.tenantId).toBe('tenant-a');
-    expect(prisma.calendarEvent.create).toHaveBeenCalledWith(
+    expect(tx.calendarEvent.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ tenantId: 'tenant-a', conversationId: 'conv-1' }),
+        data: expect.objectContaining({
+          tenantId: 'tenant-a',
+          conversationId: 'conv-1',
+        }),
       }),
     );
   });
@@ -135,7 +185,7 @@ describe('CalendarService', () => {
   });
 
   it('rejects a technician from another tenant', async () => {
-    prisma.user.findFirst.mockResolvedValueOnce(null);
+    tx.user.findFirst.mockResolvedValueOnce(null);
     await expect(
       service.create('tenant-a', {
         title: 'X',
@@ -144,11 +194,11 @@ describe('CalendarService', () => {
         assignedToId: 'user-other-tenant',
       } as never),
     ).rejects.toBeInstanceOf(BadRequestException);
-    expect(prisma.calendarEvent.create).not.toHaveBeenCalled();
+    expect(tx.calendarEvent.create).not.toHaveBeenCalled();
   });
 
   it('rejects a lead from another tenant', async () => {
-    prisma.lead.findFirst.mockResolvedValueOnce(null);
+    tx.lead.findFirst.mockResolvedValueOnce(null);
     await expect(
       service.create('tenant-a', {
         title: 'X',
@@ -162,7 +212,7 @@ describe('CalendarService', () => {
   it('blocks overlapping appointments for the same technician, counting travel', async () => {
     // Existing 10:00-11:00; candidate 11:15-12:00 with 30min travel
     // occupies from 10:45, overlapping the existing appointment.
-    prisma.calendarEvent.findMany.mockResolvedValueOnce([
+    tx.calendarEvent.findMany.mockResolvedValueOnce([
       {
         id: 'ev-existing',
         title: 'Visita anterior',
@@ -180,11 +230,11 @@ describe('CalendarService', () => {
         assignedToId: 'user-1',
       } as never),
     ).rejects.toBeInstanceOf(ConflictException);
-    expect(prisma.calendarEvent.create).not.toHaveBeenCalled();
+    expect(tx.calendarEvent.create).not.toHaveBeenCalled();
   });
 
   it('allows back-to-back appointments when travel fits', async () => {
-    prisma.calendarEvent.findMany.mockResolvedValueOnce([
+    tx.calendarEvent.findMany.mockResolvedValueOnce([
       {
         id: 'ev-existing',
         title: 'Visita anterior',
@@ -228,7 +278,10 @@ describe('CalendarService', () => {
     });
     expect(prisma.calendarEvent.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ assignedToId: 'user-1', status: 'CONFIRMED' }),
+        where: expect.objectContaining({
+          assignedToId: 'user-1',
+          status: 'CONFIRMED',
+        }),
       }),
     );
   });
@@ -275,7 +328,11 @@ describe('CalendarService', () => {
         travelMinutes: 30,
         notes: '=2+2 não é fórmula',
         assignedTo: { id: 'user-1', name: 'Carlos' },
-        lead: { id: 'lead-1', title: 'Lead', contact: { id: 'c1', name: 'Ana', phone: '319999' } },
+        lead: {
+          id: 'lead-1',
+          title: 'Lead',
+          contact: { id: 'c1', name: 'Ana', phone: '319999' },
+        },
         conversation: null,
       },
     ]);
@@ -329,8 +386,15 @@ describe('CalendarService', () => {
       address: 'Rua A, 100',
       notes: 'portão azul',
       assignedTo: { id: assignedToId, name: 'Técnico' },
-      lead: { id: 'lead-1', title: 'Lead', contact: { id: 'c1', name: 'Ana', phone: '319999' } },
-      conversation: { id: 'conv-1', contact: { id: 'c1', name: 'Ana', phone: '319999' } },
+      lead: {
+        id: 'lead-1',
+        title: 'Lead',
+        contact: { id: 'c1', name: 'Ana', phone: '319999' },
+      },
+      conversation: {
+        id: 'conv-1',
+        contact: { id: 'c1', name: 'Ana', phone: '319999' },
+      },
     });
 
     it('SUPPORT só lista os próprios eventos, mesmo pedindo outro técnico', async () => {
@@ -343,7 +407,10 @@ describe('CalendarService', () => {
       );
       expect(prisma.calendarEvent.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: expect.objectContaining({ tenantId: 'tenant-a', assignedToId: 'tech-1' }),
+          where: expect.objectContaining({
+            tenantId: 'tenant-a',
+            assignedToId: 'tech-1',
+          }),
         }),
       );
       expect(prisma.task.findMany).toHaveBeenCalledWith(
@@ -381,9 +448,17 @@ describe('CalendarService', () => {
         viewer,
       );
       const [other, own] = result.events as Record<string, unknown>[];
-      expect(other).toMatchObject({ address: null, notes: null, lead: null, conversation: null });
+      expect(other).toMatchObject({
+        address: null,
+        notes: null,
+        lead: null,
+        conversation: null,
+      });
       expect(JSON.stringify(other)).not.toContain('319999');
-      expect(own).toMatchObject({ address: 'Rua A, 100', notes: 'portão azul' });
+      expect(own).toMatchObject({
+        address: 'Rua A, 100',
+        notes: 'portão azul',
+      });
     });
 
     it('ADMIN mantém janela longa e detalhe completo', async () => {
@@ -421,8 +496,16 @@ describe('CalendarService', () => {
         bookingMode: 'REQUEST',
         technicianIds: [],
       });
-      expect(config.windows).toContainEqual({ weekday: 1, start: '08:00', end: '18:30' });
-      expect(config.windows).toContainEqual({ weekday: 6, start: '08:30', end: '12:30' });
+      expect(config.windows).toContainEqual({
+        weekday: 1,
+        start: '08:00',
+        end: '18:30',
+      });
+      expect(config.windows).toContainEqual({
+        weekday: 6,
+        start: '08:30',
+        end: '12:30',
+      });
       expect(config.windows.some((w) => w.weekday === 0)).toBe(false);
     });
 
@@ -436,7 +519,9 @@ describe('CalendarService', () => {
       expect(config.durationMinutes).toBe(60);
       expect(prisma.tenantConfig.upsert).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { tenantId_key: { tenantId: 'tenant-a', key: 'agendaAvailability' } },
+          where: {
+            tenantId_key: { tenantId: 'tenant-a', key: 'agendaAvailability' },
+          },
         }),
       );
     });
@@ -451,14 +536,18 @@ describe('CalendarService', () => {
         service.updateAvailabilityConfig('tenant-a', { travelMinutes: 999 }),
       ).rejects.toThrow(BadRequestException);
       await expect(
-        service.updateAvailabilityConfig('tenant-a', { bookingMode: 'AUTO' as never }),
+        service.updateAvailabilityConfig('tenant-a', {
+          bookingMode: 'AUTO' as never,
+        }),
       ).rejects.toThrow(BadRequestException);
     });
 
     it('rejects technician from another tenant', async () => {
       prisma.user.findMany.mockResolvedValue([{ id: 'user-1' }]);
       await expect(
-        service.updateAvailabilityConfig('tenant-a', { technicianIds: ['user-1', 'outsider'] }),
+        service.updateAvailabilityConfig('tenant-a', {
+          technicianIds: ['user-1', 'outsider'],
+        }),
       ).rejects.toThrow(BadRequestException);
       expect(prisma.tenantConfig.upsert).not.toHaveBeenCalled();
     });
@@ -474,7 +563,9 @@ describe('CalendarService', () => {
       });
       expect(prisma.withTenant).toHaveBeenCalledWith('tenant-a', expect.any(Function));
       expect(tx.tenantConfig.findUnique).toHaveBeenCalledWith({
-        where: { tenantId_key: { tenantId: 'tenant-a', key: 'agendaAvailability' } },
+        where: {
+          tenantId_key: { tenantId: 'tenant-a', key: 'agendaAvailability' },
+        },
       });
       // Capacity comes from the configured participants only.
       expect(tx.user.findMany).not.toHaveBeenCalled();
@@ -538,7 +629,11 @@ describe('CalendarService', () => {
     it('creates lead + REQUESTED event inside withTenant, with 24h retention', async () => {
       const result = await service.publicBookingRequest('inova', dto, now);
 
-      expect(prisma.withTenant).toHaveBeenCalledWith('tenant-a', expect.any(Function));
+      expect(prisma.withTenant).toHaveBeenCalledWith(
+        'tenant-a',
+        expect.any(Function),
+        expect.anything(),
+      );
       // Regression: tenant-scoped delegates throw without ALS tenant context.
       expect(prisma.calendarEvent.create).not.toHaveBeenCalled();
       expect(tx.contact.create).toHaveBeenCalledWith(
@@ -588,16 +683,28 @@ describe('CalendarService', () => {
         deduplicated: false,
         retentionExpiresAt: '2026-12-22T11:00:00.000Z',
       });
-      // New request notifies Carlos on Telegram with the booking data.
-      expect(telegramNotifier.notifyNewBookingRequest).toHaveBeenCalledWith({
-        name: 'Maria Silva',
-        whatsapp: '5531999990000',
-        city: 'Conselheiro Lafaiete',
-        state: 'MG',
-        serviceLabel: 'Visita técnica',
-        startsAt: new Date('2026-12-22T13:00:00.000Z'),
-        direct: false,
-      });
+      // New request notifies Carlos on Telegram via the ledger (fatia 2b):
+      // texto montado dos dados do booking e envio classificado uma vez.
+      expect(telegramNotifier.buildText).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'Maria Silva',
+          whatsapp: '5531999990000',
+          city: 'Conselheiro Lafaiete',
+          state: 'MG',
+          serviceLabel: 'Visita técnica',
+          startsAt: new Date('2026-12-22T13:00:00.000Z'),
+          direct: false,
+        }),
+      );
+      expect(telegramNotifier.sendOutcome).toHaveBeenCalledTimes(1);
+      expect(prisma.notificationDelivery.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            kind: 'booking-request',
+            state: 'pending',
+          }),
+        }),
+      );
       // No internal ids in the public response.
       expect(JSON.stringify(result)).not.toContain('lead-public-1');
       expect(JSON.stringify(result)).not.toContain('ev-public-1');
@@ -685,7 +792,10 @@ describe('CalendarService', () => {
     });
 
     it('reuses a pending request from the same WhatsApp instead of duplicating', async () => {
-      tx.contact.findFirst.mockResolvedValueOnce({ id: 'contact-1', name: 'Maria Silva' });
+      tx.contact.findFirst.mockResolvedValueOnce({
+        id: 'contact-1',
+        name: 'Maria Silva',
+      });
       tx.calendarEvent.findFirst.mockResolvedValueOnce({
         id: 'ev-pending',
         leadId: 'lead-1',
@@ -704,13 +814,16 @@ describe('CalendarService', () => {
       expect(tx.calendarEvent.create).not.toHaveBeenCalled();
       expect(tx.lead.update).toHaveBeenCalled();
       // Deduplicated requests never re-notify.
-      expect(telegramNotifier.notifyNewBookingRequest).not.toHaveBeenCalled();
+      expect(telegramNotifier.sendOutcome).not.toHaveBeenCalled();
     });
 
     it('still succeeds when the Telegram notification fails', async () => {
-      telegramNotifier.notifyNewBookingRequest.mockRejectedValueOnce(new Error('telegram down'));
+      telegramNotifier.sendOutcome.mockRejectedValueOnce(new Error('telegram down'));
       const result = await service.publicBookingRequest('inova', dto, now);
-      expect(result).toMatchObject({ status: 'REQUESTED', deduplicated: false });
+      expect(result).toMatchObject({
+        status: 'REQUESTED',
+        deduplicated: false,
+      });
       expect(tx.lead.create).toHaveBeenCalled();
       expect(tx.calendarEvent.create).toHaveBeenCalled();
     });
@@ -726,7 +839,9 @@ describe('CalendarService', () => {
         retentionExpiresAt: null,
       });
       expect(tx.calendarEvent.create).toHaveBeenCalledWith(
-        expect.objectContaining({ data: expect.objectContaining({ status: 'CONFIRMED' }) }),
+        expect.objectContaining({
+          data: expect.objectContaining({ status: 'CONFIRMED' }),
+        }),
       );
     });
   });
@@ -749,6 +864,7 @@ describe('CalendarService', () => {
 
     it('confirms choosing the technician and adjusting travel, clearing retention', async () => {
       prisma.calendarEvent.findFirst.mockResolvedValueOnce({ ...requested });
+      txState.current = { ...requested };
       const row = await service.confirmBookingRequest(
         'tenant-a',
         'ev-req-1',
@@ -763,11 +879,13 @@ describe('CalendarService', () => {
         retentionExpiresAt: null,
         updatedById: 'user-1',
       });
-      expect(prisma.lead.update).toHaveBeenCalledWith(
+      expect(tx.lead.update).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: 'lead-1' },
           data: expect.objectContaining({
-            customFields: expect.objectContaining({ bookingStatus: 'confirmed' }),
+            customFields: expect.objectContaining({
+              bookingStatus: 'confirmed',
+            }),
           }),
         }),
       );
@@ -775,7 +893,8 @@ describe('CalendarService', () => {
 
     it('confirm defaults travel to the requested buffer and blocks technician conflicts', async () => {
       prisma.calendarEvent.findFirst.mockResolvedValueOnce({ ...requested });
-      prisma.calendarEvent.findMany.mockResolvedValueOnce([
+      txState.current = { ...requested };
+      tx.calendarEvent.findMany.mockResolvedValueOnce([
         {
           id: 'ev-other',
           title: 'Outra visita',
@@ -793,7 +912,7 @@ describe('CalendarService', () => {
           now,
         ),
       ).rejects.toThrow(ConflictException);
-      expect(prisma.calendarEvent.update).not.toHaveBeenCalled();
+      expect(tx.calendarEvent.updateMany).not.toHaveBeenCalled();
     });
 
     it('confirm after the retention lapsed expires it and frees the slot', async () => {
@@ -811,7 +930,10 @@ describe('CalendarService', () => {
       expect(prisma.calendarEvent.update).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: 'ev-req-1' },
-          data: expect.objectContaining({ status: 'CANCELLED', retentionExpiresAt: null }),
+          data: expect.objectContaining({
+            status: 'CANCELLED',
+            retentionExpiresAt: null,
+          }),
         }),
       );
       expect(prisma.lead.update).toHaveBeenCalledWith(
@@ -825,6 +947,7 @@ describe('CalendarService', () => {
 
     it('rejects freeing the slot, keeping history and the lead', async () => {
       prisma.calendarEvent.findFirst.mockResolvedValueOnce({ ...requested });
+      txState.current = { ...requested };
       const row = await service.rejectBookingRequest(
         'tenant-a',
         'ev-req-1',
@@ -837,10 +960,12 @@ describe('CalendarService', () => {
       expect(row.notes).toContain('Solicitação recusada');
       expect(row.notes).toContain('Fora da área');
       expect(prisma.calendarEvent.delete).not.toHaveBeenCalled();
-      expect(prisma.lead.update).toHaveBeenCalledWith(
+      expect(tx.lead.update).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
-            customFields: expect.objectContaining({ bookingStatus: 'rejected' }),
+            customFields: expect.objectContaining({
+              bookingStatus: 'rejected',
+            }),
           }),
         }),
       );
@@ -851,6 +976,7 @@ describe('CalendarService', () => {
         ...requested,
         status: 'CONFIRMED',
       });
+      txState.current = { ...requested, status: 'CONFIRMED' };
       await expect(
         service.confirmBookingRequest(
           'tenant-a',
@@ -868,6 +994,8 @@ describe('CalendarService', () => {
         service.rejectBookingRequest('tenant-a', 'ev-req-1', {}, 'user-1', now),
       ).rejects.toThrow(BadRequestException);
       prisma.calendarEvent.findFirst.mockResolvedValueOnce(null);
+      txState.current = null;
+      tx.$queryRaw.mockResolvedValueOnce([]);
       await expect(
         service.confirmBookingRequest(
           'tenant-a',
@@ -898,7 +1026,10 @@ describe('CalendarService', () => {
       );
       expect(prisma.calendarEvent.update).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: expect.objectContaining({ status: 'CANCELLED', retentionExpiresAt: null }),
+          data: expect.objectContaining({
+            status: 'CANCELLED',
+            retentionExpiresAt: null,
+          }),
         }),
       );
       expect(prisma.lead.update).toHaveBeenCalled();

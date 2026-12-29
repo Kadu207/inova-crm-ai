@@ -5,6 +5,7 @@
  */
 
 import { backoffMs, isRetryableHttpStatus, MAX_HTTP_RETRIES } from './retry';
+import type { IdempotencyClaim } from './idempotency';
 
 export class ApiClient {
   constructor(
@@ -21,34 +22,44 @@ export class ApiClient {
   }
 
   /**
-   * Claim idempotency key via PlatformApi. Returns duplicate=true if already claimed.
+   * Claim idempotency key via PlatformApi (spec 061 fatia 0).
+   * Tenant vai só no header x-tenant-id (contexto da credencial),
+   * nunca no corpo. Claim devolve ownerToken (fencing do release).
    */
   async claimIdempotency(
     tenantId: string,
     idempotencyKey: string,
     eventType?: string,
-  ): Promise<'claimed' | 'duplicate'> {
+  ): Promise<IdempotencyClaim> {
     const res = await this.post('/platform/idempotency/claim', tenantId, {
-      tenantId,
       idempotencyKey,
       eventType,
     });
     if (!res.ok) {
       // Fail-open on claim API errors — process once; Redis/API may be down.
-      return 'claimed';
+      // Sem ownerToken: nada foi claimado, nada a liberar depois.
+      return { status: 'claimed' };
     }
-    const json = (await res.json()) as { status?: string; duplicate?: boolean };
+    const json = (await res.json()) as {
+      status?: string;
+      duplicate?: boolean;
+      ownerToken?: string;
+    };
     if (json.duplicate || json.status === 'duplicate') {
-      return 'duplicate';
+      return { status: 'duplicate' };
     }
-    return 'claimed';
+    return { status: 'claimed', ownerToken: json.ownerToken };
   }
 
-  /** Release claim after failed processing so retries can re-claim. */
-  async releaseIdempotency(tenantId: string, idempotencyKey: string): Promise<void> {
+  /** Release claim after failed processing so retries can re-claim. Só o dono. */
+  async releaseIdempotency(
+    tenantId: string,
+    idempotencyKey: string,
+    ownerToken: string,
+  ): Promise<void> {
     await this.post('/platform/idempotency/release', tenantId, {
-      tenantId,
       idempotencyKey,
+      ownerToken,
     }).catch(() => undefined);
   }
 

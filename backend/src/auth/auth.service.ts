@@ -146,6 +146,20 @@ export class AuthService {
         throw new UnauthorizedException('Invalid refresh token');
       }
       if (stored.revokedAt) {
+        // Spec 061 fatia 3b: corrida de refresh (duas abas/retry de rede)
+        // com o mesmo token — o vencedor rotacionou há instantes
+        // (lastUsedAt da rotação). O perdedor recebe 401 SEM revogar a
+        // sessão nova nem bumpar tokenVersion; nenhum token novo é
+        // emitido a partir do token velho. Reuso fora da janela curta
+        // continua matando todas as sessões (detecção de roubo).
+        const graceMs = Math.min(
+          300_000,
+          Math.max(0, Number(process.env.REFRESH_REUSE_GRACE_MS ?? 60_000) || 0),
+        );
+        const rotatedAt = stored.lastUsedAt?.getTime() ?? 0;
+        if (graceMs > 0 && rotatedAt > 0 && Date.now() - rotatedAt <= graceMs) {
+          throw new UnauthorizedException('Invalid refresh token');
+        }
         // Reuse of a rotated/revoked token: kill every session for this user.
         await tx.refreshToken.updateMany({
           where: {
