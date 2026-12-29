@@ -8,6 +8,7 @@ import {
   emptyItem,
   Field,
   ItemsEditor,
+  PaymentFields,
   itemDraftsToPayload,
   type ItemDraft,
 } from '@/components/DocumentShared';
@@ -23,6 +24,10 @@ import {
   clientAddressPayload,
   clientLabel,
   emptyClientAddress,
+  emptyPayment,
+  paymentDraft,
+  paymentPayload,
+  paymentSummary,
   formatBrl,
   formatDate,
   LOCATION_LABEL,
@@ -66,7 +71,7 @@ export function ServiceOrdersClient() {
   const [scheduledFor, setScheduledFor] = useState('');
   const [travelValue, setTravelValue] = useState('0');
   const [discountValue, setDiscountValue] = useState('0');
-  const [paymentMethod, setPaymentMethod] = useState('');
+  const [payment, setPayment] = useState(emptyPayment());
   const [pixKey, setPixKey] = useState('');
   const [pixBeneficiary, setPixBeneficiary] = useState('');
   const [warrantyDays, setWarrantyDays] = useState('');
@@ -136,7 +141,7 @@ export function ServiceOrdersClient() {
         scheduledFor: scheduledFor ? new Date(scheduledFor).toISOString() : undefined,
         travelValue: Number(travelValue.replace(',', '.')) || 0,
         discountValue: Number(discountValue.replace(',', '.')) || 0,
-        paymentMethod: paymentMethod || undefined,
+        ...paymentPayload(payment, ['SUPER_ADMIN', 'ADMIN', 'MANAGER'].includes(role)),
         pixKey: pixKey.trim() || undefined,
         pixBeneficiary: pixBeneficiary.trim() || undefined,
         warrantyDays: warrantyDays ? Number(warrantyDays) : undefined,
@@ -321,20 +326,11 @@ export function ServiceOrdersClient() {
                 onChange={(e) => setDiscountValue(e.target.value)}
               />
             </Field>
-            <Field label="Forma de pagamento">
-              <select
-                className="input-field"
-                value={paymentMethod}
-                onChange={(e) => setPaymentMethod(e.target.value)}
-              >
-                <option value="">A definir</option>
-                {Object.entries(PAYMENT_METHOD_LABEL).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </Field>
+            <PaymentFields
+              value={payment}
+              onChange={setPayment}
+              canEditFee={['SUPER_ADMIN', 'ADMIN', 'MANAGER'].includes(role)}
+            />
             <Field label="Garantia dos serviços (dias)">
               <input
                 className="input-field"

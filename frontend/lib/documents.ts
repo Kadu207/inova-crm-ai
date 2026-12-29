@@ -100,67 +100,77 @@ export type PaymentSimulation = {
   companyNet?: string;
 };
 
-export type PaymentDraft = {
-  paymentMethod: string;
-  paymentInstallments: string;
-  paymentCardFeePercent: string;
-  paymentFeeBearer: string;
+export type PaymentOptionDraft = {
+  method: string;
+  installments: string;
+  cardFeePercent: string;
+  feeBearer: string;
 };
-
+export type PaymentDraft = { options: PaymentOptionDraft[] };
+const emptyOption = (): PaymentOptionDraft => ({
+  method: '',
+  installments: '1',
+  cardFeePercent: '',
+  feeBearer: 'COMPANY',
+});
 export function emptyPayment(): PaymentDraft {
-  return {
-    paymentMethod: '',
-    paymentInstallments: '1',
-    paymentCardFeePercent: '',
-    paymentFeeBearer: 'COMPANY',
-  };
+  return { options: [emptyOption(), emptyOption()] };
 }
-
 export function paymentDraft(doc: {
   paymentMethod?: string | null;
   paymentInstallments?: number | null;
   paymentCardFeePercent?: string | number | null;
   paymentFeeBearer?: string | null;
+  paymentOptions?:
+    | {
+        method: string;
+        installments?: number | null;
+        cardFeePercent?: string | number | null;
+        feeBearer?: string | null;
+      }[]
+    | null;
 }): PaymentDraft {
-  return {
-    paymentMethod: doc.paymentMethod ?? '',
-    paymentInstallments: String(doc.paymentInstallments ?? 1),
-    paymentCardFeePercent:
-      doc.paymentCardFeePercent === null || doc.paymentCardFeePercent === undefined
-        ? ''
-        : String(doc.paymentCardFeePercent).replace('.', ','),
-    paymentFeeBearer: doc.paymentFeeBearer ?? 'COMPANY',
-  };
+  const source = doc.paymentOptions?.length
+    ? doc.paymentOptions
+    : doc.paymentMethod
+      ? [
+          {
+            method: doc.paymentMethod,
+            installments: doc.paymentInstallments,
+            cardFeePercent: doc.paymentCardFeePercent,
+            feeBearer: doc.paymentFeeBearer,
+          },
+        ]
+      : [];
+  const options = source.map((o) => ({
+    method: o.method,
+    installments: String(o.installments ?? 1),
+    cardFeePercent: o.cardFeePercent == null ? '' : String(o.cardFeePercent).replace('.', ','),
+    feeBearer: o.feeBearer ?? 'COMPANY',
+  }));
+  while (options.length < 2) options.push(emptyOption());
+  return { options };
 }
-
-/**
- * Payload de pagamento. Taxa vazia vai null (backend exige no portão para
- * cartão; nunca presumida aqui). Quem pode alterar a taxa é o backend.
- */
-export function paymentPayload(
-  payment: PaymentDraft,
-  canEditFee = true,
-): Record<string, unknown> {
-  const method = payment.paymentMethod || null;
-  const isCard = method === 'CREDIT_CARD' || method === 'DEBIT_CARD';
-  const fee = payment.paymentCardFeePercent.trim().replace(',', '.');
-  const base = {
-    paymentMethod: method,
-    paymentInstallments:
-      method === 'CREDIT_CARD' || method === 'BOLETO'
-        ? Number(payment.paymentInstallments) || 1
-        : 1,
-  };
-  // Sem permissão de taxa, omite os campos: o backend mantém o gravado e
-  // não interpreta o padrão da tela como alteração do comercial.
-  if (!canEditFee) return base;
-  return {
-    ...base,
-    paymentCardFeePercent: isCard && fee ? Number(fee) : null,
-    paymentFeeBearer: isCard ? payment.paymentFeeBearer || 'COMPANY' : null,
-  };
+export function paymentPayload(payment: PaymentDraft, canEditFee = true): Record<string, unknown> {
+  const paymentOptions = payment.options
+    .filter((o) => o.method)
+    .map((o) => {
+      const isCard = o.method === 'CREDIT_CARD' || o.method === 'DEBIT_CARD';
+      const fee = o.cardFeePercent.trim().replace(',', '.');
+      return {
+        method: o.method,
+        installments:
+          o.method === 'CREDIT_CARD' || o.method === 'BOLETO' ? Number(o.installments) || 1 : 1,
+        ...(canEditFee
+          ? {
+              cardFeePercent: isCard && fee ? Number(fee) : null,
+              feeBearer: isCard ? o.feeBearer || 'COMPANY' : null,
+            }
+          : {}),
+      };
+    });
+  return { paymentOptions: paymentOptions.length ? paymentOptions : null };
 }
-
 export type CepLookupResult = {
   postalCode: string;
   street: string | null;
@@ -259,7 +269,16 @@ export type Proposal = ClientAddress &
     paymentInstallments: number | null;
     paymentCardFeePercent: string | number | null;
     paymentFeeBearer: string | null;
+    paymentOptions?:
+      | {
+          method: string;
+          installments?: number | null;
+          cardFeePercent?: string | number | null;
+          feeBearer?: string | null;
+        }[]
+      | null;
     paymentSimulation?: PaymentSimulation | null;
+    paymentSimulations?: PaymentSimulation[];
     missingClientFields?: string[];
     executionDeadline: string | null;
     scheduleSummary: string | null;
@@ -347,6 +366,16 @@ export type ServiceOrder = ClientAddress &
     paymentInstallments: number | null;
     paymentCardFeePercent: string | number | null;
     paymentFeeBearer: string | null;
+    paymentOptions?:
+      | {
+          method: string;
+          installments?: number | null;
+          cardFeePercent?: string | number | null;
+          feeBearer?: string | null;
+        }[]
+      | null;
+    paymentSimulation?: PaymentSimulation | null;
+    paymentSimulations?: PaymentSimulation[];
     pixKey: string | null;
     pixBeneficiary: string | null;
     dueDate: string | null;
@@ -456,6 +485,7 @@ export const CLIENT_FIELD_LABEL: Record<string, string> = {
   clientCity: 'cidade',
   clientState: 'UF',
   paymentMethod: 'forma de pagamento',
+  paymentOptions: 'pelo menos dois meios de pagamento distintos',
   paymentCardFeePercent: 'taxa da máquina (diretor/gestor informa)',
   paymentInstallments: 'número de parcelas',
 };
@@ -467,27 +497,37 @@ export const CLIENT_FIELD_LABEL: Record<string, string> = {
 export function paymentSummary(doc: {
   paymentMethod?: string | null;
   paymentSimulation?: PaymentSimulation | null;
+  paymentSimulations?: PaymentSimulation[];
+  paymentOptions?: { method: string }[] | null;
 }): string | null {
-  if (!doc.paymentMethod) return null;
-  const label = PAYMENT_METHOD_LABEL[doc.paymentMethod] ?? doc.paymentMethod;
-  const sim = doc.paymentSimulation;
-  if (!sim) return label;
-  const parts = [label];
-  if (sim.installments > 1) {
-    parts.push(
-      `${sim.installments}x de ${formatBrl(sim.installmentValue)}` +
-        (sim.lastInstallmentValue !== sim.installmentValue
-          ? ` (última de ${formatBrl(sim.lastInstallmentValue)})`
-          : ''),
-    );
+  const sims = doc.paymentSimulations?.length
+    ? doc.paymentSimulations
+    : doc.paymentSimulation
+      ? [doc.paymentSimulation]
+      : [];
+  if (!sims.length) {
+    const methods =
+      doc.paymentOptions?.map((o) => PAYMENT_METHOD_LABEL[o.method] ?? o.method) ??
+      (doc.paymentMethod ? [PAYMENT_METHOD_LABEL[doc.paymentMethod] ?? doc.paymentMethod] : []);
+    return methods.length ? methods.join(' ou ') : null;
   }
-  parts.push(`total ${formatBrl(sim.customerTotal)}`);
-  if (sim.feeBearer === 'CLIENT' && sim.feePercent) {
-    parts.push(`taxa da máquina de ${sim.feePercent.replace('.', ',')}% incluída`);
-  }
-  return parts.join(' · ');
+  return sims
+    .map((sim) => {
+      const parts = [PAYMENT_METHOD_LABEL[sim.method] ?? sim.method];
+      if (sim.installments > 1)
+        parts.push(
+          `${sim.installments}x de ${formatBrl(sim.installmentValue)}` +
+            (sim.lastInstallmentValue !== sim.installmentValue
+              ? ` (última de ${formatBrl(sim.lastInstallmentValue)})`
+              : ''),
+        );
+      parts.push(`total ${formatBrl(sim.customerTotal)}`);
+      if (sim.feeBearer === 'CLIENT' && sim.feePercent)
+        parts.push(`taxa da máquina de ${sim.feePercent.replace('.', ',')}% incluída`);
+      return parts.join(' · ');
+    })
+    .join('  |  ');
 }
-
 export const ENTRY_STATUS_LABEL: Record<string, string> = {
   COMPLETED: 'Concluído',
   PENDING: 'Pendente',

@@ -4,6 +4,8 @@ import {
   buildAcceptanceLink,
   clientLabel,
   paymentSummary,
+  emptyPayment,
+  paymentPayload,
   clientAddressPayload,
   emptyClientAddress,
   formatClientAddress,
@@ -98,5 +100,39 @@ describe('dados do cliente e pagamento (spec 072)', () => {
     expect(summary).toContain('3x');
     expect(summary).toContain('1.036,27');
     expect(paymentSummary({ paymentMethod: null, paymentSimulation: null })).toBeNull();
+    const draft = emptyPayment();
+    draft.options[0].method = 'PIX';
+    draft.options[1] = {
+      method: 'BOLETO',
+      installments: '2',
+      cardFeePercent: '',
+      feeBearer: 'COMPANY',
+    };
+    expect(paymentPayload(draft)).toEqual({
+      paymentOptions: [
+        { method: 'PIX', installments: 1, cardFeePercent: null, feeBearer: null },
+        { method: 'BOLETO', installments: 2, cardFeePercent: null, feeBearer: null },
+      ],
+    });
+    expect(
+      paymentSummary({
+        paymentSimulations: [
+          {
+            method: 'PIX',
+            installments: 1,
+            customerTotal: '1000',
+            installmentValue: '1000',
+            lastInstallmentValue: '1000',
+          },
+          {
+            method: 'CASH',
+            installments: 1,
+            customerTotal: '1000',
+            installmentValue: '1000',
+            lastInstallmentValue: '1000',
+          },
+        ],
+      }),
+    ).toContain('PIX');
   });
 });

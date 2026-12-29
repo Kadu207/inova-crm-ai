@@ -1,6 +1,11 @@
 import { Prisma } from '../generated/prisma/client';
 import { Actor, canSeeMargin } from '../common/document-access';
-import { computePaymentSimulation, maskDocument, missingClientFields } from '../common/client-data';
+import {
+  computePaymentSimulations,
+  effectivePaymentOptions,
+  maskDocument,
+  missingClientFields,
+} from '../common/client-data';
 
 export const PROPOSAL_INCLUDE = {
   items: { orderBy: { sortOrder: 'asc' } },
@@ -45,22 +50,14 @@ export function presentProposal(
       }
     : rest.company;
 
-  const simulation = computePaymentSimulation({
-    totalValue: proposal.totalValue,
-    paymentMethod: proposal.paymentMethod,
-    paymentInstallments: proposal.paymentInstallments,
-    paymentCardFeePercent: proposal.paymentCardFeePercent,
-    paymentFeeBearer: proposal.paymentFeeBearer,
-  });
-  const paymentSimulation = simulation
-    ? commercial
+  const simulations = computePaymentSimulations(proposal.totalValue, proposal);
+  const presentSimulation = (simulation: (typeof simulations)[number]) =>
+    commercial
       ? simulation
       : {
           method: simulation.method,
           installments: simulation.installments,
           feeBearer: simulation.feeBearer,
-          // Taxa repassada ao cliente aparece para ele; taxa absorvida pela
-          // empresa e líquido são internos.
           ...(simulation.feeBearer === 'CLIENT'
             ? { feePercent: simulation.feePercent, feeValue: simulation.feeValue }
             : {}),
@@ -68,14 +65,26 @@ export function presentProposal(
           customerTotal: simulation.customerTotal,
           installmentValue: simulation.installmentValue,
           lastInstallmentValue: simulation.lastInstallmentValue,
-        }
-    : null;
-
+        };
+  const paymentSimulations = simulations.map(presentSimulation);
+  const paymentSimulation = paymentSimulations[0] ?? null;
+  const paymentOptions = effectivePaymentOptions(proposal).map((o) =>
+    commercial
+      ? o
+      : {
+          method: o.method,
+          installments: o.installments,
+          feeBearer: o.feeBearer,
+          ...(o.feeBearer === 'CLIENT' ? { cardFeePercent: o.cardFeePercent } : {}),
+        },
+  );
   const base = {
     ...rest,
     clientDocument,
     company,
+    paymentOptions,
     paymentSimulation,
+    paymentSimulations,
     missingClientFields: missingClientFields(proposal),
     items: presentedItems,
   };

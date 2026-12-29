@@ -26,6 +26,7 @@ import {
   TaskPriority,
 } from '../../generated/prisma/client';
 import { ClientAddressDto } from '../../common/client-address';
+import { PaymentOptionDto } from '../../common/client-data';
 
 export class ServiceOrderItemDto {
   @ApiProperty({ enum: ServiceOrderItemKind })
@@ -208,6 +209,18 @@ export class CreateServiceOrderDto extends ClientAddressDto {
   @IsOptional()
   @IsEnum(PaymentMethod)
   paymentMethod?: PaymentMethod;
+
+  @ApiPropertyOptional({
+    type: [PaymentOptionDto],
+    description: 'Pelo menos dois meios distintos (spec 073)',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(6)
+  @ValidateNested({ each: true })
+  @Type(() => PaymentOptionDto)
+  paymentOptions?: PaymentOptionDto[] | null;
 
   @ApiPropertyOptional()
   @IsOptional()

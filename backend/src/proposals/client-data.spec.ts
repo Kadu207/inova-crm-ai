@@ -46,6 +46,7 @@ const clientePj = {
   clientCity: 'Conselheiro Lafaiete',
   clientState: 'MG',
   paymentMethod: 'PIX' as const,
+  paymentOptions: [{ method: 'PIX' as const }, { method: 'CASH' as const }],
 };
 
 function makeService() {
@@ -120,7 +121,7 @@ describe('Spec 072 — portão de cliente completo', () => {
     const draft = await service.create(TENANT, comercial, { title: 'Sem cliente', items });
     expect(draft.status).toBe(ProposalStatus.DRAFT);
     expect(draft.missingClientFields).toEqual(
-      expect.arrayContaining(['clientName', 'clientDocument', 'clientWhatsapp', 'paymentMethod']),
+      expect.arrayContaining(['clientName', 'clientDocument', 'clientWhatsapp', 'paymentOptions']),
     );
     await expect(service.submitForApproval(TENANT, comercial, draft.id as string)).rejects.toThrow(
       /Dados do cliente incompletos.*WhatsApp/,
@@ -156,8 +157,7 @@ describe('Spec 072 — portão de cliente completo', () => {
     const draft = await service.create(TENANT, gestor, {
       title: 'Crédito sem taxa',
       ...clientePj,
-      paymentMethod: 'CREDIT_CARD',
-      paymentInstallments: 3,
+      paymentOptions: [{ method: 'PIX' }, { method: 'CREDIT_CARD', installments: 3 }],
       items,
     });
     await expect(service.submitForApproval(TENANT, gestor, draft.id as string)).rejects.toThrow(
@@ -400,8 +400,10 @@ describe('Spec 072 — máscara e simulação de pagamento', () => {
       ...clientePj,
       paymentMethod: 'CREDIT_CARD',
       paymentInstallments: 3,
-      paymentCardFeePercent: 3.5,
-      paymentFeeBearer: 'CLIENT',
+      paymentOptions: [
+        { method: 'CREDIT_CARD', installments: 3, cardFeePercent: 3.5, feeBearer: 'CLIENT' },
+        { method: 'PIX' },
+      ],
       items,
     });
     const sim = draft.paymentSimulation as Record<string, unknown>;
@@ -416,8 +418,10 @@ describe('Spec 072 — máscara e simulação de pagamento', () => {
       ...clientePj,
       paymentMethod: 'CREDIT_CARD',
       paymentInstallments: 3,
-      paymentCardFeePercent: 3.5,
-      paymentFeeBearer: 'COMPANY',
+      paymentOptions: [
+        { method: 'CREDIT_CARD', installments: 3, cardFeePercent: 3.5, feeBearer: 'COMPANY' },
+        { method: 'PIX' },
+      ],
       items,
     });
     await service.submitForApproval(TENANT, gestor, draft.id as string);

@@ -7,7 +7,7 @@ import {
   wrapText,
 } from './pdf';
 import { formatClientAddress } from './client-address';
-import { computePaymentSimulation } from './client-data';
+import { computePaymentSimulations } from './client-data';
 
 /**
  * PDF do cliente (proposta/OS) gerado dos dados gravados, no layout dos
@@ -457,7 +457,7 @@ export function buildProposalPdf(proposal: Record_): Buffer {
   layout.section(optionals.length > 0 ? '05' : '04', 'Condições comerciais');
   layout.fields([
     {
-      label: 'Forma de pagamento',
+      label: 'Meios de pagamento',
       value: paymentSummary(proposal) || str(proposal.paymentTerms) || 'A combinar',
     },
     { label: 'Condições de pagamento', value: str(proposal.paymentTerms) },
@@ -554,38 +554,32 @@ const PAYMENT_LABEL: Record<string, string> = {
  * gravados (OS). Líquido da empresa nunca entra no PDF.
  */
 function paymentSummary(record: Record_): string {
-  const method = str(record.paymentMethod);
-  if (!method) return '';
-  const label = PAYMENT_LABEL[method] ?? method;
-  const presented = record.paymentSimulation as Record_ | null | undefined;
-  const sim =
-    presented ??
-    computePaymentSimulation({
-      totalValue: str(record.totalValue) || '0',
-      paymentMethod: method,
-      paymentInstallments:
-        record.paymentInstallments === null || record.paymentInstallments === undefined
-          ? null
-          : Number(record.paymentInstallments),
-      paymentCardFeePercent: str(record.paymentCardFeePercent) || null,
-      paymentFeeBearer: str(record.paymentFeeBearer) || null,
-    });
-  if (!sim) return label;
-  const installments = Number(sim.installments ?? 1);
-  const parts = [label];
-  if (installments > 1) {
-    parts.push(
-      `${installments}x de ${formatBrl(sim.installmentValue)}` +
-        (str(sim.lastInstallmentValue) !== str(sim.installmentValue)
-          ? ` (última de ${formatBrl(sim.lastInstallmentValue)})`
-          : ''),
-    );
-  }
-  parts.push(`total ${formatBrl(sim.customerTotal)}`);
-  if (str(sim.feeBearer) === 'CLIENT' && str(sim.feePercent)) {
-    parts.push(`taxa da máquina de ${str(sim.feePercent).replace('.', ',')}% incluída`);
-  }
-  return parts.join(' · ');
+  const presented = Array.isArray(record.paymentSimulations)
+    ? (record.paymentSimulations as Record_[])
+    : record.paymentSimulation
+      ? [record.paymentSimulation as Record_]
+      : null;
+  const sims =
+    presented ?? computePaymentSimulations(str(record.totalValue) || '0', record as never);
+  if (!sims.length) return '';
+  return sims
+    .map((sim) => {
+      const label = PAYMENT_LABEL[str(sim.method)] ?? str(sim.method);
+      const installments = Number(sim.installments ?? 1);
+      const parts = [label];
+      if (installments > 1)
+        parts.push(
+          `${installments}x de ${formatBrl(sim.installmentValue)}` +
+            (str(sim.lastInstallmentValue) !== str(sim.installmentValue)
+              ? ` (última de ${formatBrl(sim.lastInstallmentValue)})`
+              : ''),
+        );
+      parts.push(`total ${formatBrl(sim.customerTotal)}`);
+      if (str(sim.feeBearer) === 'CLIENT' && str(sim.feePercent))
+        parts.push(`taxa da máquina de ${str(sim.feePercent).replace('.', ',')}% incluída`);
+      return parts.join(' · ');
+    })
+    .join('  |  ');
 }
 
 const ENTRY_STATUS_LABEL: Record<string, string> = {
@@ -791,7 +785,7 @@ export function buildServiceOrderPdf(order: Record_): Buffer {
   layout.fields(
     [
       {
-        label: 'Forma de pagamento',
+        label: 'Meios de pagamento',
         value: paymentSummary(order),
       },
       { label: 'Chave PIX', value: str(order.pixKey) },

@@ -445,7 +445,7 @@ export function PublicAcceptanceClient({
                   <InfoGrid
                     entries={[
                       {
-                        label: 'Forma de pagamento',
+                        label: 'Meios de pagamento',
                         value: paymentSummary(proposal) ?? proposal.paymentTerms ?? 'A combinar',
                       },
                       { label: 'Validade da proposta', value: formatDate(proposal.validUntil) },
@@ -652,10 +652,8 @@ export function PublicAcceptanceClient({
                     <InfoGrid
                       entries={[
                         {
-                          label: 'Forma de pagamento',
-                          value: order.paymentMethod
-                            ? (PAYMENT_METHOD_LABEL[order.paymentMethod] ?? order.paymentMethod)
-                            : '',
+                          label: 'Meios de pagamento',
+                          value: paymentSummary(order) ?? '',
                         },
                         { label: 'Chave PIX', value: order.pixKey ?? '' },
                         { label: 'Favorecido', value: order.pixBeneficiary ?? '' },
