@@ -6,7 +6,7 @@ nova** deste modelo (constituição §2 + RNF-01/04):
 
 - `tenant_id TEXT NOT NULL` + FK `tenants(id) ON DELETE CASCADE`.
 - **RLS na mesma migration de nascimento:** `ENABLE` + `FORCE ROW LEVEL
-  SECURITY`, policy `tenant_isolation` por `app.tenant_id`, grants mínimos a
+SECURITY`, policy `tenant_isolation` por `app.tenant_id`, grants mínimos a
   `crm_app` (`SELECT, INSERT, UPDATE, DELETE` — sem `CREATE`/`TRUNCATE`),
   seguindo exatamente `20261227010000_idempotency_records/migration.sql`.
   Migration roda como dono (`inova`); API roda como `crm_app`
@@ -32,17 +32,17 @@ nova** deste modelo (constituição §2 + RNF-01/04):
 
 Provado em `backend/prisma/schema.prisma`:
 
-| Modelo | Tabela | Papel no financeiro | Observação |
-| --- | --- | --- | --- |
-| `Proposal` (~905) | `proposals` | Origem comercial do recebível | `ProposalStatus` inclui `ACCEPTED` → gatilho de conta a receber (RF-03) |
-| `ServiceOrder` (~1007) | `service_orders` | Origem do recebível | `ServiceOrderStatus.COMPLETED` → gatilho |
-| `Contract` (~1156) | `contracts` | Vínculo opcional da fatura | `value Decimal(15,2)` |
-| `Invoice` (~1178) | `invoices` | **Recebível** (fatura de serviço) | `InvoiceStatus` DRAFT/PENDING_APPROVAL/APPROVED/SENT/PAID/OVERDUE/CANCELLED; `amount Decimal(15,2)`; `clientName/location/description`; `@@unique([tenantId, number])`; **valor único, sem parcelas/categoria/conta** |
-| `Payment` (~1205) | `payments` | Baixa do recebível | `PaymentStatus` PENDING/COMPLETED/FAILED/REFUNDED; `PaymentMethod` CASH/PIX/BOLETO/CREDIT_CARD/BANK_TRANSFER/OTHER; `destinationAccount`; `method`; `reference`; `paidAt` |
-| `AuditLog` (~884) | `audit_logs` | Auditoria financeira | `AuditAction` CREATE/UPDATE/DELETE/LOGIN/EXPORT/WEBHOOK; `metadata Json` (antes/depois vão aqui — D-05) |
-| `OutboxEvent` (~1228) | `outbox_events` | Eventos `finance.*` | `event_id` determinístico (spec 061) |
-| `IdempotencyRecord` (~1629) | `idempotency_records` | Idempotência de rota | reusar via `IdempotencyService` |
-| `NotificationDelivery` (~1718) | `notification_deliveries` | Ledger de alerta/cobrança | reusar |
+| Modelo                         | Tabela                    | Papel no financeiro               | Observação                                                                                                                                                                                                            |
+| ------------------------------ | ------------------------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Proposal` (~905)              | `proposals`               | Origem comercial do recebível     | `ProposalStatus` inclui `ACCEPTED` → gatilho de conta a receber (RF-03)                                                                                                                                               |
+| `ServiceOrder` (~1007)         | `service_orders`          | Origem do recebível               | `ServiceOrderStatus.COMPLETED` → gatilho                                                                                                                                                                              |
+| `Contract` (~1156)             | `contracts`               | Vínculo opcional da fatura        | `value Decimal(15,2)`                                                                                                                                                                                                 |
+| `Invoice` (~1178)              | `invoices`                | **Recebível** (fatura de serviço) | `InvoiceStatus` DRAFT/PENDING_APPROVAL/APPROVED/SENT/PAID/OVERDUE/CANCELLED; `amount Decimal(15,2)`; `clientName/location/description`; `@@unique([tenantId, number])`; **valor único, sem parcelas/categoria/conta** |
+| `Payment` (~1205)              | `payments`                | Baixa do recebível                | `PaymentStatus` PENDING/COMPLETED/FAILED/REFUNDED; `PaymentMethod` CASH/PIX/BOLETO/CREDIT_CARD/BANK_TRANSFER/OTHER; `destinationAccount`; `method`; `reference`; `paidAt`                                             |
+| `AuditLog` (~884)              | `audit_logs`              | Auditoria financeira              | `AuditAction` CREATE/UPDATE/DELETE/LOGIN/EXPORT/WEBHOOK; `metadata Json` (antes/depois vão aqui — D-05)                                                                                                               |
+| `OutboxEvent` (~1228)          | `outbox_events`           | Eventos `finance.*`               | `event_id` determinístico (spec 061)                                                                                                                                                                                  |
+| `IdempotencyRecord` (~1629)    | `idempotency_records`     | Idempotência de rota              | reusar via `IdempotencyService`                                                                                                                                                                                       |
+| `NotificationDelivery` (~1718) | `notification_deliveries` | Ledger de alerta/cobrança         | reusar                                                                                                                                                                                                                |
 
 **Evolução aditiva permitida** (nunca drop em uso): `invoices` pode ganhar
 `entry_id` (FK ao lançamento) e `installment_id`; `payments` pode ganhar
@@ -79,72 +79,76 @@ cria segundo lançamento (RF-03). Padrão já existe para `convert-to-service-or
 ## 3. Tabelas novas (propostas)
 
 ### 3.1 `finance_accounts` — contas e caixas (Fatia 2/5)
-| Coluna | Tipo | Nota |
-| --- | --- | --- |
-| id | TEXT PK | cuid |
-| tenant_id | TEXT | RLS |
-| name | TEXT | ex.: "Itaú CC", "Caixa Loja" |
-| kind | ENUM `FinanceAccountKind` | CHECKING/SAVINGS/INVESTMENT/DIGITAL_WALLET/CASH_DRAWER |
-| bank | TEXT? | |
-| agency_masked | TEXT? | mascarado ao exibir |
-| account_masked | TEXT? | mascarado ao exibir |
-| opening_balance | Decimal(15,2) | saldo inicial |
-| opening_balance_date | Date | |
-| currency | TEXT default `BRL` | |
-| responsible_user_id | TEXT? | caixa por responsável |
-| location | TEXT? | caixa por local |
-| active | Boolean default true | inativa, não exclui |
-| created_at/updated_at | timestamp | |
+
+| Coluna                | Tipo                      | Nota                                                   |
+| --------------------- | ------------------------- | ------------------------------------------------------ |
+| id                    | TEXT PK                   | cuid                                                   |
+| tenant_id             | TEXT                      | RLS                                                    |
+| name                  | TEXT                      | ex.: "Itaú CC", "Caixa Loja"                           |
+| kind                  | ENUM `FinanceAccountKind` | CHECKING/SAVINGS/INVESTMENT/DIGITAL_WALLET/CASH_DRAWER |
+| bank                  | TEXT?                     |                                                        |
+| agency_masked         | TEXT?                     | mascarado ao exibir                                    |
+| account_masked        | TEXT?                     | mascarado ao exibir                                    |
+| opening_balance       | Decimal(15,2)             | saldo inicial                                          |
+| opening_balance_date  | Date                      |                                                        |
+| currency              | TEXT default `BRL`        |                                                        |
+| responsible_user_id   | TEXT?                     | caixa por responsável                                  |
+| location              | TEXT?                     | caixa por local                                        |
+| active                | Boolean default true      | inativa, não exclui                                    |
+| created_at/updated_at | timestamp                 |                                                        |
 
 Índices: `(tenant_id)`, `(tenant_id, active)`. Saldo realizado/previsto/
 disponível é **calculado** a partir de baixas/lançamentos conciliados vs.
 previstos (não coluna materializada no MVP).
 
 ### 3.2 `finance_chart_accounts` — plano de contas hierárquico (Fatia 2)
-| Coluna | Tipo | Nota |
-| --- | --- | --- |
-| id | TEXT PK | |
-| tenant_id | TEXT | RLS |
-| parent_id | TEXT? | FK self (hierarquia) |
-| code | TEXT | ex.: "3.1.01" |
-| name | TEXT | |
-| type | ENUM `ChartAccountType` | REVENUE/COST/EXPENSE/TAX/INVESTMENT/TRANSFER/ASSET/LIABILITY |
-| is_system | Boolean default false | nós base do seed |
-| active | Boolean default true | usado → só inativa |
-| created_at/updated_at | | |
+
+| Coluna                | Tipo                    | Nota                                                         |
+| --------------------- | ----------------------- | ------------------------------------------------------------ |
+| id                    | TEXT PK                 |                                                              |
+| tenant_id             | TEXT                    | RLS                                                          |
+| parent_id             | TEXT?                   | FK self (hierarquia)                                         |
+| code                  | TEXT                    | ex.: "3.1.01"                                                |
+| name                  | TEXT                    |                                                              |
+| type                  | ENUM `ChartAccountType` | REVENUE/COST/EXPENSE/TAX/INVESTMENT/TRANSFER/ASSET/LIABILITY |
+| is_system             | Boolean default false   | nós base do seed                                             |
+| active                | Boolean default true    | usado → só inativa                                           |
+| created_at/updated_at |                         |                                                              |
 
 Índices/constraints: `@@unique(tenant_id, code)`, `(tenant_id, parent_id)`,
 `(tenant_id, type)`. **Não excluir** categoria com lançamento — bloqueio no
 backend (checar referência) → só `active=false`.
 
 ### 3.3 `finance_cost_centers` — centros de custo (Fatia 2, opcional por tenant)
+
 `id, tenant_id, code, name, active, timestamps`. `@@unique(tenant_id, code)`.
 
 ### 3.4 `finance_entries` — lançamentos a pagar/receber (Fatia 2) — backbone
-| Coluna | Tipo | Nota |
-| --- | --- | --- |
-| id | TEXT PK | |
-| tenant_id | TEXT | RLS |
-| direction | ENUM `FinanceDirection` | RECEIVABLE / PAYABLE |
-| description | TEXT | |
-| chart_account_id | TEXT | FK plano de contas |
-| cost_center_id | TEXT? | FK |
-| company_id | TEXT? | cliente/fornecedor (reusa `companies`) |
-| contact_id | TEXT? | reusa `contacts` |
-| account_id | TEXT? | conta/caixa prevista (FK `finance_accounts`) |
-| amount | Decimal(15,2) | valor total |
-| discount | Decimal(15,2) default 0 | |
-| interest_fine | Decimal(15,2) default 0 | juros/multa quando aplicável |
-| competence_date | Date | competência (DRE competência) |
-| due_date | Date | vencimento |
-| status | ENUM `FinanceEntryStatus` | OPEN/PARTIAL/SETTLED/OVERDUE/CANCELLED (derivado como em `enrich`) |
-| recurrence | ENUM `FinanceRecurrence` | NONE/INSTALLMENTS/RECURRING |
-| recurrence_meta | Json? | nº parcelas, periodicidade |
-| origin_type | TEXT? | PROPOSAL/SERVICE_ORDER/INVOICE/DDA/MANUAL |
-| origin_id | TEXT? | id da origem |
-| origin_key | TEXT? | chave idempotente de origem |
-| created_by | TEXT? | ator |
-| created_at/updated_at | | |
+
+| Coluna                | Tipo                      | Nota                                                               |
+| --------------------- | ------------------------- | ------------------------------------------------------------------ |
+| id                    | TEXT PK                   |                                                                    |
+| tenant_id             | TEXT                      | RLS                                                                |
+| direction             | ENUM `FinanceDirection`   | RECEIVABLE / PAYABLE                                               |
+| description           | TEXT                      |                                                                    |
+| chart_account_id      | TEXT                      | FK plano de contas                                                 |
+| cost_center_id        | TEXT?                     | FK                                                                 |
+| company_id            | TEXT?                     | cliente/fornecedor (reusa `companies`)                             |
+| contact_id            | TEXT?                     | reusa `contacts`                                                   |
+| account_id            | TEXT?                     | conta/caixa prevista (FK `finance_accounts`)                       |
+| amount                | Decimal(15,2)             | valor total                                                        |
+| discount              | Decimal(15,2) default 0   |                                                                    |
+| interest_fine         | Decimal(15,2) default 0   | juros/multa quando aplicável                                       |
+| competence_date       | Date                      | competência (DRE competência)                                      |
+| due_date              | Date                      | vencimento                                                         |
+| status                | ENUM `FinanceEntryStatus` | OPEN/PARTIAL/SETTLED/OVERDUE/CANCELLED (derivado como em `enrich`) |
+| recurrence            | ENUM `FinanceRecurrence`  | NONE/INSTALLMENTS/RECURRING                                        |
+| recurrence_meta       | Json?                     | nº parcelas, periodicidade                                         |
+| origin_type           | TEXT?                     | PROPOSAL/SERVICE_ORDER/INVOICE/DDA/MANUAL                          |
+| origin_id             | TEXT?                     | id da origem                                                       |
+| origin_key            | TEXT?                     | chave idempotente de origem                                        |
+| created_by            | TEXT?                     | ator                                                               |
+| created_at/updated_at |                           |                                                                    |
 
 Índices: `(tenant_id)`, `(tenant_id, direction, status)`,
 `(tenant_id, due_date)`, `(tenant_id, competence_date)`,
@@ -154,31 +158,40 @@ proposta/OS. Estado derivado por regra única no backend (reusar o padrão
 `enrich` de `finance.service.ts`: SETTLED quando saldo 0, OVERDUE por `due_date`,
 PARTIAL, OPEN; CANCELLED/rascunho conforme status gravado).
 
+> **Fatia 2 (implementado):** a tabela nasce com `origin_type/origin_id/origin_key`,
+> mas só o `@@unique(tenant_id, origin_key)` foi criado; os `origin_*` ficam nulos
+> até a Fatia 3 ligar proposta/OS/invoice. O `@@unique(tenant_id, origin_type,
+origin_id)` entra na Fatia 3, junto com a atribuição de receita/custo à OS — que
+> é a base do **ROI por OS** do RF-07 (decidido por Carlos: cliente e geral).
+
 ### 3.5 `finance_installments` — parcelas (Fatia 2/3)
+
 `id, tenant_id, entry_id (FK), number, amount Decimal(15,2), due_date,
 status (OPEN/PARTIAL/SETTLED/OVERDUE/CANCELLED), timestamps`.
 `@@unique(tenant_id, entry_id, number)`, `(tenant_id, due_date)`.
 
 ### 3.6 `finance_settlements` — baixas (Fatia 3)
+
 Baixa total/parcial de lançamento/parcela, com forma e conta.
-| Coluna | Tipo | Nota |
-| --- | --- | --- |
-| id | TEXT PK | |
-| tenant_id | TEXT | RLS |
-| entry_id | TEXT | FK (ou installment_id) |
-| installment_id | TEXT? | FK |
-| account_id | TEXT | conta/caixa onde entrou/saiu |
-| amount | Decimal(15,2) | valor baixado |
-| method | ENUM `PaymentMethod` (reusar) | |
-| destination_account | TEXT? | obrigatório p/ PIX/transferência (regra atual) |
-| fee_amount | Decimal(15,2) default 0 | taxa maquininha (crédito/débito) |
-| net_amount | Decimal(15,2) | líquido = amount − fee |
-| expected_settlement_date | Date? | data prevista de recebimento (cartão) |
-| reference | TEXT? | |
-| reversed | Boolean default false | estorno audita, não apaga |
-| settled_at | timestamp | |
-| created_by | TEXT? | |
-| created_at/updated_at | | |
+
+| Coluna                   | Tipo                          | Nota                                           |
+| ------------------------ | ----------------------------- | ---------------------------------------------- |
+| id                       | TEXT PK                       |                                                |
+| tenant_id                | TEXT                          | RLS                                            |
+| entry_id                 | TEXT                          | FK (ou installment_id)                         |
+| installment_id           | TEXT?                         | FK                                             |
+| account_id               | TEXT                          | conta/caixa onde entrou/saiu                   |
+| amount                   | Decimal(15,2)                 | valor baixado                                  |
+| method                   | ENUM `PaymentMethod` (reusar) |                                                |
+| destination_account      | TEXT?                         | obrigatório p/ PIX/transferência (regra atual) |
+| fee_amount               | Decimal(15,2) default 0       | taxa maquininha (crédito/débito)               |
+| net_amount               | Decimal(15,2)                 | líquido = amount − fee                         |
+| expected_settlement_date | Date?                         | data prevista de recebimento (cartão)          |
+| reference                | TEXT?                         |                                                |
+| reversed                 | Boolean default false         | estorno audita, não apaga                      |
+| settled_at               | timestamp                     |                                                |
+| created_by               | TEXT?                         |                                                |
+| created_at/updated_at    |                               |                                                |
 
 > **Decisão B (D-04/D-05):** unificar baixa num `finance_settlements` genérico
 > **ou** reusar `payments` para recebíveis e criar settlement só para a pagar?
@@ -188,14 +201,17 @@ Baixa total/parcial de lançamento/parcela, com forma e conta.
 > baixa. Confirmar com Carlos.
 
 ### 3.7 `finance_card_fee_rules` — taxas de maquininha (Fatia 3)
+
 `id, tenant_id, brand (ENUM/TEXT), method (CREDIT_CARD/DEBIT_CARD), installments
 (Int), fee_percent Decimal(5,2), settlement_days (Int), active, timestamps`.
 Simulação (taxa por parcela, líquido, data prevista) **calculada no backend**.
 Taxas reais vêm de Carlos (decisão 7).
+
 > Nota: `PaymentMethod` atual não tem `DEBIT_CARD` separado (só `CREDIT_CARD`);
 > avaliar enum aditivo na Fatia 3 se Carlos quiser débito distinto.
 
 ### 3.8 `finance_statement_imports` — importação de extrato (Fatia 4)
+
 `id, tenant_id, account_id (FK), source (ENUM OFX/CSV/CNAB), file_hash, status
 (PENDING/PREVIEW/APPLIED/REJECTED), line_count, accepted_count, rejected_count,
 imported_by, created_at`. **Idempotência:** `@@unique(tenant_id, account_id,
@@ -203,6 +219,7 @@ file_hash)` + núcleo `idempotency_records` (reimportar o mesmo arquivo não
 duplica).
 
 ### 3.9 `finance_statement_lines` — linhas de extrato (Fatia 4)
+
 `id, tenant_id, import_id (FK), account_id, external_id (fitid/id do banco)?,
 posted_at, amount Decimal(15,2), description, line_hash, recon_state
 (UNRECONCILED/SUGGESTED/RECONCILED/DIVERGENT/IGNORED), ignored_reason?,
@@ -211,6 +228,7 @@ id; senão `@@unique(tenant_id, account_id, line_hash)`.
 `(tenant_id, recon_state)`, `(tenant_id, posted_at)`.
 
 ### 3.10 `finance_reconciliations` — conciliações (Fatia 4)
+
 `id, tenant_id, statement_line_id (FK), entry_id?/settlement_id?, state
 (SUGGESTED/CONFIRMED/UNDONE), is_internal_transfer Boolean default false
 (transferência entre contas próprias — não entra no DRE), matched_by, matched_at,
@@ -218,11 +236,13 @@ undone_by?, undone_at?, note?`. Sugestão **não baixa**; desfazer audita e não
 apaga a linha de extrato. `(tenant_id, state)`.
 
 ### 3.11 `finance_categorization_rules` — regras de sugestão (Fatia 4)
+
 `id, tenant_id, match_pattern, chart_account_id, cost_center_id?, priority Int,
 active, timestamps`. Só **sugere**; backend/usuário confirma. IA nunca decide
 final.
 
 ### 3.12 `finance_dda` — DDA (Fatia 6)
+
 `id, tenant_id, payer, beneficiary, bank, barcode_masked, document, amount
 Decimal(15,2), due_date, status (PRESENTED/PENDING_REVIEW/SCHEDULED/PAID/IGNORED),
 external_id?, doc_hash, generated_entry_id? (FK finance_entries PAYABLE),
@@ -230,11 +250,13 @@ imported_by, created_at`. Dedupe: `@@unique(tenant_id, external_id)` / `(tenant_
 doc_hash)`. Gera **conta a pagar pendente de conferência**, nunca paga sozinho.
 
 ### 3.13 `finance_cash_movements` — caixa físico (Fatia 5)
+
 `id, tenant_id, account_id (CASH_DRAWER), kind (OPEN/WITHDRAWAL/SUPPLY/COUNT/
 CLOSE), amount Decimal(15,2), justification?, created_by, created_at`.
 `(tenant_id, account_id, created_at)`.
 
 ### 3.14 `finance_period_closings` — fechamentos (Fatia 5)
+
 `id, tenant_id, account_id? (null = período geral), period_start, period_end,
 opening_amount Decimal(15,2), expected_amount Decimal(15,2), counted_amount
 Decimal(15,2)?, difference Decimal(15,2)?, justification?, closed_by, closed_at`.
@@ -244,6 +266,7 @@ ajuste/estorno auditado). `@@unique(tenant_id, account_id, period_start,
 period_end)`.
 
 ### 3.15 `finance_user_permissions` — permissões granulares (Fatia 2)
+
 `id, tenant_id, user_id (FK users), permission (ENUM `FinancePermission`),
 allowed Boolean, updated_by, created_at/updated_at`.
 `@@unique(tenant_id, user_id, permission)`. Enum de permissões em

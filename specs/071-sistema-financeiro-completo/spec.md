@@ -82,13 +82,13 @@ Papéis existentes no código (`backend/src/generated/prisma` enum `UserRole`;
 `backend/src/identity/roles.ts`): `SUPER_ADMIN`, `ADMIN`, `MANAGER`, `SALES`,
 `SUPPORT`, `VIEWER` — **batem** com o pedido de Carlos, sem papel novo.
 
-| Ator | Papel | Interesse no financeiro |
-| --- | --- | --- |
-| Carlos / dono | `ADMIN` / `SUPER_ADMIN` | Tudo: contas, plano de contas, lançamentos, baixas, conciliação, caixa, DDA, DRE, fechamento, config e permissões por colaborador |
-| Gestor | `MANAGER` | Lê relatórios/DRE, lança/categoriza/concilia/prepara cobrança; **não** altera plano de contas estrutural, **não** reabre período fechado, **não** exclui lançamento conciliado sem aprovação de ADMIN |
-| Vendedor | `SALES` | Só o necessário das próprias propostas/cobranças; **sem** custo/margem/saldo/DRE/caixa/extrato |
-| Técnico | `SUPPORT` | **Sem financeiro** — API retorna 403 (spec 048) |
-| Leitura | `VIEWER` | Só o liberado; por padrão **sem** financeiro sensível |
+| Ator          | Papel                   | Interesse no financeiro                                                                                                                                                                               |
+| ------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Carlos / dono | `ADMIN` / `SUPER_ADMIN` | Tudo: contas, plano de contas, lançamentos, baixas, conciliação, caixa, DDA, DRE, fechamento, config e permissões por colaborador                                                                     |
+| Gestor        | `MANAGER`               | Lê relatórios/DRE, lança/categoriza/concilia/prepara cobrança; **não** altera plano de contas estrutural, **não** reabre período fechado, **não** exclui lançamento conciliado sem aprovação de ADMIN |
+| Vendedor      | `SALES`                 | Só o necessário das próprias propostas/cobranças; **sem** custo/margem/saldo/DRE/caixa/extrato                                                                                                        |
+| Técnico       | `SUPPORT`               | **Sem financeiro** — API retorna 403 (spec 048)                                                                                                                                                       |
+| Leitura       | `VIEWER`                | Só o liberado; por padrão **sem** financeiro sensível                                                                                                                                                 |
 
 **Tenant-first:** toda operação carrega `tenantId` + RLS (constituição §2). Além
 do papel, **permissões granulares por função** configuráveis por colaborador
@@ -103,6 +103,7 @@ Numeração estável para rastrear em `tasks.md`/PRs. Critérios de aceite
 verificáveis entram na spec/tasks da fatia que os implementa.
 
 ### RF-01 — Contas e caixa físico
+
 Cadastro de contas (banco/agência/conta mascaradas, tipo corrente/poupança/
 aplicação/carteira digital/caixa físico, saldo inicial com data, BRL,
 ativo/inativo). Caixa físico com abertura, sangria, suprimento, conferência e
@@ -111,6 +112,7 @@ fechamento diário, diferença registrada com justificativa. Saldo
 retroativa; correção só por ajuste/estorno auditado.
 
 ### RF-02 — Plano de contas e categorização
+
 Plano de contas hierárquico editável (receita, custo, despesa, imposto,
 investimento, transferência, patrimonial). Cada lançamento tem categoria, centro
 de custo opcional, cliente/fornecedor opcional, origem (proposta/OS/fatura),
@@ -120,17 +122,20 @@ autorizado confirma; IA nunca decide sozinha. Categoria usada **não** se exclui
 só inativa.
 
 ### RF-03 — Contas a pagar e a receber
+
 Lançamentos únicos, parcelados e recorrentes com vencimento, competência, valor,
 desconto, juros/multa (quando aplicável), status e baixa total/parcial.
 **Proposta aceita** e **OS concluída** geram conta a receber **uma única vez**
 com chave de origem idempotente (sem duplicar fatura em reenvio/repetição).
 
 ### RF-04 — Formas de pagamento e simulação de maquininha
+
 PIX, dinheiro, débito, crédito (com simulação de taxa por parcela, valor líquido
 e data prevista de recebimento), boleto e transferência. Taxas e líquido
 **calculados no backend**. Cobrança com envio humano aprovado.
 
 ### RF-05 — Conciliação bancária
+
 Importar extrato OFX/CSV/CNAB com prévia, validação, dedupe por hash/id externo,
 idempotência de importação e relatório de linhas aceitas/recusadas. Conciliação
 manual + sugestões (valor/data/documento/descrição/conta) que **não baixam
@@ -140,6 +145,7 @@ sozinhas**. Estados: não conciliado, sugerido, conciliado, divergente, ignorado
 Diferença de centavos, tarifa, juros e estorno bancário tratados e testados.
 
 ### RF-06 — DDA (import/manual)
+
 Registrar boletos apresentados ao pagador (pagador, beneficiário, banco, linha
 digitável/código de barras mascarado, valor, vencimento, documento, status).
 Importação manual/arquivo primeiro; **integração bancária real só em fase
@@ -148,6 +154,7 @@ baixa exige ação de usuário autorizado + conciliação. Dedupe por
 identificador/documento/hash.
 
 ### RF-07 — Relatórios, gráficos e DRE
+
 Agregação no servidor: fluxo realizado/previsto, a pagar/receber, inadimplência,
 receitas/despesas por categoria/cliente/fornecedor/serviço, resultado por
 período, saldo por conta/caixa, conciliação pendente. DRE gerencial mensal/por
@@ -157,7 +164,19 @@ custo, origem, conciliado/não). Gráficos legíveis desktop/mobile com estado
 vazio honesto. Exportação CSV/PDF dos **mesmos números do backend**, com
 permissão e auditoria de exportação.
 
+**ROI (retorno sobre investimento)** é métrica explícita deste relatório
+(decisão de Carlos), calculada na hora — `(receita atribuída − custo
+atribuído) ÷ custo atribuído` — nos grãos: por **cliente**, por **centro de
+custo**, por **investimento** (categorias `INVESTMENT`) e por **OS/serviço**,
+este último **por cliente e geral (consolidado)**. ROI por OS depende da
+atribuição de receita/custo à OS pelo **vínculo de origem**
+(`origin_type`/`origin_id`), ligado na Fatia 3 — os campos já nascem em
+`finance_entries` na Fatia 2. ROI é **derivado, nunca campo guardado**, e sua
+precisão depende de os custos serem de fato lançados e atribuídos ao mesmo
+grão (receita sem custo lançado = ROI distorcido). Gated por `FIN_VIEW_DRE`.
+
 ### RF-08 — Telas do menu Financeiro
+
 Visão geral, lançamentos, contas/caixas, plano de contas, conciliação, DDA,
 relatórios e DRE. Permissão imposta no backend; frontend só apresenta/esconde.
 Status com texto (não só cor), R$ formatado, datas `America/Sao_Paulo`,
@@ -165,6 +184,7 @@ mensagens de erro acionáveis. Nada sensível em URL, log do frontend ou
 `localStorage`.
 
 ### RF-09 — Permissões granulares por colaborador
+
 Além do papel, Carlos habilita/desabilita por usuário: ver, lançar, editar,
 baixar, estornar, conciliar, fechar caixa, gerenciar contas, gerenciar plano de
 contas, ver DRE, exportar. Decisão final no backend. Ver `matriz-permissoes.md`.
@@ -173,17 +193,17 @@ contas, ver DRE, exportar. Decisão final no backend. Ver `matriz-permissoes.md`
 
 ## 5. Requisitos não funcionais
 
-| ID | Categoria | Requisito |
-| --- | --- | --- |
-| RNF-01 | Multi-tenant | `tenantId` em toda entidade financeira; **RLS `ENABLE`+`FORCE` + policy `tenant_isolation`** na mesma migration de nascimento (padrão `20261227010000_idempotency_records`) |
-| RNF-02 | Backend fonte única | Permissões, validações, cálculos, conciliação, DRE, saldos, transições e idempotência só no backend; frontend nunca decide valor/permissão/saldo |
-| RNF-03 | Idempotência | Reusar `idempotency_records` + `IdempotencyService` (`execute`/`executeCreate`) e outbox com `event_id` determinístico; importação/DDA/baixa/estorno/conciliação/fechamento não duplicam em retry |
-| RNF-04 | Dinheiro sem float | `Decimal(15,2)` (padrão do projeto, igual a `invoices`/`payments`); arredondamento financeiro no backend; testes de centavos |
-| RNF-05 | Auditoria | Toda escrita financeira auditada (ator, tenant, origem, ação, entidade, resultado; **antes/depois** nas mutações de dinheiro), sem secret/dado bancário sensível |
-| RNF-06 | Segurança de rota | Rota autenticada nova nasce fechada; `@Roles` explícito; acesso negado provado **direto na API**, não só escondendo botão (spec 048) |
-| RNF-07 | Fuso/moeda | Regras em `America/Sao_Paulo`; BRL; competência/vencimento/pagamento separadas |
-| RNF-08 | Eventos | Novos eventos de domínio registrados em `docs/events/catalog-v0.md`; publicados via outbox |
-| RNF-09 | Compatibilidade | Evolução de `invoices`/`payments` só aditiva/compatível, com backfill idempotente e rollback; **nunca** apagar coluna/tabela em uso na mesma entrega |
+| ID     | Categoria           | Requisito                                                                                                                                                                                         |
+| ------ | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| RNF-01 | Multi-tenant        | `tenantId` em toda entidade financeira; **RLS `ENABLE`+`FORCE` + policy `tenant_isolation`** na mesma migration de nascimento (padrão `20261227010000_idempotency_records`)                       |
+| RNF-02 | Backend fonte única | Permissões, validações, cálculos, conciliação, DRE, saldos, transições e idempotência só no backend; frontend nunca decide valor/permissão/saldo                                                  |
+| RNF-03 | Idempotência        | Reusar `idempotency_records` + `IdempotencyService` (`execute`/`executeCreate`) e outbox com `event_id` determinístico; importação/DDA/baixa/estorno/conciliação/fechamento não duplicam em retry |
+| RNF-04 | Dinheiro sem float  | `Decimal(15,2)` (padrão do projeto, igual a `invoices`/`payments`); arredondamento financeiro no backend; testes de centavos                                                                      |
+| RNF-05 | Auditoria           | Toda escrita financeira auditada (ator, tenant, origem, ação, entidade, resultado; **antes/depois** nas mutações de dinheiro), sem secret/dado bancário sensível                                  |
+| RNF-06 | Segurança de rota   | Rota autenticada nova nasce fechada; `@Roles` explícito; acesso negado provado **direto na API**, não só escondendo botão (spec 048)                                                              |
+| RNF-07 | Fuso/moeda          | Regras em `America/Sao_Paulo`; BRL; competência/vencimento/pagamento separadas                                                                                                                    |
+| RNF-08 | Eventos             | Novos eventos de domínio registrados em `docs/events/catalog-v0.md`; publicados via outbox                                                                                                        |
+| RNF-09 | Compatibilidade     | Evolução de `invoices`/`payments` só aditiva/compatível, com backfill idempotente e rollback; **nunca** apagar coluna/tabela em uso na mesma entrega                                              |
 
 ---
 
@@ -286,20 +306,35 @@ adiada/simplificada). A modelagem já prevê, mas a prioridade depende de Carlos
 9. **Caixa físico** (D-07) — usa ou não; prioridade da Fatia 5.
 10. **Prioridade das fatias 2–8** e se para para revisão ao fim de cada uma.
 
+### Já decididas por Carlos
+
+- **D-01/D-02/D-04/D-05** aprovadas na revisão da Fatia 1: backbone de
+  lançamentos novo; `Decimal(15,2)`; MANAGER lança/baixa/concilia (estorno e
+  reabertura só ADMIN); auditoria antes/depois via `metadata.action`.
+- **D-08 ROI (2026-12-29):** relatório explícito na fatia de relatórios/DRE
+  (**Fatia 7**), em **todos os grãos** — cliente, centro de custo, investimento
+  e **OS (por cliente e geral)**. ROI por OS exige o vínculo de origem da
+  Fatia 3; `finance_entries` já nasce (Fatia 2) com
+  `origin_type/origin_id/origin_key`. Ver RF-07.
+- **Nomes das rotas backend** (`/api/v1/finance/{accounts,chart-accounts,
+cost-centers,entries,permissions}`) mantidos — consistentes com o padrão
+  em inglês do CRM (`invoices`, `service-orders`). Sem tratativa de frontend
+  nesta fase.
+
 ---
 
 ## 9. Plano em fatias (pequenas e revisáveis; PARAR ao fim de cada, se Carlos pedir)
 
-| Fatia | Entrega | Reaproveita | Cria |
-| --- | --- | --- | --- |
-| **1 (esta)** | Spec + modelo de dados + matriz de permissões | specs 005/054/061/048/051/068; schema; finance module | 3 documentos |
-| 2 | Contas/caixas + plano de contas + lançamentos a pagar/receber (CRUD + RLS + permissões + auditoria + idempotência) | núcleo idempotência, RLS pattern, audit interceptor | `finance_accounts`, `finance_chart_accounts`, `finance_cost_centers`, `finance_entries`, `finance_installments`, `finance_user_permissions` |
-| 3 | Baixas + formas de pagamento (maquininha) + integração recebimentos/proposta/OS (geração idempotente única) | `invoices`/`payments`, `registerPaymentInTx`, conversão proposta→OS | `finance_settlements` (ou evolução de `payments`), `finance_card_fee_rules`, origem idempotente |
-| 4 | Extrato + conciliação bancária (import OFX/CSV/CNAB, estados, sugestões) | núcleo idempotência (file_hash), outbox | `finance_statement_imports`, `finance_statement_lines`, `finance_reconciliations`, `finance_categorization_rules` |
-| 5 | Caixa físico com fechamento (abertura/sangria/suprimento/conferência/fechamento) | contas | `finance_cash_movements`, `finance_period_closings` |
-| 6 | DDA import/manual (sem integração bancária real) | núcleo idempotência, contas a pagar | `finance_dda` |
-| 7 | Relatórios + gráficos + DRE + filtros + export CSV/PDF | `reports` module, `receivablesSummary`, auditoria EXPORT | agregações no servidor; telas |
-| 8 | Revisão final de segurança/RLS/idempotência/auditoria/doc + gate | tudo | evidências |
+| Fatia        | Entrega                                                                                                                | Reaproveita                                                                            | Cria                                                                                                                                        |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| **1 (esta)** | Spec + modelo de dados + matriz de permissões                                                                          | specs 005/054/061/048/051/068; schema; finance module                                  | 3 documentos                                                                                                                                |
+| 2            | Contas/caixas + plano de contas + lançamentos a pagar/receber (CRUD + RLS + permissões + auditoria + idempotência)     | núcleo idempotência, RLS pattern, audit interceptor                                    | `finance_accounts`, `finance_chart_accounts`, `finance_cost_centers`, `finance_entries`, `finance_installments`, `finance_user_permissions` |
+| 3            | Baixas + formas de pagamento (maquininha) + integração recebimentos/proposta/OS (geração idempotente única)            | `invoices`/`payments`, `registerPaymentInTx`, conversão proposta→OS                    | `finance_settlements` (ou evolução de `payments`), `finance_card_fee_rules`, origem idempotente                                             |
+| 4            | Extrato + conciliação bancária (import OFX/CSV/CNAB, estados, sugestões)                                               | núcleo idempotência (file_hash), outbox                                                | `finance_statement_imports`, `finance_statement_lines`, `finance_reconciliations`, `finance_categorization_rules`                           |
+| 5            | Caixa físico com fechamento (abertura/sangria/suprimento/conferência/fechamento)                                       | contas                                                                                 | `finance_cash_movements`, `finance_period_closings`                                                                                         |
+| 6            | DDA import/manual (sem integração bancária real)                                                                       | núcleo idempotência, contas a pagar                                                    | `finance_dda`                                                                                                                               |
+| 7            | Relatórios + gráficos + DRE + **ROI** (cliente/centro/investimento/OS, por cliente e geral) + filtros + export CSV/PDF | `reports` module, `receivablesSummary`, auditoria EXPORT, vínculo de origem da Fatia 3 | agregações no servidor; telas                                                                                                               |
+| 8            | Revisão final de segurança/RLS/idempotência/auditoria/doc + gate                                                       | tudo                                                                                   | evidências                                                                                                                                  |
 
 Cada fatia: **TDD** (teste vermelho → verde → evidência), **EDD** (build,
 typecheck, lint, migration em banco de teste, PostgreSQL real para RLS),
@@ -357,6 +392,6 @@ fatia.
 
 ## Histórico de revisões
 
-| Versão | Data | Autor | Alteração |
-| --- | --- | --- | --- |
-| 0.1 | 2026-12-28 | Agente Build | Fatia 1: spec inicial (só documento) |
+| Versão | Data       | Autor        | Alteração                            |
+| ------ | ---------- | ------------ | ------------------------------------ |
+| 0.1    | 2026-12-28 | Agente Build | Fatia 1: spec inicial (só documento) |
