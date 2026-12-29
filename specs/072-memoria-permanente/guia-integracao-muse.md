@@ -1,7 +1,7 @@
 # Guia de Integração — Spec 072 (Memória Permanente) → Inova CRM AI
 
-**Versão:** 1.0 · **Data:** 2026-12-29 · **Branch:** `claude/objective-boyd-209316` · **Commit topo:** `b46074b`
-**Commit topo:** `3097229` · **Para:** MUSE (integração no Inova CRM AI em produção)
+**Versão:** 1.1 · **Data:** 2026-12-29 · **Branch:** `claude/objective-boyd-209316` · **Commit topo:** `a07e15e`
+**Para:** MUSE (integração no Inova CRM AI em produção)
 **Natureza:** runbook operacional. Detalhe técnico/arquitetural em
 [`documentacao-memoria-permanente.md`](documentacao-memoria-permanente.md). **Nenhum segredo** aqui.
 
@@ -13,8 +13,8 @@
 
 ## 1. O que está sendo entregue
 
-- **1 branch**, **6 commits** (fatias 1→5 + correção de acesso SUPPORT), topo `3097229`,
-  publicada em `origin` (GitHub) e `gitlab`.
+- **1 branch**, **8 commits** (fatias 1→5 + correção de acesso SUPPORT + fecho de bloqueios
+  de gate não-072 + docs), topo `a07e15e`, publicada em `origin` (GitHub) e `gitlab`.
 - **1 migration aditiva:** `backend/prisma/migrations/20261229120000_memoria_permanente/`
   — cria 2 tabelas (`ai_memory_items`, `ai_memory_access_log`) com **RLS desde o
   nascimento**, índice **GIN FTS** em português e grants mínimos ao papel `crm_app`.
@@ -59,7 +59,8 @@ git merge --no-ff origin/claude/objective-boyd-209316          # ou cherry-pick 
 ```
 
 Commits da Spec 072 a conferir: `53d4b5f` (f1), `3b3118d` (f2), `7abe2f0` (f3), `98da0cf`
-(f4), `b46074b` (f5) e `3097229` (correção de acesso SUPPORT). A branch também carrega
+(f4), `b46074b` (f5), `3097229` (correção de acesso SUPPORT) e `a07e15e` (fecho de
+bloqueios de gate não-072). A branch também carrega
 specs anteriores já integradas (045→071) — faça merge/cherry-pick conforme a base do CRM
 de destino.
 
