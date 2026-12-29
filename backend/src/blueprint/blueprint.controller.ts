@@ -8,11 +8,16 @@ import {
   Param,
   Patch,
   Post,
+  Res,
 } from '@nestjs/common';
+import { IdempotencyKey, unwrapIdempotent } from '../idempotency/idempotency-key.decorator';
+import type { Response } from 'express';
+
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '../generated/prisma/client';
-import { Roles } from '../common/constants';
-import { TenantId } from '../common/decorators/tenant.decorator';
+import { JwtPayload, Roles } from '../common/constants';
+import { CurrentUser, TenantId } from '../common/decorators/tenant.decorator';
+import { resolveActorId } from '../common/audit-fields';
 import { BlueprintService } from './blueprint.service';
 import { CreateBlueprintTransitionDto, UpdateBlueprintTransitionDto } from './dto/blueprint.dto';
 
@@ -32,12 +37,21 @@ export class BlueprintController {
   @Post()
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Create blueprint transition' })
-  create(
+  async create(
     @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload | undefined,
     @Param('pipelineId') pipelineId: string,
     @Body() dto: CreateBlueprintTransitionDto,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.blueprintService.createTransition(tenantId, pipelineId, dto);
+    return unwrapIdempotent(
+      response,
+      await this.blueprintService.createTransitionIdempotent(tenantId, pipelineId, dto, {
+        actorId: resolveActorId(user?.sub),
+        idempotencyKey,
+      }),
+    );
   }
 
   @Patch(':transitionId')

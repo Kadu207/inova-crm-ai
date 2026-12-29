@@ -9,6 +9,7 @@ import {
   Query,
   HttpCode,
   HttpStatus,
+  Res,
 } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { UserRole } from '../generated/prisma/client';
@@ -23,6 +24,8 @@ import { JwtPayload, PlatformApi, Roles } from '../common/constants';
 import { resolveActorId } from '../common/audit-fields';
 import { ListQueryInput } from '../common/list-query';
 import { AdvancedSearchDto } from '../common/dto/advanced-search.dto';
+import { IdempotencyKey, unwrapIdempotent } from '../idempotency/idempotency-key.decorator';
+import type { Response } from 'express';
 
 @ApiTags('opportunities')
 @ApiBearerAuth()
@@ -78,12 +81,20 @@ export class OpportunitiesController {
 
   @Post()
   @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES)
-  create(
+  async create(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload | undefined,
     @Body() dto: CreateOpportunityDto,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.opportunitiesService.create(tenantId, dto, resolveActorId(user?.sub));
+    return unwrapIdempotent(
+      response,
+      await this.opportunitiesService.createIdempotent(tenantId, dto, resolveActorId(user?.sub), {
+        actorId: resolveActorId(user?.sub),
+        idempotencyKey,
+      }),
+    );
   }
 
   @Patch(':id')

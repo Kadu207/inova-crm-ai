@@ -1,5 +1,11 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
-import { BulkJob, BulkJobStatus, BulkJobType } from '../generated/prisma/client';
+import { Injectable, NotFoundException, BadRequestException, Optional } from '@nestjs/common';
+import { createHash } from 'node:crypto';
+import { BulkJob, BulkJobStatus, BulkJobType, UserRole } from '../generated/prisma/client';
+import {
+  IdempotencyAttempt,
+  IdempotencyService,
+  IdempotentResult,
+} from '../idempotency/idempotency.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { notDeleted } from '../common/soft-delete';
@@ -9,10 +15,15 @@ const MAX_ROWS = 5_000;
 
 @Injectable()
 export class BulkService {
+  private readonly idempotency: IdempotencyService;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
-  ) {}
+    @Optional() idempotency?: IdempotencyService,
+  ) {
+    this.idempotency = idempotency ?? new IdempotencyService(prisma);
+  }
 
   findAll(tenantId: string): Promise<BulkJob[]> {
     return this.prisma.bulkJob.findMany({
@@ -23,7 +34,9 @@ export class BulkService {
   }
 
   async findOne(tenantId: string, id: string): Promise<BulkJob> {
-    const job = await this.prisma.bulkJob.findFirst({ where: { id, tenantId } });
+    const job = await this.prisma.bulkJob.findFirst({
+      where: { id, tenantId },
+    });
     if (!job) throw new NotFoundException(`BulkJob ${id} not found`);
     return job;
   }
@@ -32,54 +45,79 @@ export class BulkService {
     tenantId: string,
     dto: CreateBulkExportDto,
     actorUserId?: string,
+    attempt: IdempotencyAttempt = {},
   ): Promise<BulkJob> {
+    return (await this.startExportIdempotent(tenantId, dto, actorUserId, attempt)).result;
+  }
+
+  /**
+   * Spec 061 fatia 3 (classe D com chave curta): exportação intencional
+   * nova gera arquivo novo (chave nova); clique duplo/retry da mesma
+   * tentativa devolve o mesmo job, sem gerar outro arquivo.
+   */
+  async startExportIdempotent(
+    tenantId: string,
+    dto: CreateBulkExportDto,
+    actorUserId?: string,
+    attempt: IdempotencyAttempt = {},
+  ): Promise<IdempotentResult<BulkJob>> {
     const module = dto.module.toLowerCase();
     if (!['leads', 'contacts', 'companies'].includes(module)) {
       throw new BadRequestException('module must be leads|contacts|companies');
     }
-
-    let job = await this.prisma.bulkJob.create({
-      data: {
-        tenantId,
-        type: BulkJobType.EXPORT,
-        module,
-        status: BulkJobStatus.RUNNING,
-        createdById: actorUserId,
+    return this.idempotency.executeCreate<BulkJob>({
+      tenantId,
+      attempt: {
+        actorId: attempt.actorId ?? actorUserId,
+        idempotencyKey: attempt.idempotencyKey,
       },
+      operationId: 'bulk.export.create',
+      resourceType: 'bulk-job',
+      fingerprintPayload: { module },
+      replayRoles: [UserRole.ADMIN, UserRole.MANAGER],
+      create: async (tx) => {
+        const rows = await this.loadRows(tenantId, module);
+        const csv = this.toCsv(rows);
+        const job = await tx.bulkJob.create({
+          data: {
+            tenantId,
+            type: BulkJobType.EXPORT,
+            module,
+            status: BulkJobStatus.DONE,
+            createdById: actorUserId,
+            rowCount: rows.length,
+          },
+        });
+        const fileKey = `${tenantId}/bulk/${job.id}.csv`;
+        await this.storage.putObject(fileKey, csv, 'text/csv');
+        return tx.bulkJob.update({ where: { id: job.id }, data: { fileKey } });
+      },
+      reload: (tx, id) => tx.bulkJob.findFirst({ where: { id, tenantId } }),
     });
-
-    try {
-      const rows = await this.loadRows(tenantId, module);
-      const csv = this.toCsv(rows);
-      const fileKey = `${tenantId}/bulk/${job.id}.csv`;
-      await this.storage.putObject(fileKey, csv, 'text/csv');
-
-      job = await this.prisma.bulkJob.update({
-        where: { id: job.id },
-        data: {
-          status: BulkJobStatus.DONE,
-          fileKey,
-          rowCount: rows.length,
-        },
-      });
-    } catch (err) {
-      job = await this.prisma.bulkJob.update({
-        where: { id: job.id },
-        data: {
-          status: BulkJobStatus.FAILED,
-          error: err instanceof Error ? err.message : String(err),
-        },
-      });
-    }
-
-    return job;
   }
 
   async startImport(
     tenantId: string,
     dto: CreateBulkImportDto,
     actorUserId?: string,
+    attempt: IdempotencyAttempt = {},
   ): Promise<BulkJob> {
+    return (await this.startImportIdempotent(tenantId, dto, actorUserId, attempt)).result;
+  }
+
+  /**
+   * Spec 061 fatia 3 (classe B/C): importação é uma tentativa só — claim
+   * + job + todas as linhas na mesma transação. Retry com a mesma chave
+   * devolve o job original sem duplicar nenhuma linha; arquivo editado
+   * com a mesma chave é 422 (fingerprint do hash do CSV). Importar o
+   * mesmo arquivo de novo intencionalmente exige chave nova.
+   */
+  async startImportIdempotent(
+    tenantId: string,
+    dto: CreateBulkImportDto,
+    actorUserId?: string,
+    attempt: IdempotencyAttempt = {},
+  ): Promise<IdempotentResult<BulkJob>> {
     const module = dto.module.toLowerCase();
     if (!['leads', 'contacts'].includes(module)) {
       throw new BadRequestException('module must be leads|contacts');
@@ -87,80 +125,76 @@ export class BulkService {
     if (!dto.csv?.trim()) {
       throw new BadRequestException('csv required');
     }
-
-    let job = await this.prisma.bulkJob.create({
-      data: {
-        tenantId,
-        type: BulkJobType.IMPORT,
-        module,
-        status: BulkJobStatus.RUNNING,
-        createdById: actorUserId,
-      },
-    });
-
-    try {
-      const lines = dto.csv.trim().split(/\r?\n/);
-      if (lines.length < 2) throw new BadRequestException('CSV needs header + rows');
-      if (lines.length - 1 > MAX_ROWS) {
-        throw new BadRequestException(`Max ${MAX_ROWS} rows`);
-      }
-      const header = lines[0].split(',').map((h) => h.trim().toLowerCase());
-      let imported = 0;
-
-      for (const line of lines.slice(1)) {
-        if (!line.trim()) continue;
-        const cols = line.split(',').map((c) => c.trim());
-        const row: Record<string, string> = {};
-        header.forEach((h, i) => {
-          row[h] = cols[i] ?? '';
-        });
-
-        if (module === 'leads') {
-          if (!row.title) continue;
-          await this.prisma.lead.create({
-            data: {
-              tenantId,
-              title: row.title,
-              notes: row.notes || undefined,
-              createdById: actorUserId,
-              updatedById: actorUserId,
-            },
-          });
-          imported += 1;
-        } else {
-          if (!row.name) continue;
-          await this.prisma.contact.create({
-            data: {
-              tenantId,
-              name: row.name,
-              email: row.email || undefined,
-              phone: row.phone || undefined,
-              createdById: actorUserId,
-              updatedById: actorUserId,
-            },
-          });
-          imported += 1;
-        }
-      }
-
-      const fileKey = `${tenantId}/bulk/${job.id}-import.csv`;
-      await this.storage.putObject(fileKey, dto.csv, 'text/csv');
-
-      job = await this.prisma.bulkJob.update({
-        where: { id: job.id },
-        data: { status: BulkJobStatus.DONE, fileKey, rowCount: imported },
-      });
-    } catch (err) {
-      job = await this.prisma.bulkJob.update({
-        where: { id: job.id },
-        data: {
-          status: BulkJobStatus.FAILED,
-          error: err instanceof Error ? err.message : String(err),
-        },
-      });
+    const lines = dto.csv.trim().split(/\r?\n/);
+    if (lines.length < 2) throw new BadRequestException('CSV needs header + rows');
+    if (lines.length - 1 > MAX_ROWS) {
+      throw new BadRequestException(`Max ${MAX_ROWS} rows`);
     }
+    const header = lines[0].split(',').map((h) => h.trim().toLowerCase());
+    const csvHash = createHash('sha256').update(dto.csv).digest('hex');
 
-    return job;
+    return this.idempotency.executeCreate<BulkJob>({
+      tenantId,
+      attempt: {
+        actorId: attempt.actorId ?? actorUserId,
+        idempotencyKey: attempt.idempotencyKey,
+      },
+      operationId: 'bulk.import.create',
+      resourceType: 'bulk-job',
+      fingerprintPayload: { module, csvHash },
+      replayRoles: [UserRole.ADMIN, UserRole.MANAGER],
+      create: async (tx) => {
+        let imported = 0;
+        for (const line of lines.slice(1)) {
+          if (!line.trim()) continue;
+          const cols = line.split(',').map((c) => c.trim());
+          const row: Record<string, string> = {};
+          header.forEach((h, i) => {
+            row[h] = cols[i] ?? '';
+          });
+          if (module === 'leads') {
+            if (!row.title) continue;
+            await tx.lead.create({
+              data: {
+                tenantId,
+                title: row.title,
+                notes: row.notes || undefined,
+                createdById: actorUserId,
+                updatedById: actorUserId,
+              },
+            });
+            imported += 1;
+          } else {
+            if (!row.name) continue;
+            await tx.contact.create({
+              data: {
+                tenantId,
+                name: row.name,
+                email: row.email || undefined,
+                phone: row.phone || undefined,
+                createdById: actorUserId,
+                updatedById: actorUserId,
+              },
+            });
+            imported += 1;
+          }
+        }
+        const job = await tx.bulkJob.create({
+          data: {
+            tenantId,
+            type: BulkJobType.IMPORT,
+            module,
+            status: BulkJobStatus.DONE,
+            createdById: actorUserId,
+            rowCount: imported,
+          },
+        });
+        const fileKey = `${tenantId}/bulk/${job.id}-import.csv`;
+        await this.storage.putObject(fileKey, dto.csv, 'text/csv');
+        return tx.bulkJob.update({ where: { id: job.id }, data: { fileKey } });
+      },
+      reload: (tx, id) => tx.bulkJob.findFirst({ where: { id, tenantId } }),
+    });
   }
 
   async getExportCsv(tenantId: string, id: string): Promise<string> {

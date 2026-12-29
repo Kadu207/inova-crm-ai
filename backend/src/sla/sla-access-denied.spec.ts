@@ -32,7 +32,10 @@ function delegate(rows: Row[], uniqueKeys: string[][] = []) {
   return {
     rows,
     async findMany(
-      args: { where?: Record<string, unknown>; orderBy?: Record<string, string> } = {},
+      args: {
+        where?: Record<string, unknown>;
+        orderBy?: Record<string, string>;
+      } = {},
     ) {
       const found = rows.filter((r) => matches(r, args.where));
       const order = args.orderBy && Object.entries(args.orderBy)[0];
@@ -47,7 +50,10 @@ function delegate(rows: Row[], uniqueKeys: string[][] = []) {
       return found;
     },
     async findFirst(
-      args: { where?: Record<string, unknown>; orderBy?: Record<string, string> } = {},
+      args: {
+        where?: Record<string, unknown>;
+        orderBy?: Record<string, string>;
+      } = {},
     ) {
       const found = await this.findMany(args);
       return found[0] ?? null;
@@ -73,6 +79,20 @@ function delegate(rows: Row[], uniqueKeys: string[][] = []) {
       if (!row) throw new Error('not found');
       Object.assign(row, args.data, { updatedAt: new Date() });
       return row;
+    },
+    async updateMany(args: { where?: Record<string, unknown>; data: Record<string, unknown> }) {
+      let count = 0;
+      for (const row of rows) {
+        if (!matches(row, args.where)) continue;
+        for (const [k, v] of Object.entries(args.data)) {
+          if (v && typeof v === 'object' && 'increment' in (v as Record<string, unknown>)) {
+            row[k] = Number(row[k] ?? 0) + Number((v as Record<string, unknown>).increment);
+          } else if (v !== undefined) row[k] = v;
+        }
+        row.updatedAt = new Date();
+        count += 1;
+      }
+      return { count };
     },
     async upsert(args: {
       where: Record<string, Record<string, unknown>>;
@@ -102,12 +122,48 @@ const sp = (day: number, hour: number, minute = 0) =>
 
 function makeService() {
   const users: Row[] = [
-    { id: 'admin', tenantId: TENANT, role: 'ADMIN', name: 'Carlos', isActive: true },
-    { id: 'manager', tenantId: TENANT, role: 'MANAGER', name: 'Gestor', isActive: true },
-    { id: 'tech-a', tenantId: TENANT, role: 'SUPPORT', name: 'Técnico A', isActive: true },
-    { id: 'tech-b', tenantId: TENANT, role: 'SUPPORT', name: 'Técnico B', isActive: true },
-    { id: 'sales', tenantId: TENANT, role: 'SALES', name: 'Comercial', isActive: true },
-    { id: 'viewer', tenantId: TENANT, role: 'VIEWER', name: 'Leitura', isActive: true },
+    {
+      id: 'admin',
+      tenantId: TENANT,
+      role: 'ADMIN',
+      name: 'Carlos',
+      isActive: true,
+    },
+    {
+      id: 'manager',
+      tenantId: TENANT,
+      role: 'MANAGER',
+      name: 'Gestor',
+      isActive: true,
+    },
+    {
+      id: 'tech-a',
+      tenantId: TENANT,
+      role: 'SUPPORT',
+      name: 'Técnico A',
+      isActive: true,
+    },
+    {
+      id: 'tech-b',
+      tenantId: TENANT,
+      role: 'SUPPORT',
+      name: 'Técnico B',
+      isActive: true,
+    },
+    {
+      id: 'sales',
+      tenantId: TENANT,
+      role: 'SALES',
+      name: 'Comercial',
+      isActive: true,
+    },
+    {
+      id: 'viewer',
+      tenantId: TENANT,
+      role: 'VIEWER',
+      name: 'Leitura',
+      isActive: true,
+    },
   ];
   const tx = {
     user: delegate(users),
@@ -116,23 +172,38 @@ function makeService() {
     conversation: delegate([]),
     calendarEvent: delegate([]),
     contract: delegate([
-      { id: 'contract-1', tenantId: TENANT, companyId: 'company-1', title: 'Contrato mensal' },
+      {
+        id: 'contract-1',
+        tenantId: TENANT,
+        companyId: 'company-1',
+        title: 'Contrato mensal',
+      },
     ]),
     slaPolicy: delegate([], [['tenantId', 'customerKind', 'priority']]),
     slaTicket: delegate([], [['tenantId', 'protocol']]),
     slaPause: delegate([]),
     slaEvent: delegate([], [['ticketId', 'type', 'milestone']]),
     slaProtocolSequence: delegate([], [['tenantId', 'dayKey']]),
+    // Spec 061 fatia 2b: ledger de notificações + lock de linha do ticket.
+    notificationDelivery: delegate([], [['tenantId', 'channel', 'dedupKey']]),
+    $queryRaw: async () => [],
+    $executeRaw: async () => 1,
   };
   const prisma = {
     withTenant: async (_tenantId: string, fn: (t: typeof tx) => Promise<unknown>) => fn(tx),
     tenant: { findMany: async () => [{ id: TENANT }] },
+    // Ledger de notificações usa o delegate direto (runWithTenant/ALS).
+    notificationDelivery: tx.notificationDelivery,
   };
   const sent: string[] = [];
   const notifier = {
     notifySlaAlert: async (text: string) => {
       sent.push(text);
       return true;
+    },
+    sendOutcome: async (text: string) => {
+      sent.push(text);
+      return { outcome: 'sent' as const };
     },
   };
   const service = new SlaService(prisma as never, notifier as never);
@@ -179,7 +250,11 @@ describe('Spec 040 SLA — protocolo e snapshot', () => {
     const opened = await service.openTicket(
       TENANT,
       as('admin', 'ADMIN'),
-      { title: 'Crítica contrato', priority: 'CRITICAL', contractId: 'contract-1' },
+      {
+        title: 'Crítica contrato',
+        priority: 'CRITICAL',
+        contractId: 'contract-1',
+      },
       sp(24, 9),
     );
     expect(opened.customerKind).toBe('CONTRATO');
@@ -243,7 +318,9 @@ describe('Spec 040 SLA — acesso negado direto na API/serviço', () => {
       service.getTicket(TENANT, as('tech-b', 'SUPPORT'), opened.id),
     ).rejects.toBeInstanceOf(ForbiddenException);
     await expect(
-      service.pause(TENANT, as('tech-b', 'SUPPORT'), opened.id, { reason: 'WAITING_CLIENT' }),
+      service.pause(TENANT, as('tech-b', 'SUPPORT'), opened.id, {
+        reason: 'WAITING_CLIENT',
+      }),
     ).rejects.toBeInstanceOf(ForbiddenException);
     await expect(
       service.recordMilestone(TENANT, as('tech-b', 'SUPPORT'), opened.id, 'FIRST_RESPONSE'),
@@ -354,7 +431,11 @@ describe('Spec 040 SLA — alertas e relatório', () => {
     const opened = await service.openTicket(
       TENANT,
       as('admin', 'ADMIN'),
-      { title: 'Contrato normal', contractId: 'contract-1', assignedToId: 'tech-a' },
+      {
+        title: 'Contrato normal',
+        contractId: 'contract-1',
+        assignedToId: 'tech-a',
+      },
       sp(24, 8),
     );
     await service.recordMilestone(

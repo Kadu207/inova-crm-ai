@@ -1,7 +1,12 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { BlueprintTransition, Opportunity, Prisma } from '../generated/prisma/client';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BlueprintTransition, Opportunity, Prisma, UserRole } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateBlueprintTransitionDto, UpdateBlueprintTransitionDto } from './dto/blueprint.dto';
+import {
+  IdempotencyAttempt,
+  IdempotencyService,
+  IdempotentResult,
+} from '../idempotency/idempotency.service';
 
 /** Whitelist of Opportunity scalars that Blueprint may require on transition. */
 export const BLUEPRINT_REQUIRED_FIELD_WHITELIST = [
@@ -20,7 +25,13 @@ export const BLUEPRINT_REQUIRED_FIELDS = 'BLUEPRINT_REQUIRED_FIELDS';
 
 @Injectable()
 export class BlueprintService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly idempotency: IdempotencyService;
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() idempotency?: IdempotencyService,
+  ) {
+    this.idempotency = idempotency ?? new IdempotencyService(prisma);
+  }
 
   listTransitions(tenantId: string, pipelineId: string): Promise<BlueprintTransition[]> {
     return this.prisma.blueprintTransition.findMany({
@@ -33,23 +44,58 @@ export class BlueprintService {
     tenantId: string,
     pipelineId: string,
     dto: CreateBlueprintTransitionDto,
+    attempt: IdempotencyAttempt = {},
   ): Promise<BlueprintTransition> {
-    await this.assertPipeline(tenantId, pipelineId);
-    await this.assertStageInPipeline(tenantId, pipelineId, dto.fromStageId);
-    await this.assertStageInPipeline(tenantId, pipelineId, dto.toStageId);
+    return (await this.createTransitionIdempotent(tenantId, pipelineId, dto, attempt)).result;
+  }
+
+  /** Spec 061 fatia 3 (classe C); unique do par segue barrando duplicado intencional. */
+  async createTransitionIdempotent(
+    tenantId: string,
+    pipelineId: string,
+    dto: CreateBlueprintTransitionDto,
+    attempt: IdempotencyAttempt = {},
+  ): Promise<IdempotentResult<BlueprintTransition>> {
     if (dto.fromStageId === dto.toStageId) {
       throw new BadRequestException('fromStageId and toStageId must differ');
     }
     const keys = this.normalizeRequiredKeys(dto.requiredFieldKeys);
     try {
-      return await this.prisma.blueprintTransition.create({
-        data: {
-          tenantId,
-          pipelineId,
-          fromStageId: dto.fromStageId,
-          toStageId: dto.toStageId,
-          requiredFieldKeys: keys,
+      return await this.idempotency.executeCreate<BlueprintTransition>({
+        tenantId,
+        attempt,
+        operationId: 'blueprint.transition.create',
+        resourceType: 'blueprint-transition',
+        fingerprintPayload: { pipelineId, dto },
+        replayRoles: [UserRole.ADMIN],
+        create: async (tx) => {
+          const pipeline = await tx.pipeline.findFirst({
+            where: { id: pipelineId, tenantId },
+            select: { id: true },
+          });
+          if (!pipeline) throw new NotFoundException(`Pipeline ${pipelineId} not found`);
+          for (const stageId of [dto.fromStageId, dto.toStageId]) {
+            const stage = await tx.pipelineStage.findFirst({
+              where: { id: stageId, tenantId, pipelineId },
+              select: { id: true },
+            });
+            if (!stage) {
+              throw new BadRequestException(
+                `Stage ${stageId} is not part of pipeline ${pipelineId} for this tenant`,
+              );
+            }
+          }
+          return tx.blueprintTransition.create({
+            data: {
+              tenantId,
+              pipelineId,
+              fromStageId: dto.fromStageId,
+              toStageId: dto.toStageId,
+              requiredFieldKeys: keys,
+            },
+          });
         },
+        reload: (tx, id) => tx.blueprintTransition.findFirst({ where: { id, tenantId } }),
       });
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
@@ -145,7 +191,9 @@ export class BlueprintService {
   }
 
   private async assertPipeline(tenantId: string, pipelineId: string): Promise<void> {
-    const pipeline = await this.prisma.pipeline.findFirst({ where: { id: pipelineId, tenantId } });
+    const pipeline = await this.prisma.pipeline.findFirst({
+      where: { id: pipelineId, tenantId },
+    });
     if (!pipeline) throw new NotFoundException(`Pipeline ${pipelineId} not found`);
   }
 

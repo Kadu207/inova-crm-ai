@@ -1,5 +1,5 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import { Contact, Prisma } from '../generated/prisma/client';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { Contact, Prisma, UserRole } from '../generated/prisma/client';
 import { actorCreateFields, actorUpdateFields, detailAuditInclude } from '../common/audit-fields';
 import { listResult, ListQueryInput, ListResult, parseListQuery } from '../common/list-query';
 import { notDeleted } from '../common/soft-delete';
@@ -9,13 +9,22 @@ import { CustomFieldsService } from '../custom-fields/custom-fields.service';
 import { ftsSearchPage, orderByIds } from '../common/full-text-search';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateContactDto, UpdateContactDto } from './dto/contact.dto';
+import {
+  IdempotencyAttempt,
+  IdempotencyService,
+  IdempotentResult,
+} from '../idempotency/idempotency.service';
 
 @Injectable()
 export class ContactsService {
+  private readonly idempotency: IdempotencyService;
   constructor(
     private readonly prisma: PrismaService,
     private readonly customFields: CustomFieldsService,
-  ) {}
+    @Optional() idempotency?: IdempotencyService,
+  ) {
+    this.idempotency = idempotency ?? new IdempotencyService(prisma);
+  }
 
   async findAll(tenantId: string, query: ListQueryInput = {}): Promise<ListResult<Contact>> {
     const q = parseListQuery(query);
@@ -78,15 +87,48 @@ export class ContactsService {
     return contact;
   }
 
-  async create(tenantId: string, dto: CreateContactDto, actorUserId?: string): Promise<Contact> {
+  async create(
+    tenantId: string,
+    dto: CreateContactDto,
+    actorUserId?: string,
+    attempt: IdempotencyAttempt = {},
+  ): Promise<Contact> {
+    return (await this.createIdempotent(tenantId, dto, actorUserId, attempt)).result;
+  }
+
+  /** Spec 061 fatia 3 (classe C): chave por tentativa, replay relê o contato. */
+  async createIdempotent(
+    tenantId: string,
+    dto: CreateContactDto,
+    actorUserId?: string,
+    attempt: IdempotencyAttempt = {},
+  ): Promise<IdempotentResult<Contact>> {
     const customFields = await this.customFields.validateCustomFields(
       tenantId,
       'CONTACT',
       dto.customFields,
     );
     const { customFields: _cf, ...rest } = dto;
-    return this.prisma.contact.create({
-      data: { tenantId, ...rest, customFields, ...actorCreateFields(actorUserId) },
+    return this.idempotency.executeCreate<Contact>({
+      tenantId,
+      attempt: {
+        actorId: attempt.actorId ?? actorUserId,
+        idempotencyKey: attempt.idempotencyKey,
+      },
+      operationId: 'contact.create',
+      resourceType: 'contact',
+      fingerprintPayload: { dto },
+      replayRoles: [UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES],
+      create: (tx) =>
+        tx.contact.create({
+          data: {
+            tenantId,
+            ...rest,
+            customFields,
+            ...actorCreateFields(actorUserId),
+          },
+        }),
+      reload: (tx, id) => tx.contact.findFirst({ where: { id, tenantId, ...notDeleted } }),
     });
   }
 

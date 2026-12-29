@@ -25,7 +25,7 @@ Canal (WhatsApp/IG/FB/Email)
 2. `chatwoot` up na rede `inova-crm`
 3. Workflows importados em n8n (`n8n/workflows/*.json`)
 4. `WEBHOOK_SECRET` e `API_TOKEN` iguais em Chatwoot/n8n/API
-5. Migração Prisma aplicada (`./node_modules/.bin/prisma migrate deploy`)
+5. Migração Prisma aplicada (`/app/node_modules/.bin/prisma migrate deploy`)
 
 ## Checklist de aceite
 

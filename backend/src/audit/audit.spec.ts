@@ -135,6 +135,42 @@ describe('AuditService.list (spec 051)', () => {
     expect(JSON.stringify(data.metadata)).not.toContain('"y"');
     expect(data.metadata).toEqual({ nested: { ok: 1 }, name: 'Ana' });
   });
+
+  it('ator de serviço sem linha em users grava com userId nulo e actorId (spec 068)', async () => {
+    const { prisma, service } = makeService();
+    const fk = Object.assign(new Error('Foreign key constraint violated'), { code: 'P2003' });
+    prisma.auditLog.create.mockRejectedValueOnce(fk);
+    await service.log({
+      tenantId: 't',
+      userId: 'n8n-service',
+      action: AuditAction.CREATE,
+      entityType: 'leads',
+      entityId: 'lead-1',
+      metadata: { kind: 'operation', source: 'crm', method: 'POST', outcome: 'success' },
+    });
+    expect(prisma.auditLog.create).toHaveBeenCalledTimes(2);
+    const retry = (
+      prisma.auditLog.create.mock.calls[1][0] as {
+        data: { userId?: string; metadata: Record<string, unknown> };
+      }
+    ).data;
+    expect(retry.userId).toBeUndefined();
+    expect(retry.metadata).toMatchObject({
+      kind: 'operation',
+      source: 'crm',
+      actorId: 'n8n-service',
+      actorKind: 'service',
+    });
+  });
+
+  it('falha que não é FK propaga sem segunda gravação (spec 068)', async () => {
+    const { prisma, service } = makeService();
+    prisma.auditLog.create.mockRejectedValue(new Error('db down'));
+    await expect(
+      service.log({ tenantId: 't', userId: 'u', action: AuditAction.CREATE, entityType: 'leads' }),
+    ).rejects.toThrow('db down');
+    expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('OperationAuditInterceptor (spec 051)', () => {

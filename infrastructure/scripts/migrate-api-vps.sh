@@ -29,11 +29,23 @@ OWNER_URL="postgresql://${PGUSER}:${PGPASS}@postgres:5432/${APP_DB}?schema=publi
 
 COMPOSE=(docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.vps.yml --profile apps)
 
+# Spec 062: a CLI hoista para /app/node_modules/.bin/prisma (raiz da imagem);
+# o cwd do exec e /app/backend, onde o caminho relativo nao existe.
+# Prova binario executavel + prisma.config.ts no cwd antes de tocar o banco.
+echo "==> prova da CLI do Prisma no container (caminho absoluto, cwd do exec)"
+"${COMPOSE[@]}" exec -T api sh -c 'pwd && test -x /app/node_modules/.bin/prisma && test -f prisma.config.ts' || {
+  echo "CLI do Prisma nao provada no container (/app/node_modules/.bin/prisma + prisma.config.ts no cwd) — abortando migrate sem tocar o banco." >&2
+  exit 1
+}
+
 echo "==> prisma migrate deploy (dono: ${PGUSER}, db: ${APP_DB})"
-"${COMPOSE[@]}" exec -T -e DATABASE_URL="$OWNER_URL" api ./node_modules/.bin/prisma migrate deploy
+"${COMPOSE[@]}" exec -T -e DATABASE_URL="$OWNER_URL" api /app/node_modules/.bin/prisma migrate deploy
 
 echo "==> migrate status"
-"${COMPOSE[@]}" exec -T -e DATABASE_URL="$OWNER_URL" api ./node_modules/.bin/prisma migrate status || true
+"${COMPOSE[@]}" exec -T -e DATABASE_URL="$OWNER_URL" api /app/node_modules/.bin/prisma migrate status || {
+  echo "migrate status falhou apos o deploy — nao re-conceder DML nem declarar sucesso; diagnosticar (migration pending/failed exige intervencao manual)." >&2
+  exit 1
+}
 
 echo "==> re-conceder DML ao crm_app (tabelas/sequencias novas)"
 bash infrastructure/scripts/setup-crm-app-role.sh

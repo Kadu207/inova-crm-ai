@@ -1,8 +1,11 @@
-import { Controller, Get, Post, Patch, Body, Param } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Body, Param, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { FinanceService } from './finance.service';
 import { CreateInvoiceDto, RegisterPaymentDto, UpdateInvoiceDto } from './dto/invoice.dto';
-import { TenantId } from '../common/decorators/tenant.decorator';
+import { CurrentUser, TenantId } from '../common/decorators/tenant.decorator';
+import { JwtPayload } from '../common/constants';
+import { IdempotencyKey, unwrapIdempotent } from '../idempotency/idempotency-key.decorator';
 import { Roles } from '../common/constants';
 import { UserRole } from '../generated/prisma/client';
 
@@ -43,8 +46,20 @@ export class FinanceController {
   @Post()
   @Roles(UserRole.ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Create invoice' })
-  create(@TenantId() tenantId: string, @Body() dto: CreateInvoiceDto) {
-    return this.financeService.create(tenantId, dto);
+  async create(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Body() dto: CreateInvoiceDto,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    return unwrapIdempotent(
+      response,
+      await this.financeService.createIdempotent(tenantId, dto, {
+        actorId: user.sub,
+        idempotencyKey,
+      }),
+    );
   }
 
   @Patch(':id')
@@ -64,36 +79,78 @@ export class FinanceController {
   @Post(':id/pay')
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Mark receivable as settled (quitado)' })
-  markPaid(
+  async markPaid(
     @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload,
     @Param('id') id: string,
     @Body() dto: Partial<RegisterPaymentDto>,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.financeService.markPaid(tenantId, id, dto);
+    return unwrapIdempotent(
+      response,
+      await this.financeService.markPaidIdempotent(tenantId, id, dto, {
+        actorId: user.sub,
+        idempotencyKey,
+      }),
+    );
   }
 
   @Post(':id/payments')
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Register partial/full payment' })
-  registerPayment(
+  async registerPayment(
     @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload,
     @Param('id') id: string,
     @Body() dto: RegisterPaymentDto,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.financeService.registerPayment(tenantId, id, dto);
+    return unwrapIdempotent(
+      response,
+      await this.financeService.registerPaymentIdempotent(tenantId, id, dto, {
+        actorId: user.sub,
+        idempotencyKey,
+      }),
+    );
   }
 
   @Post(':id/reopen')
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Reopen settled receivable (refund payments)' })
-  reopen(@TenantId() tenantId: string, @Param('id') id: string) {
-    return this.financeService.reopen(tenantId, id);
+  async reopen(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    return unwrapIdempotent(
+      response,
+      await this.financeService.reopenIdempotent(tenantId, id, {
+        actorId: user.sub,
+        idempotencyKey,
+      }),
+    );
   }
 
   @Post(':id/charge')
   @Roles(UserRole.ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Generate charge message for open receivable' })
-  generateCharge(@TenantId() tenantId: string, @Param('id') id: string) {
-    return this.financeService.generateCharge(tenantId, id);
+  async generateCharge(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    return unwrapIdempotent(
+      response,
+      await this.financeService.generateChargeIdempotent(tenantId, id, {
+        actorId: user.sub,
+        idempotencyKey,
+      }),
+    );
   }
 }

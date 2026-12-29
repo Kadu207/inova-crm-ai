@@ -251,8 +251,21 @@ enum PaymentMethod {
   PIX
   BOLETO
   CREDIT_CARD
+  DEBIT_CARD
   BANK_TRANSFER
   OTHER
+}
+
+/// Spec 072 — tipo do cliente no snapshot da proposta/OS.
+enum ClientType {
+  PF
+  PJ
+}
+
+/// Spec 072 — quem absorve a taxa da máquina (crédito/débito).
+enum PaymentFeeBearer {
+  CLIENT
+  COMPANY
 }
 
 enum AuditAction {
@@ -352,6 +365,10 @@ model Tenant {
   slaProtocolSequences    SlaProtocolSequence[]
   fieldReminderConfigs    FieldReminderConfig[]
   fieldReminderDeliveries FieldReminderDelivery[]
+  idempotencyRecords      IdempotencyRecord[]
+  webhookInboundEvents    WebhookInboundEvent[]
+  webhookDeliveries       WebhookDelivery[]
+  notificationDeliveries  NotificationDelivery[]
 
   @@map("tenants")
 }
@@ -907,6 +924,16 @@ model Proposal {
   contactId                String?        @map("contact_id")
   opportunityId            String?        @map("opportunity_id")
   companyId                String?        @map("company_id")
+  /// Snapshot dos dados do cliente (spec 072): PF/PJ, documento validado
+  /// no backend, telefone e WhatsApp. Congela com a aprovação; diretor pode
+  /// completar o bloco em APPROVED sem tocar valores.
+  clientType               ClientType?    @map("client_type")
+  clientName               String?        @map("client_name")
+  clientDocument           String?        @map("client_document")
+  clientContactName        String?        @map("client_contact_name")
+  clientPhone              String?        @map("client_phone")
+  clientWhatsapp           String?        @map("client_whatsapp")
+  clientEmail              String?        @map("client_email")
   /// Snapshot do endereço do cliente (BuscaCEP facilita; backend valida).
   clientPostalCode         String?        @map("client_postal_code")
   clientAddressLine        String?        @map("client_address_line")
@@ -930,6 +957,13 @@ model Proposal {
   totalCost                Decimal        @default(0) @map("total_cost") @db.Decimal(15, 2)
   validUntil               DateTime?      @map("valid_until")
   paymentTerms             String?        @map("payment_terms")
+  /// Forma de pagamento + simulação da taxa da máquina (spec 072). Taxa
+  /// informada por diretor/gestor, nunca inventada; congela na aprovação.
+  paymentMethod            PaymentMethod? @map("payment_method")
+  paymentInstallments      Int?           @map("payment_installments")
+  paymentCardFeePercent    Decimal?       @map("payment_card_fee_percent") @db.Decimal(5, 2)
+  paymentFeeBearer         PaymentFeeBearer? @map("payment_fee_bearer")
+  paymentOptions           Json?          @map("payment_options")
   executionDeadline        String?        @map("execution_deadline")
   scheduleSummary          String?        @map("schedule_summary")
   warrantyTerms            String?        @map("warranty_terms")
@@ -1012,6 +1046,14 @@ model ServiceOrder {
   contactId                String?              @map("contact_id")
   calendarEventId          String?              @map("calendar_event_id")
   assignedToId             String?              @map("assigned_to_id")
+  /// Snapshot dos dados do cliente (spec 072, copiado da proposta).
+  clientType               ClientType?          @map("client_type")
+  clientName               String?              @map("client_name")
+  clientDocument           String?              @map("client_document")
+  clientContactName        String?              @map("client_contact_name")
+  clientPhone              String?              @map("client_phone")
+  clientWhatsapp           String?              @map("client_whatsapp")
+  clientEmail              String?              @map("client_email")
   /// Snapshot do endereço do cliente (copiado da proposta na conversão).
   clientPostalCode         String?              @map("client_postal_code")
   clientAddressLine        String?              @map("client_address_line")
@@ -1045,6 +1087,10 @@ model ServiceOrder {
   /// Internal cost snapshot for margin; never exposed to SUPPORT/VIEWER/public.
   totalCost                Decimal              @default(0) @map("total_cost") @db.Decimal(15, 2)
   paymentMethod            PaymentMethod?       @map("payment_method")
+  paymentInstallments      Int?                 @map("payment_installments")
+  paymentCardFeePercent    Decimal?             @map("payment_card_fee_percent") @db.Decimal(5, 2)
+  paymentFeeBearer         PaymentFeeBearer?    @map("payment_fee_bearer")
+  paymentOptions           Json?                @map("payment_options")
   pixKey                   String?              @map("pix_key")
   pixBeneficiary           String?              @map("pix_beneficiary")
   dueDate                  DateTime?            @map("due_date")
@@ -1229,6 +1275,12 @@ model OutboxEvent {
   idempotencyKey String    @map("idempotency_key")
   payload        Json
   publishedAt    DateTime? @map("published_at")
+  // Spec 061 fatia 2a: lease do flush. Claim NÃO é publicação: crash entre
+  // claim e publish deixa lease expirado e o próximo flush republica
+  // (at-least-once, messageId = event_id para o consumidor deduplicar).
+  claimToken     String?   @map("claim_token")
+  claimExpiresAt DateTime? @map("claim_expires_at")
+  attempts       Int       @default(0)
   createdAt      DateTime  @default(now()) @map("created_at")
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -1236,6 +1288,7 @@ model OutboxEvent {
   @@unique([tenantId, idempotencyKey])
   @@index([tenantId])
   @@index([publishedAt])
+  @@index([claimExpiresAt])
   @@map("outbox_events")
 }
 
@@ -1251,7 +1304,8 @@ model WebhookSubscription {
   createdAt  DateTime @default(now()) @map("created_at")
   updatedAt  DateTime @updatedAt @map("updated_at")
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant     Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  deliveries WebhookDelivery[]
 
   @@index([tenantId])
   @@index([tenantId, active])
@@ -1529,6 +1583,7 @@ model SlaEvent {
   tenant Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   ticket SlaTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
 
+  @@unique([ticketId, type, milestone], map: "sla_events_alert_dedup_key")
   @@index([tenantId])
   @@index([tenantId, ticketId, createdAt])
   @@map("sla_events")
@@ -1608,4 +1663,120 @@ model FieldReminderDelivery {
   @@index([tenantId, userId, scheduledFor])
   @@index([tenantId, status, scheduledFor])
   @@map("field_reminder_deliveries")
+}
+
+// ─── Spec 061 fatia 1 — Idempotência por tentativa ──────────────────────────
+// Escopo tenant+ator+operation_id+chave; fingerprint HMAC do payload;
+// claim+domínio+outbox na mesma transação. RLS na migration de nascimento.
+model IdempotencyRecord {
+  id                 String    @id @default(cuid())
+  tenantId           String    @map("tenant_id")
+  actorType          String    @map("actor_type")
+  actorId            String    @map("actor_id")
+  operationId        String    @map("operation_id")
+  idempotencyKey     String    @map("idempotency_key")
+  requestFingerprint String    @map("request_fingerprint")
+  state              String    @default("in_progress")
+  ownerToken         String    @map("owner_token")
+  attemptCount       Int       @default(1) @map("attempt_count")
+  responseStatus     Int?      @map("response_status")
+  resourceType       String?   @map("resource_type")
+  resourceId         String?   @map("resource_id")
+  responseSnapshot   Json?     @map("response_snapshot")
+  leaseExpiresAt     DateTime? @map("lease_expires_at")
+  expiresAt          DateTime  @map("expires_at")
+  completedAt        DateTime? @map("completed_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, actorType, actorId, operationId, idempotencyKey], map: "idempotency_records_scope_key")
+  @@index([tenantId])
+  @@index([expiresAt])
+  @@map("idempotency_records")
+}
+
+// ─── Spec 061 fatia 2a — webhooks: dedup de entrada + ledger de saída ────────
+
+/// Webhook de entrada é dedup própria (não reusa idempotency_records):
+/// unique(tenant, provedor, event_id). Claim com lease: duplicado
+/// completed não reexecuta; processing vigente responde 409 para o
+/// provedor tentar de novo; lease expirado (crash) pode ser assumido.
+model WebhookInboundEvent {
+  id             String    @id @default(cuid())
+  tenantId       String    @map("tenant_id")
+  provider       String
+  eventId        String    @map("event_id")
+  state          String    @default("processing")
+  ownerToken     String    @map("owner_token")
+  attemptCount   Int       @default(1) @map("attempt_count")
+  leaseExpiresAt DateTime? @map("lease_expires_at")
+  completedAt    DateTime? @map("completed_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, provider, eventId], map: "webhook_inbound_events_scope_key")
+  @@index([tenantId])
+  @@map("webhook_inbound_events")
+}
+
+/// Ledger de entrega do webhook de saída por assinatura + event_id
+/// estável. sent nunca reenvia; failed/unknown podem reenviar o MESMO
+/// event_id (receptor deduplica). Timeout ambíguo = unknown.
+model WebhookDelivery {
+  id             String    @id @default(cuid())
+  tenantId       String    @map("tenant_id")
+  subscriptionId String    @map("subscription_id")
+  eventId        String    @map("event_id")
+  eventType      String    @map("event_type")
+  state          String    @default("pending")
+  attempts       Int       @default(1)
+  claimToken     String?   @map("claim_token")
+  claimExpiresAt DateTime? @map("claim_expires_at")
+  lastStatus     Int?      @map("last_status")
+  lastError      String?   @map("last_error")
+  sentAt         DateTime? @map("sent_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  tenant       Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  subscription WebhookSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, subscriptionId, eventId], map: "webhook_deliveries_scope_key")
+  @@index([tenantId])
+  @@index([state])
+  @@map("webhook_deliveries")
+}
+
+// ─── Spec 061 fatia 2b — ledger de notificação ──────────────────────────────
+
+/// Ledger de envio por destino (Telegram; WhatsApp/e-mail reusam):
+/// unique(tenant, channel, dedup_key). Claim antes do envio, com lease e
+/// fencing. sent nunca reenvia; unknown (timeout ambíguo) nunca reenvia
+/// automaticamente; failed pode ser reenviado pelo sweep com o mesmo texto.
+model NotificationDelivery {
+  id             String    @id @default(cuid())
+  tenantId       String    @map("tenant_id")
+  channel        String    @default("telegram")
+  kind           String
+  dedupKey       String    @map("dedup_key")
+  text           String
+  state          String    @default("pending")
+  attempts       Int       @default(1)
+  claimToken     String?   @map("claim_token")
+  leaseExpiresAt DateTime? @map("lease_expires_at")
+  lastError      String?   @map("last_error")
+  sentAt         DateTime? @map("sent_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, channel, dedupKey], map: "notification_deliveries_scope_key")
+  @@index([tenantId])
+  @@index([tenantId, state, createdAt])
+  @@map("notification_deliveries")
 }
