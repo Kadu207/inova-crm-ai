@@ -68,7 +68,18 @@ ROW LEVEL SECURITY`, policy `tenant_isolation` (USING+WITH CHECK em
   grava vetor fora da tx quando a porta está ativa; `searchItems` reclassifica por
   cosseno×importância×recência com fallback textual (FTS) honesto. Contrato
   `POST /v1/embeddings {tenant_id,input}→{embedding,model}` fica no ambiente do Carlos;
-  pgvector/ANN = otimização opcional (apêndice). Injeção de contexto na IA = Fatia 4.
+  pgvector/ANN = otimização opcional (apêndice). **Fatia 4 (2026-12-29):** injeção do
+  contexto de memória no fluxo de IA do backend — `AiAgentsService` (Spec 039) recebe
+  `AiMemoryService` `@Optional()` e, antes de persistir o run, recupera top-K via
+  `AiMemoryService.context` nos escopos TENANT + CONVERSATION (quando há `conversationId`),
+  priorizado pelo texto do run, teto `AI_AGENT_MEMORY_LIMIT` (default 5). A memória NÃO
+  entra no `content` enviável (guardas de preço/segredo intactas); vai como contexto
+  estruturado (`memory[]` no resultado + `metadata.memoryContext`:
+  `id/scope/kind/title/importance`, sem conteúdo cru). Degrada honesto (sem serviço/erro/
+  vazio → run igual); idempotência intacta (memória fora do fingerprint, replay
+  reconstrói de `metadata.memoryContext`). `AiAgentsModule` importa `AiMemoryModule`. Sem
+  migração, sem mudança em `ai-services` (motor é determinístico; LLM real = ambiente do
+  Carlos, consumindo `GET /ai-memory/context`). **Spec 072 completa (fatias 1–4).**
 
 ## Como atualizar
 

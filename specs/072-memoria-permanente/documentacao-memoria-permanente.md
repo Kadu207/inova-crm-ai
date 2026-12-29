@@ -1,7 +1,7 @@
 # Memória Permanente — Inova CRM AI (Spec 072)
 
-**Versão do documento:** 1.2 · **Data:** 2026-12-29 · **Autor:** Agente de desenvolvimento (Inova TI)
-**Escopo:** Fatias 1, 2 e 3 entregues (backbone + ingestão/retenção/esquecimento + busca semântica off por default) + roteiro da fatia seguinte.
+**Versão do documento:** 1.3 · **Data:** 2026-12-29 · **Autor:** Agente de desenvolvimento (Inova TI)
+**Escopo:** Fatias 1, 2, 3 e 4 entregues (backbone + ingestão/retenção/esquecimento + busca semântica off por default + injeção de contexto no fluxo de IA).
 
 > Documento de entrega. Descreve o que é "memória permanente" neste CRM, como foi
 > implementada a primeira fatia, e como implementá-la/estendê-la em outro projeto
@@ -33,8 +33,10 @@ resolvida, trava a retenção ilimitada do histórico por teste e amarra o
 "direito ao esquecimento" ao expurgo LGPD existente (ver seção 12). A **Fatia 3**
 (entregue para revisão) dá à memória **busca semântica** por embeddings — **desligada
 por default**, degradando para a busca textual atual, e ligada apenas quando houver um
-endpoint de embeddings em `ai-services` (ver seção 13). A injeção do contexto de
-memória nas chamadas de IA (Fatia 4) fica para a fatia seguinte, já planejada.
+endpoint de embeddings em `ai-services` (ver seção 13). A **Fatia 4** (entregue para
+revisão) fecha a Frente A: o fluxo de IA do backend (`AiAgentsService`) **recupera**
+memória relevante e a **anexa** à sugestão como contexto para o humano aprovar — sem
+poluir o rascunho enviável e degradando honesto quando não há memória (ver seção 14).
 
 ### Princípios inegociáveis respeitados
 
@@ -276,19 +278,20 @@ Passo a passo mínimo para reproduzir a Frente A:
 
 ## 9. Testes e verificação (estado honesto)
 
-| Verificação                     | Estado        | Observação                                                                                                                                                                   |
-| ------------------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `prisma validate`               | ✅ PASS       | schema válido com os modelos novos                                                                                                                                           |
-| `prisma generate`               | ✅            | client regenerado com `AiMemoryItem`/`AiMemoryAccessLog`                                                                                                                     |
-| Typecheck (`tsc`)               | ✅            | limpo no módulo; resta 1 erro **pré-existente** no `calendar` (não é desta entrega)                                                                                          |
-| ESLint                          | ✅ 0 warnings | no módulo `ai-memory`                                                                                                                                                        |
-| Testes unitários Fatia 1 (Jest) | ✅ 16 passam  | sanitizer + serviço (dedupe/reforço, LGPD, busca, bloqueios)                                                                                                                 |
-| Testes unitários Fatia 2 (Jest) | ✅ passam     | resumo determinístico, ingestão idempotente (guard de obsolescência), `forgetSubjectsInTx`, purge esquece memória, guarda de retenção (nunca deleta conversa/mensagem), cron |
-| Teste RLS cross-tenant          | ⏸️ gated      | roda com `RUN_RLS_INTEGRATION=1` e **Postgres real** (ambiente do cliente/CI)                                                                                                |
-| Aplicação da migration          | ⏸️ pendente   | Fatia 1 (sem tabela nova na Fatia 2); aplicar em staging/CI antes de produção                                                                                                |
-| Cron/scheduler + RabbitMQ real  | ⏸️ ambiente   | ingestão por cron e eventos só validam de ponta a ponta no ambiente do Carlos/CI                                                                                             |
-| Testes unitários Fatia 3 (Jest) | ✅ passam     | cosseno/rerank, provedor HTTP (mock de `fetch`, degradação), upsert grava embedding, reclassificação semântica e fallback textual                                            |
-| Modelo de embeddings real       | ⏸️ ambiente   | qualidade semântica depende de um endpoint de embeddings em `ai-services` (ligado por `AI_EMBEDDINGS_URL` no ambiente do Carlos/CI)                                          |
+| Verificação                     | Estado        | Observação                                                                                                                                                                      |
+| ------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `prisma validate`               | ✅ PASS       | schema válido com os modelos novos                                                                                                                                              |
+| `prisma generate`               | ✅            | client regenerado com `AiMemoryItem`/`AiMemoryAccessLog`                                                                                                                        |
+| Typecheck (`tsc`)               | ✅            | limpo no módulo; resta 1 erro **pré-existente** no `calendar` (não é desta entrega)                                                                                             |
+| ESLint                          | ✅ 0 warnings | no módulo `ai-memory`                                                                                                                                                           |
+| Testes unitários Fatia 1 (Jest) | ✅ 16 passam  | sanitizer + serviço (dedupe/reforço, LGPD, busca, bloqueios)                                                                                                                    |
+| Testes unitários Fatia 2 (Jest) | ✅ passam     | resumo determinístico, ingestão idempotente (guard de obsolescência), `forgetSubjectsInTx`, purge esquece memória, guarda de retenção (nunca deleta conversa/mensagem), cron    |
+| Teste RLS cross-tenant          | ⏸️ gated      | roda com `RUN_RLS_INTEGRATION=1` e **Postgres real** (ambiente do cliente/CI)                                                                                                   |
+| Aplicação da migration          | ⏸️ pendente   | Fatia 1 (sem tabela nova na Fatia 2); aplicar em staging/CI antes de produção                                                                                                   |
+| Cron/scheduler + RabbitMQ real  | ⏸️ ambiente   | ingestão por cron e eventos só validam de ponta a ponta no ambiente do Carlos/CI                                                                                                |
+| Testes unitários Fatia 3 (Jest) | ✅ passam     | cosseno/rerank, provedor HTTP (mock de `fetch`, degradação), upsert grava embedding, reclassificação semântica e fallback textual                                               |
+| Modelo de embeddings real       | ⏸️ ambiente   | qualidade semântica depende de um endpoint de embeddings em `ai-services` (ligado por `AI_EMBEDDINGS_URL` no ambiente do Carlos/CI)                                             |
+| Testes unitários Fatia 4 (Jest) | ✅ passam     | compat sem memória, recupera nos escopos certos (TENANT + CONVERSATION), não polui o rascunho (preço na memória não quebra a guarda), degradação ao lançar, replay via metadata |
 
 **Transparência:** a migration e o isolamento RLS só se validam de ponta a ponta com
 um PostgreSQL real, que não existe neste worktree de desenvolvimento. As asserções
@@ -306,8 +309,11 @@ fica gated para o ambiente do Carlos/CI.
   de embeddings (HTTP `ai-services`, off por default) + reclassificação por cosseno no
   backend sobre o `embedding` (jsonb), degradando para textual. pgvector/ANN fica como
   otimização de escala opcional.
-- **Fatia 4 — Injeção na IA.** `ai-services` passa a buscar o contexto de memória
-  via API e injetá-lo em qualificação, resposta sugerida, resumo e próximos passos.
+- **Fatia 4 — Injeção na IA.** ✅ Entregue para revisão (detalhe na seção 14): o
+  `AiAgentsService` recupera top-K de memória (`AiMemoryService.context`, escopos TENANT
+  - CONVERSATION) e a anexa à sugestão como contexto estruturado para o humano — sem
+    poluir o rascunho enviável. Consumo por um LLM real em `ai-services` (via
+    `GET /ai-memory/context`) fica como contrato aditivo para o ambiente do Carlos.
 
 ---
 
@@ -470,4 +476,67 @@ não é afirmado como pronto aqui.
 
 ---
 
-_Fim do documento — Inova CRM AI · Spec 072 · Fatias 1–3._
+## 14. Fatia 4 em detalhe — injeção do contexto de memória na IA
+
+### 14.1 Onde a injeção acontece (e por quê)
+
+A promessa da **Frente A** é "a IA recupera a memória como contexto". Hoje, o motor que
+produz sugestões é **determinístico e vive no backend** (`AiAgentsService`, Spec 039) —
+o backend ainda não chama `ai-services`. Então a injeção acontece **onde a decisão é
+tomada**: no próprio `AiAgentsService`, e não num hop HTTP que ainda não existe. Isso
+mantém o backend como fonte da regra e **não muda nada em `ai-services`** (sem risco no
+gate de pytest, sem dependência de um modelo que não está de pé).
+
+### 14.2 Como funciona
+
+- **Recuperação.** Antes de persistir o run, o agente chama `AiMemoryService.context`
+  (que reaproveita a busca textual da Fatia 1 e a semântica da Fatia 3) nos escopos que
+  o run conhece: **TENANT** (fatos/preferências do tenant) e **CONVERSATION** quando há
+  `conversationId`. O texto do run entra como `q` para priorizar. Teto
+  `AI_AGENT_MEMORY_LIMIT` (default 5). Cada acesso é auditado como `CONTEXT`.
+- **Sem poluir o rascunho enviável.** A memória **não** é concatenada ao `content` que
+  o humano envia — as guardas de preço/segredo continuam cobrindo só o rascunho (uma
+  memória que mencione "R$ 500" não derruba o run). A memória vai como **contexto
+  estruturado**: `memory[]` no resultado e `metadata.memoryContext` na sugestão
+  (`id/scope/kind/title/importance`, **sem conteúdo cru**), para o humano ver "o que a
+  IA lembrou" ao aprovar.
+- **Degradação honesta.** Sem `AiMemoryModule` injetado, com erro na busca ou sem
+  memória, o run segue **idêntico** ao de hoje (lista vazia). Nunca lança.
+- **Idempotência intacta.** A memória não entra no _fingerprint_ do run; no _replay_,
+  `memory` é reconstruído de `metadata.memoryContext`.
+
+### 14.3 Configuração
+
+| Variável de ambiente    | Default | Função                                           |
+| ----------------------- | ------- | ------------------------------------------------ |
+| `AI_AGENT_MEMORY_LIMIT` | `5`     | teto de itens de memória anexados por run (1–20) |
+
+### 14.4 Contrato para o futuro LLM em `ai-services`
+
+Quando `ai-services` ganhar um modelo real, ele consome a **mesma** memória por
+`GET /ai-memory/context?scope=…&subjectId=…&q=…` (bearer) — endpoint que já existe
+desde a Fatia 1. A injeção de hoje é a realização da Frente A para o motor atual; o hop
+HTTP é **aditivo** e não muda o que foi entregue.
+
+### 14.5 Honestidade (EDD)
+
+Valida-se **recuperar + anexar + degradar** (com `AiMemoryService` fake). **Não** se
+afirma que "a IA raciocina sobre a memória": o motor é determinístico; a memória é
+recuperada e **exibida** ao humano que aprova. O raciocínio por um LLM real é trabalho
+do ambiente do Carlos quando `ai-services` tiver o modelo.
+
+### 14.6 Checklist da Fatia 4
+
+- [x] `AiMemoryModule` injetado em `AiAgentsModule`; dep `@Optional()` (compat total).
+- [x] Recuperação top-K nos escopos TENANT + CONVERSATION, priorizada pelo run.
+- [x] Memória anexada como contexto estruturado — fora do rascunho enviável.
+- [x] Degradação honesta (sem serviço / erro / vazio → run igual ao de hoje).
+- [x] Idempotência preservada; `replay` reconstrói a memória do `metadata`.
+- [x] `tsc`, `eslint`, `prettier`, `jest` do módulo verdes.
+- [ ] Escopos CONTACT/LEAD/COMPANY quando o run carregar esses ids (fiação futura).
+- [ ] Consumo por LLM real em `ai-services` (contrato já disponível).
+- [ ] Decisão de push/PR/deploy (fora do escopo: commit na branch, sem push).
+
+---
+
+_Fim do documento — Inova CRM AI · Spec 072 · Fatias 1–4._
