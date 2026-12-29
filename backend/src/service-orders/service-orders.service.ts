@@ -22,6 +22,11 @@ import {
 import { Actor, assertCommercial, isCommercial, isDirector } from '../common/document-access';
 import { normalizeClientAddress } from '../common/client-address';
 import {
+  effectivePaymentOptions,
+  legacyFromOptions,
+  normalizePaymentOptions,
+} from '../common/client-data';
+import {
   assertTenantLink,
   auditDocumentEvent,
   nextDocumentNumber,
@@ -177,6 +182,56 @@ export class ServiceOrdersService {
     });
   }
 
+  private paymentData(
+    actor: Actor,
+    dto: CreateServiceOrderDto | UpdateServiceOrderDto,
+    current?: {
+      paymentOptions?: unknown;
+      paymentMethod?: unknown;
+      paymentInstallments?: unknown;
+      paymentCardFeePercent?: unknown;
+      paymentFeeBearer?: unknown;
+    } | null,
+  ) {
+    const explicitOptions = dto.paymentOptions !== undefined;
+    let options = explicitOptions
+      ? (normalizePaymentOptions(dto.paymentOptions) ?? [])
+      : effectivePaymentOptions((current ?? {}) as never);
+    if (!explicitOptions && dto.paymentMethod !== undefined) {
+      const first = dto.paymentMethod
+        ? (normalizePaymentOptions([
+            {
+              method: dto.paymentMethod,
+              installments: options[0]?.installments,
+              cardFeePercent: options[0]?.cardFeePercent,
+              feeBearer: options[0]?.feeBearer,
+            },
+          ]) ?? [])
+        : [];
+      options = [...first, ...options.slice(1).filter((o) => o.method !== dto.paymentMethod)];
+    }
+    const isManager =
+      actor.role === UserRole.ADMIN ||
+      actor.role === UserRole.SUPER_ADMIN ||
+      actor.role === UserRole.MANAGER;
+    if (!isManager && explicitOptions) {
+      const cur = new Map(
+        effectivePaymentOptions((current ?? {}) as never).map((o) => [o.method, o]),
+      );
+      const changed = (dto.paymentOptions ?? []).some(
+        (o) =>
+          (o.cardFeePercent != null &&
+            Number(o.cardFeePercent) !== Number(cur.get(o.method)?.cardFeePercent ?? NaN)) ||
+          (o.feeBearer != null && o.feeBearer !== (cur.get(o.method)?.feeBearer ?? null)),
+      );
+      if (changed)
+        throw new ForbiddenException(
+          'Taxa da máquina e quem absorve só podem ser alterados por diretor ou gestor',
+        );
+    }
+    return legacyFromOptions(options && options.length ? options : null);
+  }
+
   private async createInTx(
     tx: Prisma.TransactionClient,
     tenantId: string,
@@ -217,7 +272,7 @@ export class ServiceOrdersService {
         discountValue: totals.discountValue,
         totalValue: totals.totalValue,
         totalCost: totals.totalCost,
-        paymentMethod: dto.paymentMethod,
+        ...this.paymentData(actor, dto),
         pixKey: dto.pixKey,
         pixBeneficiary: dto.pixBeneficiary,
         dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
@@ -317,7 +372,9 @@ export class ServiceOrdersService {
           discountValue: totals.discountValue,
           totalValue: totals.totalValue,
           totalCost: totals.totalCost,
-          paymentMethod: dto.paymentMethod,
+          ...(dto.paymentOptions !== undefined || dto.paymentMethod !== undefined
+            ? this.paymentData(actor, dto, current)
+            : {}),
           pixKey: dto.pixKey,
           pixBeneficiary: dto.pixBeneficiary,
           dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,

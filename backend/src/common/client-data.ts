@@ -1,6 +1,9 @@
 import { BadRequestException } from '@nestjs/common';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsEnum,
   IsInt,
   IsNumber,
@@ -9,6 +12,7 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator';
 import { ClientType, PaymentFeeBearer, PaymentMethod, Prisma } from '../generated/prisma/client';
 import { ClientAddressDto } from './client-address';
@@ -19,6 +23,28 @@ import { ClientAddressDto } from './client-address';
  * telefone/WhatsApp, portão de completude e simulação da taxa da máquina.
  * O frontend só apresenta e chama a API.
  */
+
+export class PaymentOptionDto {
+  @ApiPropertyOptional({ enum: PaymentMethod })
+  @IsEnum(PaymentMethod)
+  method!: PaymentMethod;
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(21)
+  installments?: number | null;
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(50)
+  cardFeePercent?: number | null;
+  @ApiPropertyOptional({ enum: PaymentFeeBearer, nullable: true })
+  @IsOptional()
+  @IsEnum(PaymentFeeBearer)
+  feeBearer?: PaymentFeeBearer | null;
+}
 
 export class ClientDataDto extends ClientAddressDto {
   @ApiPropertyOptional({ enum: ClientType, description: 'PF ou PJ', nullable: true })
@@ -91,6 +117,18 @@ export class ClientDataDto extends ClientAddressDto {
   @IsOptional()
   @IsEnum(PaymentFeeBearer)
   paymentFeeBearer?: PaymentFeeBearer | null;
+
+  @ApiPropertyOptional({
+    type: [PaymentOptionDto],
+    description: 'Pelo menos dois meios distintos (spec 073)',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(6)
+  @ValidateNested({ each: true })
+  @Type(() => PaymentOptionDto)
+  paymentOptions?: PaymentOptionDto[] | null;
 }
 
 export const CLIENT_DATA_FIELDS = [
@@ -116,6 +154,7 @@ export const PAYMENT_FIELDS = [
   'paymentCardFeePercent',
   'paymentFeeBearer',
   'paymentTerms',
+  'paymentOptions',
 ] as const;
 
 export type ClientSnapshot = {
@@ -137,6 +176,7 @@ export type ClientSnapshot = {
   paymentInstallments?: number | null;
   paymentCardFeePercent?: Prisma.Decimal | number | string | null;
   paymentFeeBearer?: PaymentFeeBearer | string | null;
+  paymentOptions?: unknown;
 };
 
 // ─── Documento ───────────────────────────────────────────────────────────────
@@ -371,6 +411,7 @@ export const CLIENT_FIELD_LABEL: Record<string, string> = {
   clientCity: 'cidade',
   clientState: 'UF',
   paymentMethod: 'forma de pagamento',
+  paymentOptions: 'pelo menos dois meios de pagamento distintos',
   paymentCardFeePercent: 'taxa da máquina (informada por diretor/gestor)',
   paymentInstallments: 'número de parcelas',
 };
@@ -420,25 +461,26 @@ export function missingClientFields(snapshot: ClientSnapshot): string[] {
   ] as const) {
     if (blank(snapshot[field])) missing.push(field);
   }
-  if (blank(snapshot.paymentMethod)) {
-    missing.push('paymentMethod');
-  } else if (
-    snapshot.paymentMethod === PaymentMethod.CREDIT_CARD ||
-    snapshot.paymentMethod === PaymentMethod.DEBIT_CARD
-  ) {
-    if (snapshot.paymentCardFeePercent === null || snapshot.paymentCardFeePercent === undefined) {
-      missing.push('paymentCardFeePercent');
-    }
-  }
+  const options = effectivePaymentOptions(snapshot);
+  if (options.length < 2) missing.push('paymentOptions');
   if (
-    snapshot.paymentMethod === PaymentMethod.CREDIT_CARD ||
-    snapshot.paymentMethod === PaymentMethod.BOLETO
-  ) {
-    const installments = snapshot.paymentInstallments ?? 1;
-    if (!Number.isInteger(installments) || installments < 1 || installments > 21) {
-      missing.push('paymentInstallments');
-    }
-  }
+    options.some(
+      (o) =>
+        (o.method === PaymentMethod.CREDIT_CARD || o.method === PaymentMethod.DEBIT_CARD) &&
+        (o.cardFeePercent === null || o.cardFeePercent === undefined),
+    )
+  )
+    missing.push('paymentCardFeePercent');
+  if (
+    options.some(
+      (o) =>
+        (o.method === PaymentMethod.CREDIT_CARD || o.method === PaymentMethod.BOLETO) &&
+        (!Number.isInteger(o.installments ?? 1) ||
+          (o.installments ?? 1) < 1 ||
+          (o.installments ?? 1) > 21),
+    )
+  )
+    missing.push('paymentInstallments');
   return missing;
 }
 
@@ -533,8 +575,112 @@ export function computePaymentSimulation(input: {
   };
 }
 
+export type PaymentOption = {
+  method: PaymentMethod;
+  installments: number;
+  cardFeePercent: number | null;
+  feeBearer: PaymentFeeBearer | null;
+};
+const isCardMethod = (m: string) =>
+  m === PaymentMethod.CREDIT_CARD || m === PaymentMethod.DEBIT_CARD;
+const canInstall = (m: string) => m === PaymentMethod.CREDIT_CARD || m === PaymentMethod.BOLETO;
+export function normalizePaymentOptions(input: unknown): PaymentOption[] | null {
+  if (input === null || input === undefined || input === Prisma.DbNull) return null;
+  if (!Array.isArray(input)) throw new BadRequestException('paymentOptions deve ser uma lista.');
+  if (input.length > 6) throw new BadRequestException('No máximo seis meios de pagamento.');
+  const seen = new Set<string>();
+  const out: PaymentOption[] = [];
+  for (const raw of input) {
+    const o = raw as Record<string, unknown>;
+    const method = o?.method as PaymentMethod;
+    if (!Object.values(PaymentMethod).includes(method))
+      throw new BadRequestException('Meio de pagamento inválido.');
+    if (seen.has(method)) throw new BadRequestException('Meios de pagamento devem ser distintos.');
+    seen.add(method);
+    const installments = canInstall(method) ? Number(o.installments ?? 1) : 1;
+    if (!Number.isInteger(installments) || installments < 1 || installments > 21)
+      throw new BadRequestException('Parcelas devem ser de 1 a 21.');
+    if (
+      !canInstall(method) &&
+      o.installments !== undefined &&
+      o.installments !== null &&
+      Number(o.installments) !== 1
+    )
+      throw new BadRequestException('Esta forma de pagamento é em parcela única.');
+    const fee =
+      isCardMethod(method) && o.cardFeePercent !== null && o.cardFeePercent !== undefined
+        ? Number(o.cardFeePercent)
+        : null;
+    if (fee !== null && (!Number.isFinite(fee) || fee < 0 || fee > 50))
+      throw new BadRequestException('Taxa da máquina inválida.');
+    if (!isCardMethod(method) && o.cardFeePercent !== null && o.cardFeePercent !== undefined)
+      throw new BadRequestException('Taxa da máquina só se aplica a cartão de crédito/débito.');
+    out.push({
+      method,
+      installments,
+      cardFeePercent: fee,
+      feeBearer: isCardMethod(method)
+        ? ((o.feeBearer as PaymentFeeBearer) ?? PaymentFeeBearer.COMPANY)
+        : null,
+    });
+  }
+  return out;
+}
+export function effectivePaymentOptions(snapshot: ClientSnapshot): PaymentOption[] {
+  const normalized = (() => {
+    try {
+      return normalizePaymentOptions(snapshot.paymentOptions);
+    } catch {
+      return null;
+    }
+  })();
+  if (normalized && normalized.length) return normalized;
+  if (!snapshot.paymentMethod) return [];
+  return (
+    normalizePaymentOptions([
+      {
+        method: snapshot.paymentMethod,
+        installments: snapshot.paymentInstallments,
+        cardFeePercent:
+          snapshot.paymentCardFeePercent === null || snapshot.paymentCardFeePercent === undefined
+            ? null
+            : Number(snapshot.paymentCardFeePercent),
+        feeBearer: snapshot.paymentFeeBearer,
+      },
+    ]) ?? []
+  );
+}
+export function legacyFromOptions(options: PaymentOption[] | null) {
+  const first = options?.[0];
+  return {
+    paymentOptions: options ?? Prisma.DbNull,
+    paymentMethod: first?.method ?? null,
+    paymentInstallments: first?.installments ?? null,
+    paymentCardFeePercent: first?.cardFeePercent ?? null,
+    paymentFeeBearer: first?.feeBearer ?? null,
+  };
+}
+export function computePaymentSimulations(
+  totalValue: Prisma.Decimal | number | string,
+  snapshot: ClientSnapshot,
+): PaymentSimulation[] {
+  return effectivePaymentOptions(snapshot)
+    .map((o) =>
+      computePaymentSimulation({
+        totalValue,
+        paymentMethod: o.method,
+        paymentInstallments: o.installments,
+        paymentCardFeePercent: o.cardFeePercent,
+        paymentFeeBearer: o.feeBearer,
+      })!,
+    )
+    .filter(Boolean);
+}
+
 /** Valida a configuração de pagamento mesclada (rascunho pode incompleto). */
 export function assertPaymentConfig(snapshot: ClientSnapshot): void {
+  if (snapshot.paymentOptions !== undefined && snapshot.paymentOptions !== null)
+    normalizePaymentOptions(snapshot.paymentOptions);
   const method = snapshot.paymentMethod;
   if (!method) return;
   const installments = snapshot.paymentInstallments;

@@ -50,6 +50,7 @@ const clienteCompleto = {
   clientCity: 'Conselheiro Lafaiete',
   clientState: 'MG',
   paymentMethod: 'PIX' as const,
+  paymentOptions: [{ method: 'PIX' as const }, { method: 'CASH' as const }],
 };
 
 async function sentProposal(proposals: ProposalsService) {

@@ -199,7 +199,9 @@ export function ProposalDetailClient() {
       body: {
         ...clientDataPayload(clientData),
         ...clientAddressPayload(clientAddress),
-        ...(proposal && !proposal.paymentMethod ? paymentPayload(payment, canEditFee) : {}),
+        ...(proposal && (proposal.paymentOptions?.length ?? 0) < 2
+          ? paymentPayload(payment, canEditFee)
+          : {}),
       },
     });
     setBusy(false);
@@ -619,7 +621,7 @@ export function ProposalDetailClient() {
             <PaymentFields value={payment} onChange={setPayment} canEditFee={canEditFee} />
           ) : (
             <p className="text-xs text-smoke">
-              Pagamento já definido: {paymentSummary(proposal) ?? proposal.paymentMethod}
+              Pagamento já definido: {paymentSummary(proposal) ?? '—'}
             </p>
           )}
           <button type="submit" className="btn-primary" disabled={busy}>

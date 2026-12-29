@@ -10,8 +10,6 @@ import {
 import {
   ClientType,
   DocumentSequenceKind,
-  PaymentFeeBearer,
-  PaymentMethod,
   Prisma,
   ProposalItemKind,
   ProposalStatus,
@@ -32,8 +30,11 @@ import {
   assertSnapshotFormats,
   CLIENT_DATA_FIELDS,
   ClientSnapshot,
+  effectivePaymentOptions,
   isValidWhatsapp,
+  legacyFromOptions,
   normalizeClientData,
+  normalizePaymentOptions,
   PAYMENT_FIELDS,
 } from '../common/client-data';
 import {
@@ -250,7 +251,10 @@ export class ProposalsService {
       // alterar pagamento já definido é campo comercial congelado.
       const commercialPresent = present.filter((key) => {
         if (!(COMMERCIAL_FIELDS as readonly string[]).includes(key)) return false;
-        if (!current.paymentMethod && (PAYMENT_FIELDS as readonly string[]).includes(key)) {
+        if (
+          effectivePaymentOptions(current).length < 2 &&
+          (PAYMENT_FIELDS as readonly string[]).includes(key)
+        ) {
           return false;
         }
         return true;
@@ -294,7 +298,7 @@ export class ProposalsService {
               contactId: client.contactId,
               companyId: client.companyId,
               ...client.snapshot,
-              ...(current.paymentMethod
+              ...(effectivePaymentOptions(current).length >= 2
                 ? {}
                 : { paymentTerms: dto.paymentTerms, ...client.payment }),
               updatedById: actor.sub,
@@ -698,6 +702,7 @@ export class ProposalsService {
           paymentInstallments: current.paymentInstallments,
           paymentCardFeePercent: current.paymentCardFeePercent,
           paymentFeeBearer: current.paymentFeeBearer,
+          paymentOptions: (current.paymentOptions ?? effectivePaymentOptions(current)) as never,
           clientPostalCode: current.clientPostalCode,
           clientAddressLine: current.clientAddressLine,
           clientAddressNumber: current.clientAddressNumber,
@@ -966,7 +971,21 @@ export class ProposalsService {
     const bearerChanged =
       dto.paymentFeeBearer !== undefined &&
       (dto.paymentFeeBearer ?? null) !== (current?.paymentFeeBearer ?? null);
-    if (feeChanged || bearerChanged) {
+    const currentByMethod = new Map(
+      effectivePaymentOptions(current ?? {}).map((o) => [o.method, o]),
+    );
+    const optionsFeeChanged = (dto.paymentOptions ?? []).some((o) => {
+      const cur = currentByMethod.get(o.method);
+      return (
+        (o.cardFeePercent !== undefined &&
+          o.cardFeePercent !== null &&
+          Number(o.cardFeePercent) !== Number(cur?.cardFeePercent ?? NaN)) ||
+        (o.feeBearer !== undefined &&
+          o.feeBearer !== null &&
+          o.feeBearer !== (cur?.feeBearer ?? null))
+      );
+    });
+    if (feeChanged || bearerChanged || optionsFeeChanged) {
       throw new ForbiddenException(
         'Taxa da máquina e quem absorve só podem ser alterados por diretor ou gestor',
       );
@@ -1079,34 +1098,40 @@ export class ProposalsService {
       assertSnapshotFormats(merged);
     }
 
-    // Pagamento mesclado: trocar para forma sem cartão limpa taxa/parcelas.
-    const paymentMethod = explicit('paymentMethod')
-      ? (dto.paymentMethod ?? null)
-      : (current?.paymentMethod ?? null);
-    const isCard =
-      paymentMethod === PaymentMethod.CREDIT_CARD || paymentMethod === PaymentMethod.DEBIT_CARD;
-    const canInstallments =
-      paymentMethod === PaymentMethod.CREDIT_CARD || paymentMethod === PaymentMethod.BOLETO;
-    const payment = {
-      paymentMethod,
-      paymentInstallments: !paymentMethod
-        ? null
-        : canInstallments
-          ? explicit('paymentInstallments')
-            ? (dto.paymentInstallments ?? 1)
-            : (current?.paymentInstallments ?? 1)
-          : 1,
-      paymentCardFeePercent: !isCard
-        ? null
-        : explicit('paymentCardFeePercent')
-          ? (dto.paymentCardFeePercent ?? null)
-          : (current?.paymentCardFeePercent ?? null),
-      paymentFeeBearer: !isCard
-        ? null
-        : explicit('paymentFeeBearer')
-          ? (dto.paymentFeeBearer ?? PaymentFeeBearer.COMPANY)
-          : (current?.paymentFeeBearer ?? PaymentFeeBearer.COMPANY),
-    };
+    // Pagamento mesclado (spec 073): paymentOptions explícito vence;
+    // campos singulares explícitos viram a primeira opção preservando as
+    // demais atuais; sem nada, preserva as atuais/legado.
+    let options = explicit('paymentOptions')
+      ? (normalizePaymentOptions(dto.paymentOptions) ?? [])
+      : effectivePaymentOptions(current ?? {});
+    if (
+      !explicit('paymentOptions') &&
+      ['paymentMethod', 'paymentInstallments', 'paymentCardFeePercent', 'paymentFeeBearer'].some(
+        explicit,
+      )
+    ) {
+      const firstMethod = explicit('paymentMethod') ? dto.paymentMethod : options[0]?.method;
+      if (!firstMethod) options = [];
+      else {
+        const first =
+          normalizePaymentOptions([
+            {
+              method: firstMethod,
+              installments: explicit('paymentInstallments')
+                ? dto.paymentInstallments
+                : options[0]?.installments,
+              cardFeePercent: explicit('paymentCardFeePercent')
+                ? dto.paymentCardFeePercent
+                : options[0]?.cardFeePercent,
+              feeBearer: explicit('paymentFeeBearer')
+                ? dto.paymentFeeBearer
+                : options[0]?.feeBearer,
+            },
+          ]) ?? [];
+        options = [...first, ...options.slice(1).filter((o) => o.method !== firstMethod)];
+      }
+    }
+    const payment = legacyFromOptions(options && options.length ? options : null);
     assertPaymentConfig({ ...merged, ...payment });
 
     return {

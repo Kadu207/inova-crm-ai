@@ -508,9 +508,8 @@ export function ClientDataFields({
 }
 
 /**
- * Forma de pagamento + simulação da taxa da máquina (spec 072). A simulação
- * é calculada pelo backend e exibida no detalhe após salvar; aqui só os
- * campos. Taxa só diretor/gestor altera (backend recusa o comercial).
+ * Meios de pagamento (spec 073): pelo menos dois distintos. Simulação é
+ * calculada pelo backend; taxa só diretor/gestor altera (backend recusa).
  */
 export function PaymentFields({
   value,
@@ -521,77 +520,120 @@ export function PaymentFields({
   onChange: (value: PaymentDraft) => void;
   canEditFee: boolean;
 }) {
-  function update(patch: Partial<PaymentDraft>) {
-    onChange({ ...value, ...patch });
+  const options =
+    value.options.length >= 2
+      ? value.options
+      : [
+          ...value.options,
+          { method: '', installments: '1', cardFeePercent: '', feeBearer: 'COMPANY' },
+        ];
+  function update(index: number, patch: Partial<PaymentDraft['options'][number]>) {
+    onChange({ options: options.map((o, i) => (i === index ? { ...o, ...patch } : o)) });
   }
-  const isCard = value.paymentMethod === 'CREDIT_CARD' || value.paymentMethod === 'DEBIT_CARD';
-  const canInstallments = value.paymentMethod === 'CREDIT_CARD' || value.paymentMethod === 'BOLETO';
   return (
     <fieldset className="space-y-3 rounded-md border border-line bg-void p-3">
-      <legend className="px-1 text-sm font-medium text-bone">Forma de pagamento</legend>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <label className="text-xs text-smoke">
-          Forma
-          <select
-            className="input-field mt-1"
-            value={value.paymentMethod}
-            onChange={(e) => update({ paymentMethod: e.target.value })}
-          >
-            <option value="">Selecione…</option>
-            {['PIX', 'CASH', 'DEBIT_CARD', 'CREDIT_CARD', 'BOLETO'].map((method) => (
-              <option key={method} value={method}>
-                {PAYMENT_METHOD_LABEL[method]}
-              </option>
-            ))}
-          </select>
-        </label>
-        {canInstallments ? (
-          <label className="text-xs text-smoke">
-            Parcelas
-            <input
-              className="input-field mt-1"
-              inputMode="numeric"
-              type="number"
-              min={1}
-              max={21}
-              value={value.paymentInstallments}
-              onChange={(e) => update({ paymentInstallments: e.target.value })}
-            />
-          </label>
-        ) : null}
-        {isCard ? (
-          <>
+      <legend className="px-1 text-sm font-medium text-bone">
+        Meios de pagamento (pelo menos dois)
+      </legend>
+      {options.map((option, index) => {
+        const isCard = option.method === 'CREDIT_CARD' || option.method === 'DEBIT_CARD';
+        const canInstallments = option.method === 'CREDIT_CARD' || option.method === 'BOLETO';
+        return (
+          <div key={index} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <label className="text-xs text-smoke">
-              Taxa da máquina (%)
-              <input
-                className="input-field mt-1"
-                inputMode="decimal"
-                disabled={!canEditFee}
-                value={value.paymentCardFeePercent}
-                onChange={(e) => update({ paymentCardFeePercent: e.target.value })}
-                placeholder="Ex.: 3,50"
-              />
-            </label>
-            <label className="text-xs text-smoke">
-              Quem absorve a taxa
+              Meio {index + 1}
               <select
                 className="input-field mt-1"
-                disabled={!canEditFee}
-                value={value.paymentFeeBearer}
-                onChange={(e) => update({ paymentFeeBearer: e.target.value })}
+                value={option.method}
+                onChange={(e) => update(index, { method: e.target.value })}
               >
-                <option value="COMPANY">Empresa (líquido menor)</option>
-                <option value="CLIENT">Cliente (total maior)</option>
+                <option value="">Selecione…</option>
+                {[
+                  'PIX',
+                  'CASH',
+                  'DEBIT_CARD',
+                  'CREDIT_CARD',
+                  'BOLETO',
+                  'BANK_TRANSFER',
+                  'OTHER',
+                ].map((method) => (
+                  <option key={method} value={method}>
+                    {PAYMENT_METHOD_LABEL[method]}
+                  </option>
+                ))}
               </select>
             </label>
-          </>
-        ) : null}
-      </div>
-      {isCard && !canEditFee ? (
-        <p className="text-xs text-faint">
-          A taxa da máquina é informada pelo diretor/gestor; sem ela a proposta não vai para
-          aprovação.
-        </p>
+            {canInstallments ? (
+              <label className="text-xs text-smoke">
+                Parcelas
+                <input
+                  className="input-field mt-1"
+                  inputMode="numeric"
+                  type="number"
+                  min={1}
+                  max={21}
+                  value={option.installments}
+                  onChange={(e) => update(index, { installments: e.target.value })}
+                />
+              </label>
+            ) : null}
+            {isCard ? (
+              <>
+                <label className="text-xs text-smoke">
+                  Taxa da máquina (%)
+                  <input
+                    className="input-field mt-1"
+                    inputMode="decimal"
+                    disabled={!canEditFee}
+                    value={option.cardFeePercent}
+                    onChange={(e) => update(index, { cardFeePercent: e.target.value })}
+                    placeholder="Ex.: 3,50"
+                  />
+                </label>
+                <label className="text-xs text-smoke">
+                  Quem absorve a taxa
+                  <select
+                    className="input-field mt-1"
+                    disabled={!canEditFee}
+                    value={option.feeBearer}
+                    onChange={(e) => update(index, { feeBearer: e.target.value })}
+                  >
+                    <option value="COMPANY">Empresa (líquido menor)</option>
+                    <option value="CLIENT">Cliente (total maior)</option>
+                  </select>
+                </label>
+              </>
+            ) : null}
+            {options.length > 2 ? (
+              <button
+                type="button"
+                className="self-end text-xs text-smoke underline"
+                onClick={() => onChange({ options: options.filter((_, i) => i !== index) })}
+              >
+                Remover
+              </button>
+            ) : null}
+          </div>
+        );
+      })}
+      {options.length < 6 ? (
+        <button
+          type="button"
+          className="text-xs text-smoke underline"
+          onClick={() =>
+            onChange({
+              options: [
+                ...options,
+                { method: '', installments: '1', cardFeePercent: '', feeBearer: 'COMPANY' },
+              ],
+            })
+          }
+        >
+          Adicionar meio de pagamento
+        </button>
+      ) : null}
+      {!canEditFee ? (
+        <p className="text-xs text-faint">A taxa da máquina é informada pelo diretor/gestor.</p>
       ) : null}
     </fieldset>
   );
