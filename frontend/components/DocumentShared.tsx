@@ -6,9 +6,12 @@ import {
   formatDateTime,
   mailtoLink,
   maskPostalCode,
+  PAYMENT_METHOD_LABEL,
   whatsappLink,
   type CepLookupResult,
   type ClientAddressDraft,
+  type ClientDataDraft,
+  type PaymentDraft,
 } from '@/lib/documents';
 
 export type ItemDraft = {
@@ -397,6 +400,199 @@ export function ClientAddressFields({
         </label>
       </div>
       {message ? <p className="text-xs text-smoke">{message}</p> : null}
+    </fieldset>
+  );
+}
+
+/**
+ * Dados do cliente PF/PJ (spec 072) — só apresentação; validação de
+ * CPF/CNPJ, telefone e WhatsApp é do backend.
+ */
+export function ClientDataFields({
+  value,
+  onChange,
+}: {
+  value: ClientDataDraft;
+  onChange: (value: ClientDataDraft) => void;
+}) {
+  function update(patch: Partial<ClientDataDraft>) {
+    onChange({ ...value, ...patch });
+  }
+  const isPj = value.clientType === 'PJ';
+  return (
+    <fieldset className="space-y-3 rounded-md border border-line bg-void p-3">
+      <legend className="px-1 text-sm font-medium text-bone">Dados do cliente</legend>
+      <div className="grid gap-3 sm:grid-cols-[10rem_1fr_14rem]">
+        <label className="text-xs text-smoke">
+          Tipo
+          <select
+            className="input-field mt-1"
+            value={value.clientType}
+            onChange={(e) => update({ clientType: e.target.value })}
+          >
+            <option value="">Selecione…</option>
+            <option value="PF">Pessoa física</option>
+            <option value="PJ">Pessoa jurídica</option>
+          </select>
+        </label>
+        <label className="text-xs text-smoke">
+          {isPj ? 'Razão social' : 'Nome do cliente'}
+          <input
+            className="input-field mt-1"
+            autoComplete="name"
+            value={value.clientName}
+            onChange={(e) => update({ clientName: e.target.value })}
+            placeholder={isPj ? 'Empresa LTDA' : 'Nome completo'}
+          />
+        </label>
+        <label className="text-xs text-smoke">
+          {isPj ? 'CNPJ' : 'CPF'}
+          <input
+            className="input-field mt-1"
+            inputMode="text"
+            value={value.clientDocument}
+            onChange={(e) => update({ clientDocument: e.target.value })}
+            placeholder={isPj ? '00.000.000/0001-00' : '000.000.000-00'}
+          />
+        </label>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <label className="text-xs text-smoke">
+          Contato responsável{isPj ? ' *' : ''}
+          <input
+            className="input-field mt-1"
+            value={value.clientContactName}
+            onChange={(e) => update({ clientContactName: e.target.value })}
+            placeholder="Quem responde pela empresa"
+          />
+        </label>
+        <label className="text-xs text-smoke">
+          Telefone (com DDD)
+          <input
+            className="input-field mt-1"
+            inputMode="tel"
+            autoComplete="tel"
+            value={value.clientPhone}
+            onChange={(e) => update({ clientPhone: e.target.value })}
+            placeholder="(31) 3333-4444"
+          />
+        </label>
+        <label className="text-xs text-smoke">
+          WhatsApp (celular com DDD)
+          <input
+            className="input-field mt-1"
+            inputMode="tel"
+            value={value.clientWhatsapp}
+            onChange={(e) => update({ clientWhatsapp: e.target.value })}
+            placeholder="(31) 99999-8888"
+          />
+        </label>
+        <label className="text-xs text-smoke">
+          E-mail
+          <input
+            className="input-field mt-1"
+            inputMode="email"
+            autoComplete="email"
+            value={value.clientEmail}
+            onChange={(e) => update({ clientEmail: e.target.value })}
+            placeholder="contato@empresa.com.br"
+          />
+        </label>
+      </div>
+      <p className="text-xs text-faint">
+        Rascunho pode ficar incompleto; para enviar ao diretor e ao cliente, o sistema exige cliente
+        completo (telefone e WhatsApp), endereço e forma de pagamento.
+      </p>
+    </fieldset>
+  );
+}
+
+/**
+ * Forma de pagamento + simulação da taxa da máquina (spec 072). A simulação
+ * é calculada pelo backend e exibida no detalhe após salvar; aqui só os
+ * campos. Taxa só diretor/gestor altera (backend recusa o comercial).
+ */
+export function PaymentFields({
+  value,
+  onChange,
+  canEditFee,
+}: {
+  value: PaymentDraft;
+  onChange: (value: PaymentDraft) => void;
+  canEditFee: boolean;
+}) {
+  function update(patch: Partial<PaymentDraft>) {
+    onChange({ ...value, ...patch });
+  }
+  const isCard = value.paymentMethod === 'CREDIT_CARD' || value.paymentMethod === 'DEBIT_CARD';
+  const canInstallments = value.paymentMethod === 'CREDIT_CARD' || value.paymentMethod === 'BOLETO';
+  return (
+    <fieldset className="space-y-3 rounded-md border border-line bg-void p-3">
+      <legend className="px-1 text-sm font-medium text-bone">Forma de pagamento</legend>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <label className="text-xs text-smoke">
+          Forma
+          <select
+            className="input-field mt-1"
+            value={value.paymentMethod}
+            onChange={(e) => update({ paymentMethod: e.target.value })}
+          >
+            <option value="">Selecione…</option>
+            {['PIX', 'CASH', 'DEBIT_CARD', 'CREDIT_CARD', 'BOLETO'].map((method) => (
+              <option key={method} value={method}>
+                {PAYMENT_METHOD_LABEL[method]}
+              </option>
+            ))}
+          </select>
+        </label>
+        {canInstallments ? (
+          <label className="text-xs text-smoke">
+            Parcelas
+            <input
+              className="input-field mt-1"
+              inputMode="numeric"
+              type="number"
+              min={1}
+              max={21}
+              value={value.paymentInstallments}
+              onChange={(e) => update({ paymentInstallments: e.target.value })}
+            />
+          </label>
+        ) : null}
+        {isCard ? (
+          <>
+            <label className="text-xs text-smoke">
+              Taxa da máquina (%)
+              <input
+                className="input-field mt-1"
+                inputMode="decimal"
+                disabled={!canEditFee}
+                value={value.paymentCardFeePercent}
+                onChange={(e) => update({ paymentCardFeePercent: e.target.value })}
+                placeholder="Ex.: 3,50"
+              />
+            </label>
+            <label className="text-xs text-smoke">
+              Quem absorve a taxa
+              <select
+                className="input-field mt-1"
+                disabled={!canEditFee}
+                value={value.paymentFeeBearer}
+                onChange={(e) => update({ paymentFeeBearer: e.target.value })}
+              >
+                <option value="COMPANY">Empresa (líquido menor)</option>
+                <option value="CLIENT">Cliente (total maior)</option>
+              </select>
+            </label>
+          </>
+        ) : null}
+      </div>
+      {isCard && !canEditFee ? (
+        <p className="text-xs text-faint">
+          A taxa da máquina é informada pelo diretor/gestor; sem ela a proposta não vai para
+          aprovação.
+        </p>
+      ) : null}
     </fieldset>
   );
 }

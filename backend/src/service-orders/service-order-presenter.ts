@@ -1,5 +1,6 @@
 import { Prisma, UserRole } from '../generated/prisma/client';
 import { Actor, canSeeMargin } from '../common/document-access';
+import { maskDocument } from '../common/client-data';
 
 export const SERVICE_ORDER_INCLUDE = {
   items: { orderBy: { sortOrder: 'asc' } },
@@ -25,6 +26,13 @@ export function presentServiceOrder(
   actor: Actor | null,
 ): Record<string, unknown> {
   const { acceptanceTokenHash: _hash, totalCost, items, ...rest } = order;
+  // Spec 072: documento do cliente completo só para diretor/gestor/comercial.
+  if (!canSeeMargin(actor)) {
+    rest.clientDocument = maskDocument(rest.clientDocument);
+    if (rest.company) {
+      rest.company = { ...rest.company, document: maskDocument(rest.company.document) };
+    }
+  }
   // Spec 050: VIEWER lê a OS, mas sem fotos (nem as URLs).
   if (actor?.role === UserRole.VIEWER) {
     rest.photoUrls = [];

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   acceptanceMessage,
   buildAcceptanceLink,
+  clientLabel,
+  paymentSummary,
   clientAddressPayload,
   emptyClientAddress,
   formatClientAddress,
@@ -68,5 +70,33 @@ describe('endereço do cliente / BuscaCEP', () => {
       'Rua Exemplo, 123 — Centro — Conselheiro Lafaiete/mg — CEP 36400-000',
     );
     expect(formatClientAddress(emptyClientAddress())).toBeNull();
+  });
+});
+
+describe('dados do cliente e pagamento (spec 072)', () => {
+  it('rótulo prefere o snapshot; resumo usa a simulação do backend', () => {
+    expect(
+      clientLabel({
+        clientName: 'Empresa Snapshot LTDA',
+        company: { name: 'Empresa Vinculada' },
+      }),
+    ).toBe('Empresa Snapshot LTDA');
+    expect(clientLabel({ company: { name: 'Empresa Vinculada' } })).toBe('Empresa Vinculada');
+    const summary = paymentSummary({
+      paymentMethod: 'CREDIT_CARD',
+      paymentSimulation: {
+        method: 'CREDIT_CARD',
+        installments: 3,
+        feePercent: '3.50',
+        feeBearer: 'CLIENT',
+        customerTotal: '1036.27',
+        installmentValue: '345.42',
+        lastInstallmentValue: '345.43',
+      },
+    });
+    expect(summary).toContain('Cartão de crédito');
+    expect(summary).toContain('3x');
+    expect(summary).toContain('1.036,27');
+    expect(paymentSummary({ paymentMethod: null, paymentSimulation: null })).toBeNull();
   });
 });

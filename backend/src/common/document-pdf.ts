@@ -7,6 +7,7 @@ import {
   wrapText,
 } from './pdf';
 import { formatClientAddress } from './client-address';
+import { computePaymentSimulation } from './client-data';
 
 /**
  * PDF do cliente (proposta/OS) gerado dos dados gravados, no layout dos
@@ -313,6 +314,7 @@ function itemsOf(record: Record_): Record_[] {
 
 function clientName(record: Record_): string {
   return (
+    str(record.clientName) ||
     relationName(record, 'company', ['name']) ||
     relationName(record, 'contact', ['name']) ||
     relationName(record, 'lead', ['title']) ||
@@ -359,13 +361,20 @@ export function buildProposalPdf(proposal: Record_): Buffer {
   layout.section('01', 'Dados do cliente');
   layout.fields([
     { label: 'Cliente / Empresa', value: clientName(proposal) },
-    { label: 'CNPJ / CPF', value: relationName(proposal, 'company', ['document']) },
-    { label: 'Contato responsável', value: relationName(proposal, 'contact', ['name']) },
     {
-      label: 'Telefone / E-mail',
+      label: 'CNPJ / CPF',
+      value: str(proposal.clientDocument) || relationName(proposal, 'company', ['document']),
+    },
+    {
+      label: 'Contato responsável',
+      value: str(proposal.clientContactName) || relationName(proposal, 'contact', ['name']),
+    },
+    {
+      label: 'Telefone / WhatsApp / E-mail',
       value: [
-        relationName(proposal, 'contact', ['phone']),
-        relationName(proposal, 'contact', ['email']),
+        str(proposal.clientPhone) || relationName(proposal, 'contact', ['phone']),
+        str(proposal.clientWhatsapp),
+        str(proposal.clientEmail) || relationName(proposal, 'contact', ['email']),
       ]
         .filter(Boolean)
         .join(' · '),
@@ -447,7 +456,11 @@ export function buildProposalPdf(proposal: Record_): Buffer {
 
   layout.section(optionals.length > 0 ? '05' : '04', 'Condições comerciais');
   layout.fields([
-    { label: 'Forma / condições de pagamento', value: str(proposal.paymentTerms) || 'A combinar' },
+    {
+      label: 'Forma de pagamento',
+      value: paymentSummary(proposal) || str(proposal.paymentTerms) || 'A combinar',
+    },
+    { label: 'Condições de pagamento', value: str(proposal.paymentTerms) },
     { label: 'Validade da proposta', value: formatDateBr(proposal.validUntil) },
     { label: 'Prazo de execução', value: str(proposal.executionDeadline) },
     {
@@ -525,12 +538,55 @@ const LOCATION_LABEL: Record<string, string> = {
 };
 
 const PAYMENT_LABEL: Record<string, string> = {
+  CASH: 'Dinheiro',
   PIX: 'PIX',
   BOLETO: 'Boleto',
-  CREDIT_CARD: 'Cartão',
+  CREDIT_CARD: 'Cartão de crédito',
+  DEBIT_CARD: 'Cartão de débito',
   BANK_TRANSFER: 'Transferência',
   OTHER: 'Outro',
 };
+
+/**
+ * Forma de pagamento + simulação (spec 072) para o documento do cliente:
+ * total do cliente e parcelas; taxa só aparece quando repassada a ele.
+ * Usa a simulação do presenter quando presente, senão calcula dos campos
+ * gravados (OS). Líquido da empresa nunca entra no PDF.
+ */
+function paymentSummary(record: Record_): string {
+  const method = str(record.paymentMethod);
+  if (!method) return '';
+  const label = PAYMENT_LABEL[method] ?? method;
+  const presented = record.paymentSimulation as Record_ | null | undefined;
+  const sim =
+    presented ??
+    computePaymentSimulation({
+      totalValue: str(record.totalValue) || '0',
+      paymentMethod: method,
+      paymentInstallments:
+        record.paymentInstallments === null || record.paymentInstallments === undefined
+          ? null
+          : Number(record.paymentInstallments),
+      paymentCardFeePercent: str(record.paymentCardFeePercent) || null,
+      paymentFeeBearer: str(record.paymentFeeBearer) || null,
+    });
+  if (!sim) return label;
+  const installments = Number(sim.installments ?? 1);
+  const parts = [label];
+  if (installments > 1) {
+    parts.push(
+      `${installments}x de ${formatBrl(sim.installmentValue)}` +
+        (str(sim.lastInstallmentValue) !== str(sim.installmentValue)
+          ? ` (última de ${formatBrl(sim.lastInstallmentValue)})`
+          : ''),
+    );
+  }
+  parts.push(`total ${formatBrl(sim.customerTotal)}`);
+  if (str(sim.feeBearer) === 'CLIENT' && str(sim.feePercent)) {
+    parts.push(`taxa da máquina de ${str(sim.feePercent).replace('.', ',')}% incluída`);
+  }
+  return parts.join(' · ');
+}
 
 const ENTRY_STATUS_LABEL: Record<string, string> = {
   COMPLETED: 'Concluído',
@@ -574,11 +630,21 @@ export function buildServiceOrderPdf(order: Record_): Buffer {
   layout.section('01', 'Dados do cliente');
   layout.fields([
     { label: 'Cliente / Empresa', value: clientName(order) },
-    { label: 'Solicitante', value: relationName(order, 'contact', ['name']) },
-    { label: 'CNPJ / CPF', value: relationName(order, 'company', ['document']) },
     {
-      label: 'Telefone / E-mail',
-      value: [relationName(order, 'contact', ['phone']), relationName(order, 'contact', ['email'])]
+      label: 'Solicitante',
+      value: str(order.clientContactName) || relationName(order, 'contact', ['name']),
+    },
+    {
+      label: 'CNPJ / CPF',
+      value: str(order.clientDocument) || relationName(order, 'company', ['document']),
+    },
+    {
+      label: 'Telefone / WhatsApp / E-mail',
+      value: [
+        str(order.clientPhone) || relationName(order, 'contact', ['phone']),
+        str(order.clientWhatsapp),
+        str(order.clientEmail) || relationName(order, 'contact', ['email']),
+      ]
         .filter(Boolean)
         .join(' · '),
     },
@@ -726,7 +792,7 @@ export function buildServiceOrderPdf(order: Record_): Buffer {
     [
       {
         label: 'Forma de pagamento',
-        value: PAYMENT_LABEL[str(order.paymentMethod)] ?? str(order.paymentMethod) ?? '',
+        value: paymentSummary(order),
       },
       { label: 'Chave PIX', value: str(order.pixKey) },
       { label: 'Favorecido', value: str(order.pixBeneficiary) },

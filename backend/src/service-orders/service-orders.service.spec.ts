@@ -74,10 +74,29 @@ async function manualOrder(orders: ServiceOrdersService) {
   });
 }
 
+// Spec 072: cliente completo + pagamento para passar no portão.
+const clienteCompleto = {
+  clientType: 'PJ' as const,
+  clientName: 'Empresa Exemplo LTDA',
+  clientDocument: '11.222.333/0001-81',
+  clientContactName: 'Maria Responsável',
+  clientPhone: '(31) 3333-4444',
+  clientWhatsapp: '(31) 99999-8888',
+  clientEmail: 'contato@empresaexemplo.com.br',
+  clientPostalCode: '36400-000',
+  clientAddressLine: 'Rua Exemplo',
+  clientAddressNumber: '123',
+  clientNeighborhood: 'Centro',
+  clientCity: 'Conselheiro Lafaiete',
+  clientState: 'MG',
+  paymentMethod: 'PIX' as const,
+};
+
 async function orderFromProposal() {
   const { prisma, orders, proposals } = makeServices();
   const draft = await proposals.create(TENANT, comercial, {
     title: 'CFTV',
+    ...clienteCompleto,
     items: [
       { kind: ProposalItemKind.EQUIPMENT, description: 'Câmera', quantity: 2, unitValue: 500 },
       { kind: ProposalItemKind.SERVICE, description: 'Instalação', quantity: 1, unitValue: 800 },

@@ -209,6 +209,20 @@ integrationDescribe('Spec 061 fatia 2b/3 — idempotência (Postgres real)', () 
         actor as never,
         {
           title: `Proposta ${stamp}`,
+          clientType: 'PJ',
+          clientName: 'Empresa Exemplo LTDA',
+          clientDocument: '11.222.333/0001-81',
+          clientContactName: 'Maria Responsável',
+          clientPhone: '(31) 3333-4444',
+          clientWhatsapp: '(31) 99999-8888',
+          clientEmail: 'contato@empresaexemplo.com.br',
+          clientPostalCode: '36400-000',
+          clientAddressLine: 'Rua Exemplo',
+          clientAddressNumber: '123',
+          clientNeighborhood: 'Centro',
+          clientCity: 'Conselheiro Lafaiete',
+          clientState: 'MG',
+          paymentMethod: 'PIX',
           items: [
             {
               kind: ProposalItemKind.SERVICE,
