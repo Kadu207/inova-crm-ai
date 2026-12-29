@@ -451,7 +451,9 @@ describe('assinatura desenhada (spec 038 foto/assinatura)', () => {
     expect(viewer.execution?.hasSignature).toBeUndefined();
 
     const link = await service.createClientLink(TENANT, actor('manager-1', 'MANAGER'), 'ev-1', {});
-    const view = await service.publicClientView(link.token);
+    const token = link.token;
+    if (!token) throw new Error('esperado token do link do cliente');
+    const view = await service.publicClientView(token);
     expect(view).not.toHaveProperty('notes');
     expect(view).not.toHaveProperty('photos');
     expect(view).not.toHaveProperty('signatureName');
