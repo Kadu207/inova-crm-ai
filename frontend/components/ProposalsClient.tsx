@@ -5,7 +5,9 @@ import { useRouter } from 'next/navigation';
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ClientAddressFields,
+  ClientDataFields,
   emptyItem,
+  PaymentFields,
   Field,
   ItemsEditor,
   itemDraftsToPayload,
@@ -21,8 +23,12 @@ import { apiFetch, unwrapList, type ListEnvelope } from '@/lib/api';
 import { getSession } from '@/lib/auth';
 import {
   clientAddressPayload,
+  clientDataPayload,
   clientLabel,
   emptyClientAddress,
+  emptyClientData,
+  emptyPayment,
+  paymentPayload,
   formatBrl,
   formatDate,
   PROPOSAL_ITEM_KIND_LABEL,
@@ -53,11 +59,14 @@ export function ProposalsClient() {
   const [objective, setObjective] = useState('');
   const [scope, setScope] = useState('');
   const [discount, setDiscount] = useState('0');
+  const [clientData, setClientData] = useState(emptyClientData());
   const [clientAddress, setClientAddress] = useState(emptyClientAddress());
+  const [payment, setPayment] = useState(emptyPayment());
   const [draftItems, setDraftItems] = useState<ItemDraft[]>([emptyItem('SERVICE')]);
 
   const role = getSession()?.role ?? '';
   const canCreate = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'SALES'].includes(role);
+  const canEditFee = ['SUPER_ADMIN', 'ADMIN', 'MANAGER'].includes(role);
 
   const load = useCallback(async () => {
     const result = await apiFetch<Proposal[]>('/proposals');
@@ -110,7 +119,9 @@ export function ProposalsClient() {
         paymentTerms: paymentTerms.trim() || undefined,
         objective: objective.trim() || undefined,
         scope: scope.trim() || undefined,
+        ...clientDataPayload(clientData),
         ...clientAddressPayload(clientAddress),
+        ...paymentPayload(payment, canEditFee),
         discountValue: Number(discount.replace(',', '.')) || 0,
         items: itemDraftsToPayload(draftItems),
       },
@@ -206,7 +217,9 @@ export function ProposalsClient() {
               />
             </Field>
           </div>
+          <ClientDataFields value={clientData} onChange={setClientData} />
           <ClientAddressFields value={clientAddress} onChange={setClientAddress} />
+          <PaymentFields value={payment} onChange={setPayment} canEditFee={canEditFee} />
           <div>
             <p className="mb-2 text-sm text-smoke">Itens (equipamentos, serviços e opcionais)</p>
             <ItemsEditor items={draftItems} onChange={setDraftItems} kinds={KINDS} showCost />

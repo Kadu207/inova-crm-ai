@@ -74,7 +74,7 @@ docker compose --env-file infrastructure/.env \
   -f infrastructure/docker-compose.yml \
   -f infrastructure/docker-compose.vps.yml \
   --profile apps \
-  exec api ./node_modules/.bin/prisma migrate deploy
+  exec api /app/node_modules/.bin/prisma migrate deploy
 ```
 
 Passo a passo com sync + Tunnel: [docs/deploy-proximo-passo.md](docs/deploy-proximo-passo.md)

@@ -1,4 +1,7 @@
-import { Body, Controller, Get, Param, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Put, Query, Res } from '@nestjs/common';
+import { IdempotencyKey, unwrapIdempotent } from '../idempotency/idempotency-key.decorator';
+import type { Response } from 'express';
+
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { SlaMilestone, SlaPauseReason, SlaPriority, UserRole } from '../generated/prisma/client';
 import { JwtPayload, Roles } from '../common/constants';
@@ -19,14 +22,18 @@ export class SlaController {
 
   @Get('policies')
   @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.VIEWER)
-  @ApiOperation({ summary: 'Políticas de SLA vigentes (avulso/contrato × prioridade)' })
+  @ApiOperation({
+    summary: 'Políticas de SLA vigentes (avulso/contrato × prioridade)',
+  })
   listPolicies(@TenantId() tenantId: string, @CurrentUser() user: JwtPayload) {
     return this.sla.listPolicies(tenantId, user);
   }
 
   @Put('policies')
   @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER)
-  @ApiOperation({ summary: 'Alterar prazo de uma política (só gestor; vale p/ aberturas novas)' })
+  @ApiOperation({
+    summary: 'Alterar prazo de uma política (só gestor; vale p/ aberturas novas)',
+  })
   updatePolicy(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload,
@@ -37,32 +44,48 @@ export class SlaController {
 
   @Post('tickets')
   @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES)
-  @ApiOperation({ summary: 'Abrir atendimento (protocolo INV-AAAAMMDD-NNNN gerado no backend)' })
-  openTicket(
+  @ApiOperation({
+    summary: 'Abrir atendimento (protocolo INV-AAAAMMDD-NNNN gerado no backend)',
+  })
+  async openTicket(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload,
     @Body() dto: OpenSlaTicketDto,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.sla.openTicket(tenantId, user, dto);
+    return unwrapIdempotent(
+      response,
+      await this.sla.openTicketIdempotent(tenantId, user, dto, new Date(), {
+        actorId: user.sub,
+        idempotencyKey,
+      }),
+    );
   }
 
   @Get('panel')
   @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER, UserRole.VIEWER)
-  @ApiOperation({ summary: 'Painel de prazos do gestor (vencidos/em risco/atenção/em dia)' })
+  @ApiOperation({
+    summary: 'Painel de prazos do gestor (vencidos/em risco/atenção/em dia)',
+  })
   panel(@TenantId() tenantId: string, @CurrentUser() user: JwtPayload) {
     return this.sla.panel(tenantId, user);
   }
 
   @Get('my')
   @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER)
-  @ApiOperation({ summary: 'Meus prazos (técnico: só os próprios atendimentos)' })
+  @ApiOperation({
+    summary: 'Meus prazos (técnico: só os próprios atendimentos)',
+  })
   myTickets(@TenantId() tenantId: string, @CurrentUser() user: JwtPayload) {
     return this.sla.myTickets(tenantId, user);
   }
 
   @Get('reports/monthly')
   @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER, UserRole.VIEWER)
-  @ApiOperation({ summary: 'Relatório mensal por cliente com contrato (?month=AAAA-MM)' })
+  @ApiOperation({
+    summary: 'Relatório mensal por cliente com contrato (?month=AAAA-MM)',
+  })
   monthlyReport(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload,
@@ -74,7 +97,9 @@ export class SlaController {
 
   @Post('alerts/check')
   @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER)
-  @ApiOperation({ summary: 'Verificar alertas 50%/80%/vencimento agora (cron roda a cada 10 min)' })
+  @ApiOperation({
+    summary: 'Verificar alertas 50%/80%/vencimento agora (cron roda a cada 10 min)',
+  })
   checkAlerts(@TenantId() tenantId: string, @CurrentUser() user: JwtPayload) {
     return this.sla.checkAlertsForUser(tenantId, user);
   }
@@ -92,7 +117,9 @@ export class SlaController {
 
   @Get('tickets/:id')
   @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.VIEWER)
-  @ApiOperation({ summary: 'Detalhe do atendimento com marcos, pausas e auditoria' })
+  @ApiOperation({
+    summary: 'Detalhe do atendimento com marcos, pausas e auditoria',
+  })
   getTicket(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload,
@@ -132,7 +159,9 @@ export class SlaController {
 
   @Post('tickets/:id/pause')
   @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER)
-  @ApiOperation({ summary: 'Pausar relógio (aguardando cliente/peça/aprovação)' })
+  @ApiOperation({
+    summary: 'Pausar relógio (aguardando cliente/peça/aprovação)',
+  })
   pause(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload,
@@ -151,7 +180,9 @@ export class SlaController {
 
   @Post('tickets/:id/priority')
   @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER)
-  @ApiOperation({ summary: 'Trocar prioridade com motivo (recalcula snapshot)' })
+  @ApiOperation({
+    summary: 'Trocar prioridade com motivo (recalcula snapshot)',
+  })
   changePriority(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload,
@@ -175,7 +206,9 @@ export class SlaController {
 
   @Post('tickets/:id/cancel')
   @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER)
-  @ApiOperation({ summary: 'Cancelar atendimento com motivo (protocolo nunca reutilizado)' })
+  @ApiOperation({
+    summary: 'Cancelar atendimento com motivo (protocolo nunca reutilizado)',
+  })
   cancel(
     @TenantId() tenantId: string,
     @CurrentUser() user: JwtPayload,

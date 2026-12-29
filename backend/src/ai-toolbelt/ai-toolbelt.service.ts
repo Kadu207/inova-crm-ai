@@ -1,10 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { LeadStatus, Prisma } from '../generated/prisma/client';
 import { LeadsService } from '../leads/leads.service';
 import { ConversationsService } from '../conversations/conversations.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { EventsService } from '../events/events.service';
 import { AiCrmClient, AiMessagePayload } from './ai-crm.client';
+import { assertValidIdempotencyKey } from '../idempotency/idempotency.service';
 
 export type AiAssistKind = 'summarize' | 'reply' | 'next_step';
 
@@ -46,6 +47,8 @@ export interface AssistAsyncResult {
   status: 'queued';
   conversationId: string;
   kind: AiAssistKind;
+  /** True quando a mesma tentativa já tinha enfileirado (fatia 3b). */
+  duplicate?: boolean;
 }
 
 @Injectable()
@@ -174,13 +177,26 @@ export class AiToolbeltService {
     tenantId: string,
     conversationId: string,
     kind: AiAssistKind,
+    actorId?: string,
+    idempotencyKey?: string,
   ): Promise<AssistAsyncResult> {
+    if (!['summarize', 'reply', 'next_step'].includes(kind)) {
+      throw new BadRequestException('kind inválido: use summarize, reply ou next_step');
+    }
+    if (idempotencyKey) assertValidIdempotencyKey(idempotencyKey);
     await this.conversationsService.findOne(tenantId, conversationId);
-    await this.events.publish(tenantId, 'ai.assist.requested', {
-      conversationId,
-      kind,
-    });
-    return { status: 'queued', conversationId, kind };
+    // Spec 061 fatia 3b: com a chave da tentativa, o fato do outbox é
+    // determinístico (tenant+ator+chave) e o retry não enfileira outro
+    // assist nem republica webhook. Sem chave, comportamento anterior.
+    const published = await this.events.publish(
+      tenantId,
+      'ai.assist.requested',
+      { conversationId, kind },
+      idempotencyKey
+        ? { idempotencyKey: `ai.assist.requested:${actorId ?? 'unknown'}:${idempotencyKey}` }
+        : {},
+    );
+    return { status: 'queued', conversationId, kind, duplicate: published?.duplicate ?? false };
   }
 
   listSuggestions(tenantId: string, conversationId: string) {

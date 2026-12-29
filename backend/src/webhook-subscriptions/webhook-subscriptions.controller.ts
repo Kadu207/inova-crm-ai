@@ -8,11 +8,16 @@ import {
   Param,
   Patch,
   Post,
+  Res,
 } from '@nestjs/common';
+import { IdempotencyKey, unwrapIdempotent } from '../idempotency/idempotency-key.decorator';
+import type { Response } from 'express';
+
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '../generated/prisma/client';
-import { TenantId } from '../common/decorators/tenant.decorator';
-import { Roles } from '../common/constants';
+import { CurrentUser, TenantId } from '../common/decorators/tenant.decorator';
+import { JwtPayload, Roles } from '../common/constants';
+import { resolveActorId } from '../common/audit-fields';
 import {
   CreateWebhookSubscriptionDto,
   UpdateWebhookSubscriptionDto,
@@ -39,8 +44,20 @@ export class WebhookSubscriptionsController {
 
   @Post()
   @Roles(UserRole.ADMIN, UserRole.MANAGER)
-  create(@TenantId() tenantId: string, @Body() dto: CreateWebhookSubscriptionDto) {
-    return this.service.create(tenantId, dto);
+  async create(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload | undefined,
+    @Body() dto: CreateWebhookSubscriptionDto,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    return unwrapIdempotent(
+      response,
+      await this.service.createIdempotent(tenantId, dto, {
+        actorId: resolveActorId(user?.sub),
+        idempotencyKey,
+      }),
+    );
   }
 
   @Patch(':id')

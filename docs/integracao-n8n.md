@@ -133,3 +133,14 @@ Export periódico: workflows já versionados no git; após edição no UI, re-ex
 ## ADR
 
 [003-n8n-orchestrator-boundary.md](./adr/003-n8n-orchestrator-boundary.md)
+
+## Spec 059 — sem $env (2026-12-25)
+
+Workflows versionados não leem mais `$env`: URL fixa, Bearer via credencial
+Header Auth criada na UI (`CRM N8N Header Auth` = `Authorization: Bearer
+<N8N_API_TOKEN>`; `CRM N8N Cron Header Auth` = `Bearer <N8N_CRON_API_TOKEN>`),
+HMAC do Chatwoot verificado no backend (secret só na API). Ordem de ativação:
+deploy da API → criar credenciais e importar os 4 workflows → testar
+lead/sync/lgpd/sla → `CHATWOOT_HMAC_REQUIRED=true` e
+`N8N_BLOCK_ENV_ACCESS_IN_NODE=true` no `.env`, recriar n8n+worker → PR
+removendo token/secrets do ambiente do n8n no compose. Só então n8n 2.x.

@@ -19,6 +19,9 @@ describe('LgpdService', () => {
     fieldClientLink: { deleteMany },
     proposal: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     serviceOrder: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    notificationDelivery: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    idempotencyRecord: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    fieldSyncOperation: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
   };
   const prisma = {
     tenant: { findMany: jest.fn() },
@@ -90,6 +93,9 @@ describe('LgpdService retention spec 041', () => {
       fieldClientLink: { deleteMany },
       proposal: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
       serviceOrder: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      notificationDelivery: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      idempotencyRecord: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      fieldSyncOperation: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     };
     const prisma: any = {
       tenant: { findMany: jest.fn().mockResolvedValue([{ id: 't1' }]) },
@@ -124,6 +130,9 @@ describe('LgpdService purge spec 049 — token morto', () => {
       fieldClientLink: { deleteMany },
       proposal: { updateMany },
       serviceOrder: { updateMany },
+      notificationDelivery: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      idempotencyRecord: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      fieldSyncOperation: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     };
     const prisma = {
       tenant: { findMany: jest.fn().mockResolvedValue([{ id: 't1' }]) },
@@ -134,14 +143,83 @@ describe('LgpdService purge spec 049 — token morto', () => {
     const result = await svc.purgeExpired();
     expect(result.purged.fieldClientLinks).toBe(2);
     expect(result.purged.acceptanceTokensCleared).toBe(6);
-    const linkWhere = JSON.stringify(deleteMany.mock.calls.at(-1)?.[0].where);
+    const linkCall = deleteMany.mock.calls.find(
+      (c: any) =>
+        JSON.stringify(c[0].where).includes('fieldClientLink') ||
+        (Array.isArray(c[0].where.OR) && JSON.stringify(c[0].where.OR).includes('revokedAt')),
+    );
+    const linkWhere = JSON.stringify(linkCall?.[0].where);
     expect(linkWhere).toContain('t1');
     expect(linkWhere).toContain('expiresAt');
     expect(linkWhere).toContain('revokedAt');
+    // refresh token + link de acompanhamento: dois expurgos com OR.
+    expect(deleteMany.mock.calls.filter((c: any) => Array.isArray(c[0].where.OR)).length).toBe(2);
     for (const call of updateMany.mock.calls) {
       expect(call[0].data).toEqual({ acceptanceTokenHash: null });
       expect(JSON.stringify(call[0].where)).toContain('acceptanceTokenExpiresAt');
       expect(JSON.stringify(call[0].where)).toContain('t1');
     }
+  });
+});
+
+describe('LgpdService spec 061 fatia 3b — retenção ledger/idempotência', () => {
+  it('limpa texto terminal antigo, expurga expirados e repetir é no-op', async () => {
+    const zero = jest.fn().mockResolvedValue({ count: 0 });
+    let texts = 2;
+    let records = 3;
+    let syncs = 1;
+    const tx: any = {
+      company: { deleteMany: zero },
+      contact: { deleteMany: zero },
+      lead: { deleteMany: zero },
+      opportunity: { deleteMany: zero },
+      task: { deleteMany: zero },
+      product: { deleteMany: zero },
+      service: { deleteMany: zero },
+      refreshToken: { deleteMany: zero },
+      auditLog: { deleteMany: zero },
+      fieldClientLink: { deleteMany: zero },
+      proposal: { updateMany: zero },
+      serviceOrder: { updateMany: zero },
+      notificationDelivery: {
+        updateMany: jest.fn(async () => {
+          const c = texts;
+          texts = 0;
+          return { count: c };
+        }),
+      },
+      idempotencyRecord: {
+        deleteMany: jest.fn(async () => {
+          const c = records;
+          records = 0;
+          return { count: c };
+        }),
+      },
+      fieldSyncOperation: {
+        deleteMany: jest.fn(async () => {
+          const c = syncs;
+          syncs = 0;
+          return { count: c };
+        }),
+      },
+    };
+    const prisma: any = {
+      tenant: { findMany: jest.fn().mockResolvedValue([{ id: 't1' }]) },
+      withTenant: jest.fn((_i: string, fn: any) => fn(tx)),
+    };
+    const config: any = { get: jest.fn((_k: string, d?: string) => d) };
+    const svc = new LgpdService(prisma, config);
+    const first = await svc.purgeExpired();
+    expect(first.purged.notificationTextsCleared).toBe(2);
+    expect(first.purged.idempotencyRecords).toBe(3);
+    expect(first.purged.fieldSyncOperations).toBe(1);
+    const textWhere = tx.notificationDelivery.updateMany.mock.calls[0][0];
+    expect(textWhere.data).toEqual({ text: '' });
+    expect(textWhere.where.tenantId).toBe('t1');
+    expect(textWhere.where.state.in).toEqual(['sent', 'unknown', 'failed']);
+    const second = await svc.purgeExpired();
+    expect(second.purged.notificationTextsCleared).toBe(0);
+    expect(second.purged.idempotencyRecords).toBe(0);
+    expect(second.purged.fieldSyncOperations).toBe(0);
   });
 });

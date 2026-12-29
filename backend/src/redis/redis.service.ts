@@ -1,6 +1,15 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { randomUUID } from 'node:crypto';
 import Redis from 'ioredis';
+
+export interface IdempotencyClaim {
+  status: 'claimed' | 'duplicate';
+  /** Fencing token: só quem recebeu pode liberar. Ausente em duplicate. */
+  ownerToken?: string;
+}
+
+export type IdempotencyRelease = 'released' | 'already-released' | 'not-owner';
 
 /**
  * Shared Redis client for locks / cache (not domain events).
@@ -40,35 +49,53 @@ export class RedisService implements OnModuleDestroy {
   }
 
   /**
-   * Spec 031 — claim idempotency key (Redis SET NX).
-   * Returns `claimed` on first sight; `duplicate` if already processed.
+   * Spec 031/061 fatia 0 — claim idempotency key (Redis SET NX) com fencing:
+   * o valor gravado é um ownerToken aleatório devolvido só a quem claimou.
+   * `duplicate` nunca recebe token, então não consegue liberar a chave alheia.
    * When Redis is unset: in-memory Map (single-process dev only).
-   * On handler failure, call `releaseIdempotency` so retries can re-claim.
+   * On handler failure, o dono chama `releaseIdempotency` com o token.
    */
   async claimIdempotency(
     tenantId: string,
     idempotencyKey: string,
     ttlSeconds = 7 * 24 * 60 * 60,
-  ): Promise<'claimed' | 'duplicate'> {
+  ): Promise<IdempotencyClaim> {
     const key = idempotencyRedisKey(tenantId, idempotencyKey);
+    const ownerToken = randomUUID();
     if (!this.client) {
       if (memoryIdempotency.has(key)) {
-        return 'duplicate';
+        return { status: 'duplicate' };
       }
-      memoryIdempotency.add(key);
-      return 'claimed';
+      memoryIdempotency.set(key, ownerToken);
+      return { status: 'claimed', ownerToken };
     }
-    const result = await this.client.set(key, '1', 'EX', ttlSeconds, 'NX');
-    return result === 'OK' ? 'claimed' : 'duplicate';
+    const result = await this.client.set(key, ownerToken, 'EX', ttlSeconds, 'NX');
+    return result === 'OK' ? { status: 'claimed', ownerToken } : { status: 'duplicate' };
   }
 
-  async releaseIdempotency(tenantId: string, idempotencyKey: string): Promise<void> {
+  /**
+   * Release só pelo dono (compare-and-delete atômico via Lua).
+   * Chave ausente = `already-released` (repetir release é no-op);
+   * chave de outro dono — inclusive legada pré-fatia-0 com valor '1',
+   * que não tem dono conhecido — = `not-owner` e nada é apagado.
+   */
+  async releaseIdempotency(
+    tenantId: string,
+    idempotencyKey: string,
+    ownerToken: string,
+  ): Promise<IdempotencyRelease> {
     const key = idempotencyRedisKey(tenantId, idempotencyKey);
     if (!this.client) {
+      const current = memoryIdempotency.get(key);
+      if (current === undefined) return 'already-released';
+      if (current !== ownerToken) return 'not-owner';
       memoryIdempotency.delete(key);
-      return;
+      return 'released';
     }
-    await this.client.del(key);
+    const result = (await this.client.eval(RELEASE_IF_OWNER_LUA, 1, key, ownerToken)) as number;
+    if (result === 1) return 'released';
+    if (result === 0) return 'already-released';
+    return 'not-owner';
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -76,8 +103,20 @@ export class RedisService implements OnModuleDestroy {
   }
 }
 
+const RELEASE_IF_OWNER_LUA = `
+local current = redis.call('GET', KEYS[1])
+if current == false then
+  return 0
+end
+if current ~= ARGV[1] then
+  return -1
+end
+redis.call('DEL', KEYS[1])
+return 1
+`;
+
 function idempotencyRedisKey(tenantId: string, idempotencyKey: string): string {
   return `crm:idem:${tenantId}:${idempotencyKey}`;
 }
 
-const memoryIdempotency = new Set<string>();
+const memoryIdempotency = new Map<string, string>();

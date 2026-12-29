@@ -31,6 +31,15 @@ export class FieldRouteRemindersController {
     return this.routeReminders.getDayRoute(tenantId, user, date, technicianId);
   }
 
+  @Get('field/technicians')
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER)
+  @ApiOperation({
+    summary: 'Técnicos ativos selecionáveis no slatec (gestor; regra no backend)',
+  })
+  listTechnicians(@TenantId() tenantId: string, @CurrentUser() user: JwtPayload) {
+    return this.routeReminders.listFieldTechnicians(tenantId, user);
+  }
+
   @Get('field/reminders/configs')
   @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPPORT)
   @ApiOperation({ summary: 'Configs de lembrete (gestor: todas; técnico: só a própria)' })

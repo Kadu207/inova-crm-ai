@@ -362,3 +362,40 @@ describe('migration de lembretes com RLS (spec 044)', () => {
     );
   });
 });
+
+describe('técnicos selecionáveis do slatec (spec 068)', () => {
+  it('gestor lista técnicos ativos de campo do tenant, sem depender de atendimento', async () => {
+    const { service, tx } = makeService();
+    const rows = await service.listFieldTechnicians(TENANT, asUser(MANAGER));
+    expect(rows).toBe(USERS);
+    const args = tx.user.findMany.mock.calls[0][0];
+    expect(args.where.tenantId).toBe(TENANT);
+    expect(args.where.isActive).toBe(true);
+    expect(args.where.role.in).toEqual(
+      expect.arrayContaining([UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.SUPPORT]),
+    );
+    expect(args.where.role.in).not.toContain(UserRole.SALES);
+    expect(args.where.role.in).not.toContain(UserRole.VIEWER);
+    expect(args.where.role.in).not.toContain(UserRole.MANAGER);
+    expect(args.select).toEqual({ id: true, name: true, role: true });
+    expect(args.orderBy).toEqual({ name: 'asc' });
+  });
+
+  it.each([
+    ['técnico', TECH],
+    ['comercial', SALES],
+    ['viewer', VIEWER],
+  ])('%s é negado direto no serviço (403)', async (_name, user) => {
+    const { service } = makeService();
+    await expect(service.listFieldTechnicians(TENANT, asUser(user))).rejects.toThrow(
+      ForbiddenException,
+    );
+  });
+
+  it('papel vem do banco: claim de gestor com usuário comercial no banco é negada', async () => {
+    const { service } = makeService();
+    await expect(
+      service.listFieldTechnicians(TENANT, { sub: SALES.id, role: UserRole.ADMIN } as never),
+    ).rejects.toThrow(ForbiddenException);
+  });
+});

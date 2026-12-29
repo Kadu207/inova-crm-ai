@@ -36,7 +36,11 @@ describe('LeadsService', () => {
       count: jest.Mock;
     };
     contact: { findFirst: jest.Mock; create: jest.Mock; update: jest.Mock };
-    conversation: { findFirst: jest.Mock; create: jest.Mock; update: jest.Mock };
+    conversation: {
+      findFirst: jest.Mock;
+      create: jest.Mock;
+      update: jest.Mock;
+    };
     conversationMessage: { findFirst: jest.Mock; create: jest.Mock };
     pipeline: { findFirst: jest.Mock };
     opportunity: { create: jest.Mock };
@@ -55,7 +59,11 @@ describe('LeadsService', () => {
         count: jest.fn().mockResolvedValue(0),
       },
       contact: { findFirst: jest.fn(), create: jest.fn(), update: jest.fn() },
-      conversation: { findFirst: jest.fn(), create: jest.fn(), update: jest.fn() },
+      conversation: {
+        findFirst: jest.fn(),
+        create: jest.fn(),
+        update: jest.fn(),
+      },
       conversationMessage: {
         findFirst: jest.fn().mockResolvedValue(null),
         create: jest.fn().mockResolvedValue({
@@ -68,7 +76,21 @@ describe('LeadsService', () => {
       pipeline: { findFirst: jest.fn() },
       opportunity: { create: jest.fn() },
     };
-    events = { publish: jest.fn().mockResolvedValue(undefined) };
+    // Spec 061 fatias 2b/3: criação/convert/inbound rodam na transação do
+    // núcleo; o fake executa com ele mesmo como tx e claim sempre novo.
+    const p = prisma as Record<string, unknown>;
+    p.withTenant = jest.fn((_t: string, fn: (tx: unknown) => Promise<unknown>) => fn(prisma));
+    p.$queryRaw = jest.fn().mockResolvedValue([{ id: 'claim-1' }]);
+    p.$executeRaw = jest.fn().mockResolvedValue(1);
+    (prisma.lead as Record<string, unknown>).findFirstOrThrow = jest.fn(async () => ({
+      ...mockLead,
+      status: LeadStatus.CONVERTED,
+    }));
+    events = {
+      publish: jest.fn().mockResolvedValue(undefined),
+      publishInTx: jest.fn().mockResolvedValue({ eventId: 'ev-1', duplicate: false }),
+      dispatchAfterCommit: jest.fn().mockResolvedValue(undefined),
+    } as never;
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -77,7 +99,9 @@ describe('LeadsService', () => {
         { provide: EventsService, useValue: events },
         {
           provide: CustomFieldsService,
-          useValue: { validateCustomFields: jest.fn().mockResolvedValue(undefined) },
+          useValue: {
+            validateCustomFields: jest.fn().mockResolvedValue(undefined),
+          },
         },
       ],
     }).compile();
@@ -107,7 +131,9 @@ describe('LeadsService', () => {
     prisma.lead.create.mockResolvedValue(mockLead);
     const result = await service.create(tenantId, { title: 'Test Lead' });
     expect(result.id).toBe('lead-1');
-    expect(events.publish).toHaveBeenCalledWith(
+    // Fatia 3: lead.created nasce no outbox na transação do claim.
+    expect((events as never as { publishInTx: jest.Mock }).publishInTx).toHaveBeenCalledWith(
+      expect.anything(),
       tenantId,
       'lead.created',
       expect.objectContaining({ leadId: 'lead-1' }),
@@ -121,8 +147,15 @@ describe('LeadsService', () => {
 
     const result = await service.qualify(tenantId, 'lead-1', { score: 80 });
     expect(result.status).toBe(LeadStatus.QUALIFIED);
+    // Classe B: só quem reivindica status != QUALIFIED publica.
     expect(prisma.lead.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'lead-1', tenantId } }),
+      expect.objectContaining({
+        where: {
+          id: 'lead-1',
+          tenantId,
+          status: { not: LeadStatus.QUALIFIED },
+        },
+      }),
     );
     expect(events.publish).toHaveBeenCalledWith(
       tenantId,
@@ -167,6 +200,7 @@ describe('LeadsService', () => {
       tenantId,
       'lead.updated',
       expect.objectContaining({ deduped: true }),
+      expect.anything(),
     );
   });
 
@@ -224,7 +258,10 @@ describe('LeadsService', () => {
       source: LeadSource.CHATWOOT,
     });
     prisma.conversation.findFirst.mockResolvedValue(null);
-    prisma.conversation.create.mockResolvedValue({ id: 'conv-tg', channel: 'telegram' });
+    prisma.conversation.create.mockResolvedValue({
+      id: 'conv-tg',
+      channel: 'telegram',
+    });
 
     const result = await service.inboundFromChatwoot(tenantId, {
       name: 'Ada',
@@ -281,7 +318,10 @@ describe('LeadsService', () => {
     });
 
     expect(prisma.contact.findFirst).toHaveBeenCalledWith({
-      where: expect.objectContaining({ tenantId: 'tenant-b', telegramExternalId: '99887766' }),
+      where: expect.objectContaining({
+        tenantId: 'tenant-b',
+        telegramExternalId: '99887766',
+      }),
     });
     expect(prisma.conversation.findFirst).toHaveBeenCalledWith({
       where: { tenantId: 'tenant-b', chatwootId: 8 },
@@ -301,7 +341,10 @@ describe('LeadsService', () => {
       source: LeadSource.CHATWOOT,
     });
     prisma.conversation.findFirst.mockResolvedValue(null);
-    prisma.conversation.create.mockResolvedValue({ id: 'conv-1', channel: 'whatsapp' });
+    prisma.conversation.create.mockResolvedValue({
+      id: 'conv-1',
+      channel: 'whatsapp',
+    });
     prisma.conversationMessage.create.mockResolvedValue({
       id: 'msg-wa',
       chatwootMessageId: 555,
@@ -332,7 +375,10 @@ describe('LeadsService', () => {
     expect(events.publish).toHaveBeenCalledWith(
       tenantId,
       'conversation.message.received',
-      expect.objectContaining({ conversationId: 'conv-1', messageId: 'msg-wa' }),
+      expect.objectContaining({
+        conversationId: 'conv-1',
+        messageId: 'msg-wa',
+      }),
     );
     expect(prisma.lead.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
@@ -469,6 +515,8 @@ describe('LeadsService', () => {
       tenantId,
       'lead.updated',
       expect.objectContaining({ leadId: 'lead-web', deduped: true }),
+      // Fatia 2b: chave determinística da mensagem no evento.
+      { idempotencyKey: 'lead.updated:chatwoot-message:1002' },
     );
   });
 
@@ -525,9 +573,13 @@ describe('LeadsService', () => {
     expect(result.lead.status).toBe(LeadStatus.CONVERTED);
     expect(result.opportunity.id).toBe('opp-1');
     expect(prisma.lead.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'lead-1', tenantId } }),
+      expect.objectContaining({
+        where: expect.objectContaining({ id: 'lead-1', tenantId }),
+      }),
     );
-    expect(events.publish).toHaveBeenCalledWith(
+    // Classe B: eventos da conversão nascem no outbox da mesma transação.
+    expect((events as never as { publishInTx: jest.Mock }).publishInTx).toHaveBeenCalledWith(
+      expect.anything(),
       tenantId,
       'lead.converted',
       expect.objectContaining({ opportunityId: 'opp-1' }),

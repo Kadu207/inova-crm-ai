@@ -32,7 +32,11 @@ describe('FinanceService', () => {
       updateMany: jest.Mock;
     };
   };
-  let events: { publish: jest.Mock };
+  let events: {
+    publish: jest.Mock;
+    publishInTx: jest.Mock;
+    dispatchAfterCommit: jest.Mock;
+  };
 
   beforeEach(async () => {
     prisma = {
@@ -44,7 +48,20 @@ describe('FinanceService', () => {
         updateMany: jest.fn(),
       },
     };
-    events = { publish: jest.fn().mockResolvedValue(undefined) };
+    // Spec 061 fatia 1: markPaid roda na transação do núcleo com lock.
+    (prisma as Record<string, unknown>).$queryRaw = jest.fn().mockResolvedValue([{ id: 'inv-1' }]);
+    (prisma as Record<string, unknown>).withTenant = jest.fn(
+      (_tenantId: string, fn: (tx: unknown) => Promise<unknown>) => fn(prisma),
+    );
+    (prisma as Record<string, unknown>).payment = {
+      create: jest.fn().mockResolvedValue({ id: 'pay-1' }),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    };
+    events = {
+      publish: jest.fn().mockResolvedValue(undefined),
+      publishInTx: jest.fn().mockResolvedValue({ eventId: 'ev-1', duplicate: false }),
+      dispatchAfterCommit: jest.fn().mockResolvedValue(undefined),
+    };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -64,7 +81,9 @@ describe('FinanceService', () => {
       amount: 1000,
     });
     expect(result.number).toBe('INV-001');
-    expect(events.publish).toHaveBeenCalledWith(
+    // Fatia 3: evento nasce no outbox na mesma transação do claim.
+    expect(events.publishInTx).toHaveBeenCalledWith(
+      expect.anything(),
       tenantId,
       'invoice.created',
       expect.objectContaining({ invoiceId: 'inv-1' }),
@@ -78,8 +97,15 @@ describe('FinanceService', () => {
 
     const result = await service.approve(tenantId, 'inv-1');
     expect(result.status).toBe(InvoiceStatus.APPROVED);
+    // Classe B: transição reivindicada por status esperado.
     expect(prisma.invoice.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'inv-1', tenantId } }),
+      expect.objectContaining({
+        where: {
+          id: 'inv-1',
+          tenantId,
+          status: { in: ['DRAFT', 'PENDING_APPROVAL'] },
+        },
+      }),
     );
     expect(events.publish).toHaveBeenCalledWith(
       tenantId,

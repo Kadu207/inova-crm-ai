@@ -1,5 +1,5 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import { Conversation, ConversationStatus, Prisma } from '../generated/prisma/client';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { Conversation, ConversationStatus, Prisma, UserRole } from '../generated/prisma/client';
 import { notDeleted } from '../common/soft-delete';
 import { resolveChatwootIdentity } from '../common/chatwoot-channel';
 import { PrismaService } from '../prisma/prisma.service';
@@ -10,6 +10,11 @@ import {
   SyncConversationDto,
   UpdateConversationDto,
 } from './dto/conversation.dto';
+import {
+  IdempotencyAttempt,
+  IdempotencyService,
+  IdempotentResult,
+} from '../idempotency/idempotency.service';
 
 const LAG_DEGRADED_MINUTES = 60;
 
@@ -29,11 +34,15 @@ export type BackfillMessageInput = {
 
 @Injectable()
 export class ConversationsService {
+  private readonly idempotency: IdempotencyService;
   constructor(
     private readonly prisma: PrismaService,
     private readonly events: EventsService,
     private readonly storage: StorageService,
-  ) {}
+    @Optional() idempotency?: IdempotencyService,
+  ) {
+    this.idempotency = idempotency ?? new IdempotencyService(prisma);
+  }
 
   findAll(tenantId: string, channel?: string) {
     const normalized = channel?.trim().toLowerCase();
@@ -47,7 +56,13 @@ export class ConversationsService {
       orderBy: { lastMessageAt: 'desc' },
       include: {
         contact: {
-          select: { id: true, name: true, phone: true, email: true, telegramUsername: true },
+          select: {
+            id: true,
+            name: true,
+            phone: true,
+            email: true,
+            telegramUsername: true,
+          },
         },
         lead: { select: { id: true, title: true, status: true } },
       },
@@ -98,19 +113,28 @@ export class ConversationsService {
         await this.storage.putObject(key, body, msg.contentType || 'application/octet-stream');
         attachments = [{ storageKey: key, fileName: msg.fileName }] as Prisma.InputJsonValue;
       }
-      await this.prisma.conversationMessage.create({
-        data: {
-          tenantId,
-          conversationId: conv.id,
-          chatwootMessageId: msg.chatwootMessageId,
-          direction: msg.direction === 'outbound' ? 'outbound' : 'inbound',
-          channel: msg.channel ?? conv.channel,
-          body: msg.body ?? null,
-          contentType: msg.contentType ?? 'text',
-          attachments,
-          sentAt: msg.sentAt ? new Date(msg.sentAt) : new Date(),
-        },
-      });
+      try {
+        await this.prisma.conversationMessage.create({
+          data: {
+            tenantId,
+            conversationId: conv.id,
+            chatwootMessageId: msg.chatwootMessageId,
+            direction: msg.direction === 'outbound' ? 'outbound' : 'inbound',
+            channel: msg.channel ?? conv.channel,
+            body: msg.body ?? null,
+            contentType: msg.contentType ?? 'text',
+            attachments,
+            sentAt: msg.sentAt ? new Date(msg.sentAt) : new Date(),
+          },
+        });
+      } catch (err) {
+        // Corrida com o sync: unique(tenant, chatwootMessageId) = já existe.
+        if ((err as { code?: unknown })?.code === 'P2002') {
+          skipped += 1;
+          continue;
+        }
+        throw err;
+      }
       created += 1;
     }
     return { created, skipped };
@@ -147,7 +171,13 @@ export class ConversationsService {
       where: { id, tenantId },
       include: {
         contact: {
-          select: { id: true, name: true, phone: true, email: true, telegramUsername: true },
+          select: {
+            id: true,
+            name: true,
+            phone: true,
+            email: true,
+            telegramUsername: true,
+          },
         },
         lead: { select: { id: true, title: true, status: true } },
         messages: {
@@ -170,15 +200,71 @@ export class ConversationsService {
     return conv;
   }
 
-  async create(tenantId: string, dto: CreateConversationDto): Promise<Conversation> {
-    const conv = await this.prisma.conversation.create({
-      data: { tenantId, ...dto },
+  async create(
+    tenantId: string,
+    dto: CreateConversationDto,
+    attempt: IdempotencyAttempt = {},
+  ): Promise<Conversation> {
+    return (await this.createIdempotent(tenantId, dto, attempt)).result;
+  }
+
+  /** Spec 061 fatia 3 (classe C): claim + conversa + outbox atômicos. */
+  async createIdempotent(
+    tenantId: string,
+    dto: CreateConversationDto,
+    attempt: IdempotencyAttempt = {},
+  ): Promise<IdempotentResult<Conversation>> {
+    const pending: { payload: Record<string, unknown>; eventId: string }[] = [];
+    const outcome = await this.idempotency.executeCreate<Conversation>({
+      tenantId,
+      attempt,
+      operationId: 'conversation.create',
+      resourceType: 'conversation',
+      fingerprintPayload: { dto },
+      replayRoles: [UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES],
+      create: async (tx) => {
+        const conv = await tx.conversation.create({
+          data: { tenantId, ...dto },
+        });
+        const payload = {
+          conversationId: conv.id,
+          chatwootId: conv.chatwootId,
+        };
+        const result = await this.events.publishInTx(tx, tenantId, 'conversation.created', payload);
+        pending.push({ payload, eventId: result.eventId });
+        return conv;
+      },
+      reload: (tx, id) => tx.conversation.findFirst({ where: { id, tenantId } }),
+      snapshot: () =>
+        pending.length
+          ? {
+              events: pending.map((e) => ({
+                type: 'conversation.created',
+                ...e,
+              })),
+            }
+          : null,
     });
-    await this.events.publish(tenantId, 'conversation.created', {
-      conversationId: conv.id,
-      chatwootId: conv.chatwootId,
-    });
-    return conv;
+    for (const event of pending) {
+      await this.events.dispatchAfterCommit(tenantId, 'conversation.created', event.payload, {
+        eventId: event.eventId,
+        duplicate: false,
+      });
+    }
+    if (outcome.replayed) {
+      const stored = (outcome.snapshot?.events ?? []) as {
+        type: string;
+        payload: Record<string, unknown>;
+        eventId: string;
+      }[];
+      for (const event of stored) {
+        await this.events.dispatchAfterCommit(tenantId, event.type, event.payload, {
+          eventId: event.eventId,
+          duplicate: false,
+        });
+      }
+    }
+    return outcome;
   }
 
   /**
@@ -239,7 +325,12 @@ export class ConversationsService {
           },
         });
         const conv = await this.findOne(tenantId, existing.id);
-        if (status === ConversationStatus.RESOLVED) {
+        // Spec 061 fatia 2b: sync repetido não republica resolved; só a
+        // transição para RESOLVED publica.
+        if (
+          status === ConversationStatus.RESOLVED &&
+          existing.status !== ConversationStatus.RESOLVED
+        ) {
           await this.events.publish(tenantId, 'conversation.resolved', {
             conversationId: conv.id,
           });
@@ -248,14 +339,27 @@ export class ConversationsService {
       }
     }
 
-    const conv = await this.create(tenantId, {
-      chatwootId: chatwootId ?? undefined,
-      channel: identity.channel,
-      status,
-      contactId,
-      leadId,
-      ...(dto.accountId != null ? { chatwootAccountId: dto.accountId } : {}),
-    });
+    let conv: Conversation;
+    try {
+      conv = await this.create(tenantId, {
+        chatwootId: chatwootId ?? undefined,
+        channel: identity.channel,
+        status,
+        contactId,
+        leadId,
+        ...(dto.accountId != null ? { chatwootAccountId: dto.accountId } : {}),
+      });
+    } catch (err) {
+      // Corrida find-then-create: unique(tenant, chatwootId) converge
+      // para a conversa vencedora em vez de 500 p/ o provedor retentar.
+      const code = (err as { code?: unknown })?.code;
+      if (code !== 'P2002' || chatwootId == null) throw err;
+      const winner = await this.prisma.conversation.findFirst({
+        where: { tenantId, chatwootId },
+      });
+      if (!winner) throw err;
+      conv = winner;
+    }
     await this.prisma.conversation.updateMany({
       where: { id: conv.id, tenantId },
       data: { lastMessageAt: new Date() },
@@ -264,14 +368,14 @@ export class ConversationsService {
   }
 
   async update(tenantId: string, id: string, dto: UpdateConversationDto): Promise<Conversation> {
-    await this.findOne(tenantId, id);
+    const current = await this.findOne(tenantId, id);
     const result = await this.prisma.conversation.updateMany({
       where: { id, tenantId },
       data: dto,
     });
     if (result.count === 0) throw new NotFoundException(`Conversation ${id} not found`);
     const conv = await this.findOne(tenantId, id);
-    if (dto.status === 'RESOLVED') {
+    if (dto.status === 'RESOLVED' && current.status !== ConversationStatus.RESOLVED) {
       await this.events.publish(tenantId, 'conversation.resolved', {
         conversationId: conv.id,
       });
@@ -297,7 +401,11 @@ export class ConversationsService {
 
     if (input.telegramExternalId) {
       const byTg = await this.prisma.contact.findFirst({
-        where: { tenantId, telegramExternalId: input.telegramExternalId, ...notDeleted },
+        where: {
+          tenantId,
+          telegramExternalId: input.telegramExternalId,
+          ...notDeleted,
+        },
       });
       if (byTg) {
         await this.prisma.contact.update({
@@ -315,7 +423,11 @@ export class ConversationsService {
 
     if (input.whatsappExternalId) {
       const byWa = await this.prisma.contact.findFirst({
-        where: { tenantId, whatsappExternalId: input.whatsappExternalId, ...notDeleted },
+        where: {
+          tenantId,
+          whatsappExternalId: input.whatsappExternalId,
+          ...notDeleted,
+        },
       });
       if (byWa) {
         await this.prisma.contact.update({

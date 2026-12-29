@@ -12,6 +12,10 @@ import {
   routeOrder,
   signatureReady,
   uploadBlockedReason,
+  parseUploadIntents,
+  uploadIntentKey,
+  completeUploadIntent,
+  UPLOAD_INTENT_TTL_MS,
   statusLabel,
   type FieldAppointment,
 } from './field-app';
@@ -118,5 +122,109 @@ describe('field app hybrid A/B (spec 038)', () => {
     expect(photoKindLabel('DURING')).toBe('Durante');
     expect(photoKindLabel('AFTER')).toBe('Depois');
     expect(photoKindLabel('OUTRO')).toBe('OUTRO');
+  });
+});
+
+describe('seletor de técnico do slatec (spec 068)', () => {
+  it('busca técnicos no backend e o mesmo painel aparece nos layouts A e B', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const source = readFileSync(join(process.cwd(), 'components/FieldAppClient.tsx'), 'utf8');
+    // Fonte da lista é o backend, não os atendimentos da janela.
+    expect(source).toContain("'/calendar/field/technicians'");
+    expect(source).not.toContain('appointments\n        .filter((item) => item.assignedTo)');
+    // Um único painel de lembrete, renderizado nos dois layouts.
+    expect(source.match(/\{reminderPanel\}/g)).toHaveLength(2);
+    expect(source).toContain("if (layout === 'A')");
+  });
+
+  it('financeiro vazio explica que lançamento nasce do formulário (spec 068)', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const source = readFileSync(join(process.cwd(), 'components/FinanceClient.tsx'), 'utf8');
+    expect(source).toContain('Nenhum lançamento ainda');
+    expect(source).toContain('não geram lançamento automaticamente');
+    // Erro de leitura não pode parecer "sem lançamentos".
+    expect(source).toContain('(items ?? []).length === 0 && !loadError');
+  });
+});
+
+describe('spec 061 fatia 4 — chave de upload foto/assinatura por 7 dias', () => {
+  const t0 = new Date('2026-12-28T12:00:00Z').getTime();
+  it('retry/sync repetido após dias reutiliza a mesma chave; intenção nova gera outra', () => {
+    let seq = 0;
+    const newKey = () => `key-${++seq}`;
+    const first = uploadIntentKey(
+      [],
+      { eventId: 'e1', kind: 'photo', fingerprint: 'f1' },
+      { now: t0, newKey },
+    );
+    const afterDays = uploadIntentKey(
+      first.intents,
+      { eventId: 'e1', kind: 'photo', fingerprint: 'f1' },
+      { now: t0 + 3 * 24 * 3600_000, newKey },
+    );
+    expect(afterDays.key).toBe('key-1');
+    const newFile = uploadIntentKey(
+      afterDays.intents,
+      { eventId: 'e1', kind: 'photo', fingerprint: 'f2' },
+      { now: t0, newKey },
+    );
+    expect(newFile.key).toBe('key-2');
+    const signature = uploadIntentKey(
+      newFile.intents,
+      { eventId: 'e1', kind: 'signature', fingerprint: 'f1' },
+      { now: t0, newKey },
+    );
+    expect(signature.key).toBe('key-3');
+  });
+  it('sucesso encerra a intenção e expiração de 7 dias gera chave nova', () => {
+    let seq = 0;
+    const newKey = () => `key-${++seq}`;
+    const first = uploadIntentKey(
+      [],
+      { eventId: 'e1', kind: 'signature', fingerprint: 's1' },
+      { now: t0, newKey },
+    );
+    const done = completeUploadIntent(first.intents, {
+      eventId: 'e1',
+      kind: 'signature',
+      fingerprint: 's1',
+    });
+    expect(
+      uploadIntentKey(
+        done,
+        { eventId: 'e1', kind: 'signature', fingerprint: 's1' },
+        { now: t0, newKey },
+      ).key,
+    ).toBe('key-2');
+    expect(
+      uploadIntentKey(
+        first.intents,
+        { eventId: 'e1', kind: 'signature', fingerprint: 's1' },
+        { now: t0 + UPLOAD_INTENT_TTL_MS + 1, newKey },
+      ).key,
+    ).toBe('key-3');
+  });
+  it('parse persiste só metadado, descarta lixo e expirados', () => {
+    const raw = JSON.stringify([
+      {
+        eventId: 'e1',
+        kind: 'photo',
+        fingerprint: 'f1',
+        idempotencyKey: 'k1',
+        createdAt: new Date(t0).toISOString(),
+      },
+      { bad: true },
+      {
+        eventId: 'e1',
+        kind: 'photo',
+        fingerprint: 'old',
+        idempotencyKey: 'k0',
+        createdAt: new Date(t0 - UPLOAD_INTENT_TTL_MS - 1).toISOString(),
+      },
+    ]);
+    expect(parseUploadIntents(raw, t0)).toHaveLength(1);
+    expect(parseUploadIntents('not-json', t0)).toEqual([]);
   });
 });
