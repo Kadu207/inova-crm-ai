@@ -1,5 +1,34 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { ConversationStatus, LeadStatus, OpportunityStatus, Prisma } from '../generated/prisma/client';
+import {
+  CalendarEventStatus,
+  ConversationStatus,
+  LeadSource,
+  LeadStatus,
+  OpportunityStatus,
+  Prisma,
+  ProposalStatus,
+  ServiceOrderStatus,
+  ServiceOrderType,
+} from '../generated/prisma/client';
+import {
+  CALENDAR_STATUS_LABELS,
+  channelSeries,
+  CONVERSATION_STATUS_LABELS,
+  enumSeries,
+  LEAD_SOURCE_LABELS,
+  LEAD_STATUS_LABELS,
+  monthLabel,
+  PROPOSAL_STATUS_LABELS,
+  SERVICE_ORDER_STATUS_LABELS,
+  SERVICE_ORDER_TYPE_LABELS,
+  spDateParts,
+  spDayKey,
+  spMonthKey,
+  topWithOthers,
+  type ChartBars,
+  type ChartItem,
+  type ChartSeries,
+} from '../common/chart-series';
 import { notDeleted } from '../common/soft-delete';
 import { PrismaService } from '../prisma/prisma.service';
 import { resolveReportPeriod, type ReportPeriod } from './report-period';
@@ -67,7 +96,48 @@ export const REPORT_EXPORT_KINDS = [
   'lead-conversion',
   'revenue',
   'sla',
+  'overview',
 ] as const;
+
+export type ReportTrendBar = {
+  key: string;
+  label: string;
+  leads: number;
+  conversations: number;
+};
+
+export type ReportOverviewResponse = {
+  data: {
+    totals: {
+      leads: number;
+      conversations: number;
+      proposals: number;
+      proposalsValue: number;
+      serviceOrders: number;
+      serviceOrdersValue: number;
+      appointments: number;
+    };
+    leadsByStatus: ChartSeries;
+    leadsBySource: ChartSeries;
+    conversationsByChannel: ChartSeries;
+    conversationsByStatus: ChartSeries;
+    proposalsByStatus: ChartBars;
+    serviceOrdersByStatus: ChartBars;
+    serviceOrdersByType: ChartSeries;
+    appointmentsByStatus: ChartBars;
+    appointmentsByTechnician: ChartBars;
+    trend: { granularity: 'day' | 'month'; bars: ReportTrendBar[] };
+  };
+  meta: { from: string; to: string };
+};
+
+function series(items: ChartItem[]): ChartSeries {
+  return { total: items.reduce((acc, i) => acc + i.value, 0), slices: items };
+}
+
+function bars(items: ChartItem[]): ChartBars {
+  return { total: items.reduce((acc, i) => acc + i.value, 0), bars: items };
+}
 
 export type ReportExportKind = (typeof REPORT_EXPORT_KINDS)[number];
 
@@ -297,6 +367,236 @@ export class ReportsService {
     };
   }
 
+  /** Spec 074 — relatórios completos do período, agregados no backend. */
+  async overview(
+    tenantId: string,
+    query: { from?: string; to?: string },
+  ): Promise<ReportOverviewResponse> {
+    const period = resolveReportPeriod(query.from, query.to);
+    const inPeriod = { gte: period.from, lte: period.to };
+
+    const [
+      leadStatus,
+      leadSource,
+      channels,
+      conversationStatus,
+      proposalStatus,
+      orderStatus,
+      orderType,
+      appointmentStatus,
+      appointmentTech,
+      leadDates,
+      conversationDates,
+    ] = await Promise.all([
+      this.prisma.lead.groupBy({
+        by: ['status'],
+        where: { tenantId, ...notDeleted, createdAt: inPeriod },
+        _count: { _all: true },
+      }),
+      this.prisma.lead.groupBy({
+        by: ['source'],
+        where: { tenantId, ...notDeleted, createdAt: inPeriod },
+        _count: { _all: true },
+      }),
+      this.prisma.conversation.groupBy({
+        by: ['channel'],
+        where: { tenantId, createdAt: inPeriod },
+        _count: { _all: true },
+      }),
+      this.prisma.conversation.groupBy({
+        by: ['status'],
+        where: { tenantId, createdAt: inPeriod },
+        _count: { _all: true },
+      }),
+      this.prisma.proposal.groupBy({
+        by: ['status'],
+        where: { tenantId, createdAt: inPeriod },
+        _count: { _all: true },
+        _sum: { totalValue: true },
+      }),
+      this.prisma.serviceOrder.groupBy({
+        by: ['status'],
+        where: { tenantId, createdAt: inPeriod },
+        _count: { _all: true },
+        _sum: { totalValue: true },
+      }),
+      this.prisma.serviceOrder.groupBy({
+        by: ['type'],
+        where: { tenantId, createdAt: inPeriod },
+        _count: { _all: true },
+      }),
+      this.prisma.calendarEvent.groupBy({
+        by: ['status'],
+        where: { tenantId, startsAt: inPeriod },
+        _count: { _all: true },
+      }),
+      this.prisma.calendarEvent.groupBy({
+        by: ['assignedToId'],
+        where: { tenantId, startsAt: inPeriod },
+        _count: { _all: true },
+      }),
+      this.prisma.lead.findMany({
+        where: { tenantId, ...notDeleted, createdAt: inPeriod },
+        select: { createdAt: true },
+      }),
+      this.prisma.conversation.findMany({
+        where: { tenantId, createdAt: inPeriod },
+        select: { createdAt: true },
+      }),
+    ]);
+
+    const techIds = appointmentTech
+      .map((r) => r.assignedToId)
+      .filter((id): id is string => id != null);
+    const techs =
+      techIds.length > 0
+        ? await this.prisma.user.findMany({
+            where: { tenantId, id: { in: techIds } },
+            select: { id: true, name: true },
+          })
+        : [];
+    const techName = new Map(techs.map((u) => [u.id, u.name]));
+
+    const leadsByStatus = series(
+      enumSeries(
+        Object.values(LeadStatus),
+        LEAD_STATUS_LABELS,
+        leadStatus.map((r) => ({ key: r.status, value: r._count._all })),
+      ),
+    );
+    const conversationsByChannel = series(
+      channelSeries(channels.map((r) => ({ channel: r.channel, value: r._count._all }))),
+    );
+    const proposalsByStatus = bars(
+      enumSeries(
+        Object.values(ProposalStatus),
+        PROPOSAL_STATUS_LABELS,
+        proposalStatus.map((r) => ({
+          key: r.status,
+          value: r._count._all,
+          amount: decimalToNumber(r._sum.totalValue),
+        })),
+      ),
+    );
+    const serviceOrdersByStatus = bars(
+      enumSeries(
+        Object.values(ServiceOrderStatus),
+        SERVICE_ORDER_STATUS_LABELS,
+        orderStatus.map((r) => ({
+          key: r.status,
+          value: r._count._all,
+          amount: decimalToNumber(r._sum.totalValue),
+        })),
+      ),
+    );
+    const appointmentsByStatus = bars(
+      enumSeries(
+        Object.values(CalendarEventStatus),
+        CALENDAR_STATUS_LABELS,
+        appointmentStatus.map((r) => ({ key: r.status, value: r._count._all })),
+      ),
+    );
+
+    // Tendência leads × conversas: dia até 62 dias, mês acima (fuso SP).
+    const rangeDays = (period.to.getTime() - period.from.getTime()) / 86_400_000;
+    const granularity: 'day' | 'month' = rangeDays <= 62 ? 'day' : 'month';
+    const buckets = new Map<string, ReportTrendBar>();
+    const fromParts = spDateParts(period.from);
+    const toParts = spDateParts(period.to);
+    if (granularity === 'day') {
+      const cursor = Date.UTC(fromParts.year, fromParts.month - 1, fromParts.day);
+      const end = Date.UTC(toParts.year, toParts.month - 1, toParts.day);
+      for (let t = cursor; t <= end; t += 86_400_000) {
+        const d = new Date(t);
+        const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+        buckets.set(key, {
+          key,
+          label: `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}`,
+          leads: 0,
+          conversations: 0,
+        });
+      }
+    } else {
+      let year = fromParts.year;
+      let month = fromParts.month;
+      while (year < toParts.year || (year === toParts.year && month <= toParts.month)) {
+        const key = `${year}-${String(month).padStart(2, '0')}`;
+        buckets.set(key, { key, label: monthLabel(key), leads: 0, conversations: 0 });
+        month += 1;
+        if (month > 12) {
+          month = 1;
+          year += 1;
+        }
+      }
+    }
+    const bucketKey = (d: Date) => (granularity === 'day' ? spDayKey(d) : spMonthKey(d));
+    for (const row of leadDates) {
+      const bucket = buckets.get(bucketKey(row.createdAt));
+      if (bucket) bucket.leads += 1;
+    }
+    for (const row of conversationDates) {
+      const bucket = buckets.get(bucketKey(row.createdAt));
+      if (bucket) bucket.conversations += 1;
+    }
+
+    return {
+      data: {
+        totals: {
+          leads: leadsByStatus.total,
+          conversations: conversationsByChannel.total,
+          proposals: proposalsByStatus.total,
+          proposalsValue: proposalsByStatus.bars.reduce((acc, b) => acc + (b.amount ?? 0), 0),
+          serviceOrders: serviceOrdersByStatus.total,
+          serviceOrdersValue: serviceOrdersByStatus.bars.reduce(
+            (acc, b) => acc + (b.amount ?? 0),
+            0,
+          ),
+          appointments: appointmentsByStatus.total,
+        },
+        leadsByStatus,
+        leadsBySource: series(
+          enumSeries(
+            Object.values(LeadSource),
+            LEAD_SOURCE_LABELS,
+            leadSource.map((r) => ({ key: r.source, value: r._count._all })),
+          ),
+        ),
+        conversationsByChannel,
+        conversationsByStatus: series(
+          enumSeries(
+            Object.values(ConversationStatus),
+            CONVERSATION_STATUS_LABELS,
+            conversationStatus.map((r) => ({ key: r.status, value: r._count._all })),
+          ),
+        ),
+        proposalsByStatus,
+        serviceOrdersByStatus,
+        serviceOrdersByType: series(
+          enumSeries(
+            Object.values(ServiceOrderType),
+            SERVICE_ORDER_TYPE_LABELS,
+            orderType.map((r) => ({ key: r.type, value: r._count._all })),
+          ),
+        ),
+        appointmentsByStatus,
+        appointmentsByTechnician: bars(
+          topWithOthers(
+            appointmentTech.map((r) => ({
+              key: r.assignedToId ?? 'unassigned',
+              label:
+                r.assignedToId == null
+                  ? 'Sem técnico'
+                  : (techName.get(r.assignedToId) ?? 'Técnico'),
+              value: r._count._all,
+            })),
+          ),
+        ),
+        trend: { granularity, bars: [...buckets.values()] },
+      },
+      meta: { from: period.from.toISOString(), to: period.to.toISOString() },
+    };
+  }
+
   async exportCsv(
     tenantId: string,
     kind: string,
@@ -380,6 +680,48 @@ export class ReportsService {
             ],
           ],
         );
+      }
+      case 'overview': {
+        const report = await this.overview(tenantId, query);
+        const rows: Array<Array<string | number>> = [];
+        const pushSeries = (section: string, items: ChartItem[]) => {
+          for (const item of items) {
+            rows.push([
+              section,
+              item.key,
+              item.label,
+              item.value,
+              item.percent,
+              item.amount ?? '',
+              report.meta.from,
+              report.meta.to,
+            ]);
+          }
+        };
+        const d = report.data;
+        pushSeries('leadsByStatus', d.leadsByStatus.slices);
+        pushSeries('leadsBySource', d.leadsBySource.slices);
+        pushSeries('conversationsByChannel', d.conversationsByChannel.slices);
+        pushSeries('conversationsByStatus', d.conversationsByStatus.slices);
+        pushSeries('proposalsByStatus', d.proposalsByStatus.bars);
+        pushSeries('serviceOrdersByStatus', d.serviceOrdersByStatus.bars);
+        pushSeries('serviceOrdersByType', d.serviceOrdersByType.slices);
+        pushSeries('appointmentsByStatus', d.appointmentsByStatus.bars);
+        pushSeries('appointmentsByTechnician', d.appointmentsByTechnician.bars);
+        for (const bar of d.trend.bars) {
+          rows.push(['trendLeads', bar.key, bar.label, bar.leads, '', '', report.meta.from, report.meta.to]);
+          rows.push([
+            'trendConversations',
+            bar.key,
+            bar.label,
+            bar.conversations,
+            '',
+            '',
+            report.meta.from,
+            report.meta.to,
+          ]);
+        }
+        return toCsv(['section', 'key', 'label', 'value', 'percent', 'amount', 'from', 'to'], rows);
       }
       default: {
         const _exhaustive: never = kind as never;

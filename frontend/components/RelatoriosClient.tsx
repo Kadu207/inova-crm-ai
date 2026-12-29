@@ -5,8 +5,35 @@ import { ErrorState } from '@/components/ErrorState';
 import { LoadingState } from '@/components/LoadingState';
 import { PageHeader } from '@/components/PageHeader';
 import { apiDownloadText, apiFetch } from '@/lib/api';
+import { BarChart, PieChart, TrendChart, type TrendBar } from '@/components/Charts';
+import type { ChartItem } from '@/lib/dashboard-charts';
 
 type PeriodQuery = { from: string; to: string };
+
+type OverviewReport = {
+  data: {
+    totals: {
+      leads: number;
+      conversations: number;
+      proposals: number;
+      proposalsValue: number;
+      serviceOrders: number;
+      serviceOrdersValue: number;
+      appointments: number;
+    };
+    leadsByStatus: { total: number; slices: ChartItem[] };
+    leadsBySource: { total: number; slices: ChartItem[] };
+    conversationsByChannel: { total: number; slices: ChartItem[] };
+    conversationsByStatus: { total: number; slices: ChartItem[] };
+    proposalsByStatus: { total: number; bars: ChartItem[] };
+    serviceOrdersByStatus: { total: number; bars: ChartItem[] };
+    serviceOrdersByType: { total: number; slices: ChartItem[] };
+    appointmentsByStatus: { total: number; bars: ChartItem[] };
+    appointmentsByTechnician: { total: number; bars: ChartItem[] };
+    trend: { granularity: 'day' | 'month'; bars: TrendBar[] };
+  };
+  meta: { from: string; to: string };
+};
 
 type PipelineReport = {
   data: Array<{
@@ -85,6 +112,7 @@ export function RelatoriosClient() {
   const [conversion, setConversion] = useState<LeadConversionReport | null>(null);
   const [revenue, setRevenue] = useState<RevenueReport | null>(null);
   const [sla, setSla] = useState<SlaReport | null>(null);
+  const [overview, setOverview] = useState<OverviewReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState<string | null>(null);
@@ -94,24 +122,27 @@ export function RelatoriosClient() {
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
-    const [p, c, r, s] = await Promise.all([
+    const [p, c, r, s, o] = await Promise.all([
       apiFetch<PipelineReport>(`/reports/pipeline?${qs}`),
       apiFetch<LeadConversionReport>(`/reports/lead-conversion?${qs}`),
       apiFetch<RevenueReport>(`/reports/revenue?${qs}`),
       apiFetch<SlaReport>(`/reports/sla?${qs}`),
+      apiFetch<OverviewReport>(`/reports/overview?${qs}`),
     ]);
-    if (!p.ok || !c.ok || !r.ok || !s.ok) {
+    if (!p.ok || !c.ok || !r.ok || !s.ok || !o.ok) {
       const msg =
         (!p.ok && p.error.message) ||
         (!c.ok && c.error.message) ||
         (!r.ok && r.error.message) ||
         (!s.ok && s.error.message) ||
+        (!o.ok && o.error.message) ||
         'Falha ao carregar relatórios';
       setError(msg);
       setPipeline(null);
       setConversion(null);
       setRevenue(null);
       setSla(null);
+      setOverview(null);
       setLoading(false);
       return;
     }
@@ -119,6 +150,7 @@ export function RelatoriosClient() {
     setConversion(c.data);
     setRevenue(r.data);
     setSla(s.data);
+    setOverview(o.data);
     setLoading(false);
   }, [qs]);
 
@@ -142,7 +174,7 @@ export function RelatoriosClient() {
       <PageHeader
         eyebrow="Insights"
         title="Relatórios"
-        description="Métricas comerciais do tenant — pipeline, conversão, receita e SLA."
+        description="Relatórios completos do período — gráficos pizza e barras, pipeline, conversão, receita, SLA, propostas, OS e atendimentos."
       />
 
       <div className="mb-6 flex flex-wrap items-end gap-3">
@@ -182,11 +214,101 @@ export function RelatoriosClient() {
         >
           Atualizar
         </button>
+        <button
+          type="button"
+          className="btn-ghost"
+          onClick={() => void exportKind('overview')}
+          disabled={loading || exporting === 'overview'}
+        >
+          CSV completo
+        </button>
       </div>
 
       {loading ? <LoadingState label="Carregando relatórios…" /> : null}
       {error ? (
         <ErrorState title="Erro nos relatórios" message={error} onRetry={() => void load()} />
+      ) : null}
+
+      {!loading && !error && overview ? (
+        <>
+          <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            {[
+              ['Leads no período', String(overview.data.totals.leads)],
+              ['Conversas no período', String(overview.data.totals.conversations)],
+              [
+                'Propostas no período',
+                `${overview.data.totals.proposals} · ${formatMoney(overview.data.totals.proposalsValue)}`,
+              ],
+              [
+                'OS no período',
+                `${overview.data.totals.serviceOrders} · ${formatMoney(overview.data.totals.serviceOrdersValue)}`,
+              ],
+              ['Atendimentos no período', String(overview.data.totals.appointments)],
+            ].map(([label, value]) => (
+              <div key={label} className="card-panel">
+                <p className="text-sm text-mist">{label}</p>
+                <p className="mt-1 text-xl text-bone">{value}</p>
+              </div>
+            ))}
+          </div>
+          <div className="mb-4 grid gap-4 md:grid-cols-2">
+            <TrendChart
+              title={
+                overview.data.trend.granularity === 'day'
+                  ? 'Tendência diária — leads × conversas'
+                  : 'Tendência mensal — leads × conversas'
+              }
+              bars={overview.data.trend.bars}
+            />
+            <PieChart
+              title="Leads por status"
+              items={overview.data.leadsByStatus.slices}
+              total={overview.data.leadsByStatus.total}
+            />
+            <PieChart
+              title="Leads por origem"
+              items={overview.data.leadsBySource.slices}
+              total={overview.data.leadsBySource.total}
+            />
+            <PieChart
+              title="Conversas por canal"
+              items={overview.data.conversationsByChannel.slices}
+              total={overview.data.conversationsByChannel.total}
+            />
+            <PieChart
+              title="Conversas por status"
+              items={overview.data.conversationsByStatus.slices}
+              total={overview.data.conversationsByStatus.total}
+            />
+            <BarChart
+              title="Propostas por status"
+              items={overview.data.proposalsByStatus.bars}
+              total={overview.data.proposalsByStatus.total}
+              formatAmount={formatMoney}
+            />
+            <BarChart
+              title="Ordens de serviço por status"
+              items={overview.data.serviceOrdersByStatus.bars}
+              total={overview.data.serviceOrdersByStatus.total}
+              formatAmount={formatMoney}
+            />
+            <PieChart
+              title="Ordens de serviço por tipo"
+              items={overview.data.serviceOrdersByType.slices}
+              total={overview.data.serviceOrdersByType.total}
+            />
+            <BarChart
+              title="Atendimentos por status"
+              items={overview.data.appointmentsByStatus.bars}
+              total={overview.data.appointmentsByStatus.total}
+            />
+            <BarChart
+              title="Atendimentos por técnico"
+              items={overview.data.appointmentsByTechnician.bars}
+              total={overview.data.appointmentsByTechnician.total}
+            />
+          </div>
+        </>
       ) : null}
 
       {!loading && !error ? (
@@ -220,6 +342,23 @@ export function RelatoriosClient() {
                 ))}
               </ul>
             )}
+            {pipeline?.data.length ? (
+              <div className="mt-4">
+                <BarChart
+                  plain
+                  title="Oportunidades por estágio"
+                  total={pipeline.data.reduce((acc, r) => acc + r.count, 0)}
+                  items={pipeline.data.map((r) => ({
+                    key: r.stageId,
+                    label: r.stageName,
+                    value: r.count,
+                    percent: 0,
+                    amount: r.amountSum,
+                  }))}
+                  formatAmount={formatMoney}
+                />
+              </div>
+            ) : null}
           </div>
 
           <div className="card-panel">
@@ -252,6 +391,29 @@ export function RelatoriosClient() {
                 </div>
               </dl>
             )}
+            {conversion && conversion.data.createdCount > 0 ? (
+              <div className="mt-4">
+                <PieChart
+                  plain
+                  title="Convertidos × não convertidos"
+                  total={conversion.data.createdCount}
+                  items={[
+                    {
+                      key: 'converted',
+                      label: 'Convertidos',
+                      value: conversion.data.convertedCount,
+                      percent: conversion.data.conversionRate * 100,
+                    },
+                    {
+                      key: 'not-converted',
+                      label: 'Não convertidos',
+                      value: conversion.data.createdCount - conversion.data.convertedCount,
+                      percent: (1 - conversion.data.conversionRate) * 100,
+                    },
+                  ]}
+                />
+              </div>
+            ) : null}
           </div>
 
           <div className="card-panel">
@@ -280,6 +442,29 @@ export function RelatoriosClient() {
                 </div>
               </dl>
             )}
+            {revenue && (revenue.data.forecast > 0 || revenue.data.realized > 0) ? (
+              <div className="mt-4">
+                <BarChart
+                  plain
+                  title="Prevista × realizada (R$)"
+                  total={Math.round(revenue.data.forecast + revenue.data.realized)}
+                  items={[
+                    {
+                      key: 'forecast',
+                      label: 'Prevista',
+                      value: Math.round(revenue.data.forecast),
+                      percent: 0,
+                    },
+                    {
+                      key: 'realized',
+                      label: 'Realizada',
+                      value: Math.round(revenue.data.realized),
+                      percent: 0,
+                    },
+                  ]}
+                />
+              </div>
+            ) : null}
           </div>
 
           <div className="card-panel">
@@ -312,6 +497,33 @@ export function RelatoriosClient() {
                     <dd className="text-lg text-bone">{sla.data.opportunitiesSlaBreached}</dd>
                   </div>
                 </dl>
+                <div className="mt-4">
+                  <BarChart
+                    plain
+                    title="Conversas e SLA violado"
+                    total={sla.data.conversationsTotal + sla.data.opportunitiesSlaBreached}
+                    items={[
+                      {
+                        key: 'open',
+                        label: 'Abertas',
+                        value: sla.data.conversationsOpen,
+                        percent: 0,
+                      },
+                      {
+                        key: 'total',
+                        label: 'No período',
+                        value: sla.data.conversationsTotal,
+                        percent: 0,
+                      },
+                      {
+                        key: 'breached',
+                        label: 'SLA violado',
+                        value: sla.data.opportunitiesSlaBreached,
+                        percent: 0,
+                      },
+                    ]}
+                  />
+                </div>
                 {sla.meta.partial ? (
                   <p className="mt-3 text-xs text-mist">
                     Dados parciais: first-response ainda não modelado no CRM.

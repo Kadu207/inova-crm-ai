@@ -4,7 +4,19 @@ import {
   LeadStatus,
   OpportunityStatus,
   Prisma,
+  ServiceOrderStatus,
 } from '../generated/prisma/client';
+import {
+  channelSeries,
+  enumSeries,
+  lastMonthKeys,
+  LEAD_STATUS_LABELS,
+  monthLabel,
+  SERVICE_ORDER_STATUS_LABELS,
+  spMonthKey,
+  type ChartBars,
+  type ChartSeries,
+} from '../common/chart-series';
 import { notDeleted } from '../common/soft-delete';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -23,6 +35,13 @@ export type DashboardActivityItem = {
   label: string;
   href: string;
   occurredAt: string;
+};
+
+export type DashboardCharts = {
+  leadsByStatus: ChartSeries;
+  conversationsByChannel: ChartSeries;
+  leadsByMonth: ChartBars;
+  serviceOrdersByStatus: ChartBars;
 };
 
 @Injectable()
@@ -147,5 +166,78 @@ export class DashboardService {
     return items
       .sort((a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime())
       .slice(0, take);
+  }
+
+  /** Spec 074 — pizza/barras do Dashboard, agregados no backend. */
+  async getCharts(tenantId: string, now = new Date()): Promise<DashboardCharts> {
+    const monthKeys = lastMonthKeys(now, 6);
+    const [firstYear, firstMonth] = monthKeys[0].split('-').map(Number);
+    // Início do mês civil em America/Sao_Paulo (UTC-3, sem horário de verão).
+    const monthsStart = new Date(Date.UTC(firstYear, firstMonth - 1, 1, 3));
+
+    const [leadStatus, channels, leadDates, orderStatus] = await Promise.all([
+      this.prisma.lead.groupBy({
+        by: ['status'],
+        where: { tenantId, ...notDeleted },
+        _count: { _all: true },
+      }),
+      this.prisma.conversation.groupBy({
+        by: ['channel'],
+        where: { tenantId },
+        _count: { _all: true },
+      }),
+      this.prisma.lead.findMany({
+        where: { tenantId, ...notDeleted, createdAt: { gte: monthsStart } },
+        select: { createdAt: true },
+      }),
+      this.prisma.serviceOrder.groupBy({
+        by: ['status'],
+        where: { tenantId },
+        _count: { _all: true },
+      }),
+    ]);
+
+    const leadsSlices = enumSeries(
+      Object.values(LeadStatus),
+      LEAD_STATUS_LABELS,
+      leadStatus.map((r) => ({ key: r.status, value: r._count._all })),
+    );
+    const channelSlices = channelSeries(
+      channels.map((r) => ({ channel: r.channel, value: r._count._all })),
+    );
+    const perMonth = new Map(monthKeys.map((k) => [k, 0]));
+    for (const row of leadDates) {
+      const key = spMonthKey(row.createdAt);
+      if (perMonth.has(key)) perMonth.set(key, (perMonth.get(key) ?? 0) + 1);
+    }
+    const monthBars = monthKeys.map((key) => {
+      const value = perMonth.get(key) ?? 0;
+      return { key, label: monthLabel(key), value, percent: 0 };
+    });
+    const monthTotal = monthBars.reduce((acc, b) => acc + b.value, 0);
+    for (const bar of monthBars) {
+      bar.percent = monthTotal > 0 ? Math.round((bar.value / monthTotal) * 1000) / 10 : 0;
+    }
+    const orderBars = enumSeries(
+      Object.values(ServiceOrderStatus),
+      SERVICE_ORDER_STATUS_LABELS,
+      orderStatus.map((r) => ({ key: r.status, value: r._count._all })),
+    );
+
+    return {
+      leadsByStatus: {
+        total: leadsSlices.reduce((acc, i) => acc + i.value, 0),
+        slices: leadsSlices,
+      },
+      conversationsByChannel: {
+        total: channelSlices.reduce((acc, i) => acc + i.value, 0),
+        slices: channelSlices,
+      },
+      leadsByMonth: { total: monthTotal, bars: monthBars },
+      serviceOrdersByStatus: {
+        total: orderBars.reduce((acc, i) => acc + i.value, 0),
+        bars: orderBars,
+      },
+    };
   }
 }
