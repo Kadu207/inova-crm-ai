@@ -1,7 +1,10 @@
 # Spec 072 — Memória permanente (infinita) do CRM
 
-> Status: **Fatias 1, 2 e 3 entregues** + **Fatia 4 implementada para revisão**
-> (injeção do contexto de memória no fluxo de IA do backend — os agentes recuperam
+> Status: **Fatias 1–4 entregues** + **Fatia 5 implementada para revisão**
+> (backfill de embeddings — reprocessa o acervo antigo sem vetor para a busca
+> semântica também o alcançar; comando admin + cron de auto-recuperação, **no-op
+> honesto** enquanto a porta de embeddings está desligada). A Fatia 4 fez a injeção
+> do contexto de memória no fluxo de IA do backend — os agentes recuperam
 > memória relevante e a anexam à sugestão como contexto para o humano, **sem** poluir
 > o rascunho enviável, degradando honestamente quando não há memória). Detalhe em
 > `tasks-fatia-2.md`, `tasks-fatia-3.md` e `tasks-fatia-4.md`.
@@ -133,12 +136,13 @@ pois o interceptor global só audita escrita.
 
 ## 9. Plano em fatias (pequenas, revisáveis)
 
-| Fatia        | Entrega                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Cria                                                                                                                   |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| **1 (esta)** | Backbone memória IA (CRUD/upsert idempotente + busca FTS + contexto + LGPD forget + auditoria de acesso) + memória do agente de dev + documentação md/docx/pdf                                                                                                                                                                                                                                                                                                                                         | `ai_memory_items`, `ai_memory_access_log`, enums; módulo `ai-memory`; `.specify/memory/project-memory.md`              |
-| **2**        | Ingestão automática: resumo permanente pós-conversa (motor determinístico), varredura/índice do histórico (frente B, retenção travada por teste), fiação do forget no purge LGPD (spec 018) — detalhe em `tasks-fatia-2.md`                                                                                                                                                                                                                                                                            | `ConversationMemoryService`, cron `memory-ingest`, `forgetSubjectsInTx`; **sem tabela nova**                           |
-| 3            | Busca semântica: porta de embeddings (HTTP `ai-services`, **off por default**), reclassificação por cosseno no backend sobre `embedding` (jsonb), degradação honesta para textual — detalhe em `tasks-fatia-3.md`. pgvector/ANN = otimização de escala opcional (apêndice)                                                                                                                                                                                                                             | `EmbeddingProvider` + util de cosseno; **sem migração** no pipeline; endpoint real de embeddings no ambiente do Carlos |
-| **4**        | Injeção de memória no fluxo de IA: `AiAgentsService` recupera top-K de memória (`AiMemoryService.context`, escopos TENANT + CONVERSATION, priorizado pelo contexto do run) e a anexa à sugestão como contexto estruturado para o humano aprovar — **sem** injetar no rascunho enviável (guardas de preço/segredo intactas). Degrada honesto quando não há memória. Detalhe em `tasks-fatia-4.md`. Consumo por um LLM real em `ai-services` via `GET /ai-memory/context` fica documentado como contrato | `AiMemoryModule` injetado em `AiAgentsModule`; sem migração; sem mudança em `ai-services`                              |
+| Fatia        | Entrega                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Cria                                                                                                                            |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| **1 (esta)** | Backbone memória IA (CRUD/upsert idempotente + busca FTS + contexto + LGPD forget + auditoria de acesso) + memória do agente de dev + documentação md/docx/pdf                                                                                                                                                                                                                                                                                                                                                                                          | `ai_memory_items`, `ai_memory_access_log`, enums; módulo `ai-memory`; `.specify/memory/project-memory.md`                       |
+| **2**        | Ingestão automática: resumo permanente pós-conversa (motor determinístico), varredura/índice do histórico (frente B, retenção travada por teste), fiação do forget no purge LGPD (spec 018) — detalhe em `tasks-fatia-2.md`                                                                                                                                                                                                                                                                                                                             | `ConversationMemoryService`, cron `memory-ingest`, `forgetSubjectsInTx`; **sem tabela nova**                                    |
+| 3            | Busca semântica: porta de embeddings (HTTP `ai-services`, **off por default**), reclassificação por cosseno no backend sobre `embedding` (jsonb), degradação honesta para textual — detalhe em `tasks-fatia-3.md`. pgvector/ANN = otimização de escala opcional (apêndice)                                                                                                                                                                                                                                                                              | `EmbeddingProvider` + util de cosseno; **sem migração** no pipeline; endpoint real de embeddings no ambiente do Carlos          |
+| **4**        | Injeção de memória no fluxo de IA: `AiAgentsService` recupera top-K de memória (`AiMemoryService.context`, escopos TENANT + CONVERSATION, priorizado pelo contexto do run) e a anexa à sugestão como contexto estruturado para o humano aprovar — **sem** injetar no rascunho enviável (guardas de preço/segredo intactas). Degrada honesto quando não há memória. Detalhe em `tasks-fatia-4.md`. Consumo por um LLM real em `ai-services` via `GET /ai-memory/context` fica documentado como contrato                                                  | `AiMemoryModule` injetado em `AiAgentsModule`; sem migração; sem mudança em `ai-services`                                       |
+| **5**        | Backfill de embeddings: reprocessa o acervo antigo (memórias criadas com a porta desligada ou com modelo anterior) que sem vetor afunda na busca semântica (similaridade -1). Comando admin `POST /ai-memory/backfill-embeddings` (por tenant, teto `max`, retorna `remaining`) + cron `memory-backfill` de auto-recuperação multi-tenant. **No-op honesto** enquanto a porta está desligada (não toca banco nem `ai-services`); idempotente (só itens sem vetor/modelo atual); vetor gerado fora da tx; escrita sob RLS. Detalhe em `tasks-fatia-5.md` | `backfillEmbeddings`/`backfillAllTenants` em `AiMemoryService`, endpoint admin, cron em `PlatformJobsService`; **sem migração** |
 
 Cada fatia: TDD → EDD → Quality Gate PASS → Delivery. **Sem** merge/deploy/push
 sem aprovação expressa do Carlos.
@@ -245,3 +249,38 @@ Frente A para o motor atual; o hop HTTP é aditivo.
 `AiMemoryService` fake). Não se afirma "a IA raciocina sobre a memória": o motor é
 determinístico; a memória é recuperada e **exibida** ao humano. Recuperação por um LLM
 real é trabalho do ambiente do Carlos quando `ai-services` tiver o modelo.
+
+## 15. Fatia 5 — backfill de embeddings (implementada para revisão)
+
+Tarefas e aceite em `tasks-fatia-5.md`. Fecha a lacuna apontada na revisão da Fatia 3:
+**ligar a porta de embeddings não re-embeda o acervo antigo.** Memórias criadas com a
+porta desligada (o default) ficam sem vetor; na busca semântica elas recebem
+similaridade **-1** e afundam (ainda ordenadas por importância/recência, nunca pior que
+o textual) até o próximo `upsert`. O backfill reprocessa esse acervo. Decisões:
+
+- **Candidatos.** `status <> FORGOTTEN` (ACTIVE/ARCHIVED; **nunca** FORGOTTEN — LGPD, e
+  já sem conteúdo) com `embeddingModel` nulo **ou** diferente do modelo atual (cobre
+  também uma futura troca de modelo). O filtro usa `embeddingModel` (escalar), não o
+  `embedding` (jsonb) — `upsert` grava os dois juntos, então o rótulo do modelo é o sinal
+  fiel de "tem vetor atual".
+- **Idempotente e seguro.** Só toca o que falta; o vetor é gerado **fora** da transação
+  (HTTP) e cada escrita roda sob **RLS (GUC)** — por isso funciona tanto na request
+  (endpoint admin) quanto no cron (sem request). Bounded por `max` (default 200, teto
+  2000); retorna `remaining` para o operador re-executar até zerar.
+- **No-op honesto.** Com a porta desligada (default em produção), `backfillEmbeddings`
+  retorna `{ enabled: false, … }` sem tocar banco nem `ai-services`. O comportamento de
+  produção **não muda** até o Carlos ligar embeddings.
+- **Duas superfícies.** (a) Comando admin `POST /ai-memory/backfill-embeddings`
+  (`@Roles(ADMIN)`, por tenant, body opcional `{ max }`), auditado como acesso
+  `BACKFILL`. (b) Cron `memory-backfill` (`CRON_MEMORY_BACKFILL_EXPR`, default `45 * * * *`)
+  chamando `backfillAllTenants` — auto-recuperação multi-tenant, lock Redis próprio,
+  no-op quando desligado; um tenant problemático não derruba os demais.
+- **Degradação por item.** Se o provedor falhar/der timeout num item, ele conta em
+  `failed` e **permanece sem vetor** (não regride, não trava a varredura); o próximo
+  backfill tenta de novo.
+
+**Honestidade (EDD):** valida-se (provider fake) o no-op desligado, a gravação do vetor
+
+- contagem de `remaining`, o `failed` na indisponibilidade e a varredura multi-tenant;
+  e o cron (lock/skip/no-op). O **endpoint real de embeddings** e a **qualidade semântica**
+  seguem dependendo do modelo em `ai-services`, no ambiente do Carlos/CI.

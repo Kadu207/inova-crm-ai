@@ -177,3 +177,14 @@ export class ForgetAiMemoryDto {
   @IsNotEmpty()
   subjectId!: string;
 }
+
+export class BackfillEmbeddingsDto {
+  @ApiPropertyOptional({
+    description: 'Máximo de memórias a reprocessar nesta execução (1–2000; default 200).',
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(2000)
+  max?: number;
+}

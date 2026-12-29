@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AiMemoryService } from './ai-memory.service';
 import {
+  BackfillEmbeddingsDto,
   ContextAiMemoryQueryDto,
   ForgetAiMemoryDto,
   ListAiMemoryQueryDto,
@@ -71,6 +72,20 @@ export class AiMemoryController {
     @Body() dto: ForgetAiMemoryDto,
   ) {
     return this.service.forgetSubject(tenantId, dto, user.sub);
+  }
+
+  @Post('backfill-embeddings')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({
+    summary:
+      'Reprocessa embeddings do acervo (memórias sem vetor); no-op se a porta estiver desligada. Re-execute até remaining=0.',
+  })
+  backfillEmbeddings(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Body() dto: BackfillEmbeddingsDto,
+  ) {
+    return this.service.backfillEmbeddings(tenantId, { max: dto.max }, user.sub);
   }
 
   @Get(':id')

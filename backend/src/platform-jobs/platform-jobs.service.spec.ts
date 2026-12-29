@@ -4,6 +4,7 @@ import { PlatformJobsService } from './platform-jobs.service';
 import { OpportunitiesService } from '../opportunities/opportunities.service';
 import { CalendarService } from '../calendar/calendar.service';
 import { ConversationMemoryService } from '../ai-memory/conversation-memory.service';
+import { AiMemoryService } from '../ai-memory/ai-memory.service';
 import { LgpdService } from '../lgpd/lgpd.service';
 import { RedisService } from '../redis/redis.service';
 
@@ -14,6 +15,7 @@ describe('PlatformJobsService', () => {
   let redis: { tryAcquireLock: jest.Mock };
   let calendar: { expireStaleBookingRequests: jest.Mock };
   let conversationMemory: { ingestAllTenants: jest.Mock };
+  let aiMemory: { backfillAllTenants: jest.Mock };
 
   async function create(cronEnabled = 'true'): Promise<void> {
     opportunities = {
@@ -40,6 +42,16 @@ describe('PlatformJobsService', () => {
     conversationMemory = {
       ingestAllTenants: jest.fn().mockResolvedValue({ tenants: 1, scanned: 3, ingested: 2 }),
     };
+    aiMemory = {
+      backfillAllTenants: jest.fn().mockResolvedValue({
+        enabled: true,
+        tenants: 1,
+        scanned: 4,
+        embedded: 4,
+        failed: 0,
+        remaining: 0,
+      }),
+    };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -55,6 +67,7 @@ describe('PlatformJobsService', () => {
         { provide: LgpdService, useValue: lgpd },
         { provide: CalendarService, useValue: calendar },
         { provide: ConversationMemoryService, useValue: conversationMemory },
+        { provide: AiMemoryService, useValue: aiMemory },
       ],
     }).compile();
 
@@ -115,5 +128,26 @@ describe('PlatformJobsService', () => {
     await service.runConversationMemoryIngestion();
     expect(redis.tryAcquireLock).not.toHaveBeenCalled();
     expect(conversationMemory.ingestAllTenants).not.toHaveBeenCalled();
+  });
+
+  it('runEmbeddingsBackfill backfills when lock acquired', async () => {
+    await create('true');
+    await service.runEmbeddingsBackfill();
+    expect(redis.tryAcquireLock).toHaveBeenCalledWith('crm:cron:memory-backfill', 50 * 60);
+    expect(aiMemory.backfillAllTenants).toHaveBeenCalled();
+  });
+
+  it('runEmbeddingsBackfill skips when lock not acquired', async () => {
+    await create('true');
+    redis.tryAcquireLock.mockResolvedValue(false);
+    await service.runEmbeddingsBackfill();
+    expect(aiMemory.backfillAllTenants).not.toHaveBeenCalled();
+  });
+
+  it('runEmbeddingsBackfill no-ops when CRON_ENABLED=false', async () => {
+    await create('false');
+    await service.runEmbeddingsBackfill();
+    expect(redis.tryAcquireLock).not.toHaveBeenCalled();
+    expect(aiMemory.backfillAllTenants).not.toHaveBeenCalled();
   });
 });

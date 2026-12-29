@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
@@ -33,7 +34,21 @@ interface SearchFilters {
   q?: string;
 }
 
-type AccessAction = 'READ' | 'SEARCH' | 'CONTEXT' | 'EXPORT' | 'FORGET' | 'REINFORCE';
+/** Spec 072 fatia 5 — resultado do backfill de embeddings (por tenant). */
+export interface BackfillResult {
+  /** false quando a porta de embeddings está desligada (no-op honesto). */
+  enabled: boolean;
+  /** candidatos processados nesta execução (teto `max`). */
+  scanned: number;
+  /** vetores gerados e gravados. */
+  embedded: number;
+  /** itens em que o embedding ficou indisponível (degradou; seguem sem vetor). */
+  failed: number;
+  /** itens ainda sem vetor/modelo atual após esta execução (re-execute até zerar). */
+  remaining: number;
+}
+
+type AccessAction = 'READ' | 'SEARCH' | 'CONTEXT' | 'EXPORT' | 'FORGET' | 'REINFORCE' | 'BACKFILL';
 
 /**
  * Spec 072 fatia 1 — memória permanente da IA. Backend é a fonte da regra:
@@ -42,6 +57,7 @@ type AccessAction = 'READ' | 'SEARCH' | 'CONTEXT' | 'EXPORT' | 'FORGET' | 'REINF
  */
 @Injectable()
 export class AiMemoryService {
+  private readonly logger = new Logger(AiMemoryService.name);
   private readonly embeddings: EmbeddingProvider;
 
   constructor(
@@ -304,7 +320,120 @@ export class AiMemoryService {
     return { scope, subjectId, count: items.length, items };
   }
 
+  /**
+   * Spec 072 fatia 5 — backfill de embeddings. Reprocessa o acervo antigo (memórias
+   * criadas com a porta desligada, ou com um modelo anterior) para que a busca
+   * semântica também as alcance; sem backfill elas afundam (similaridade -1) até o
+   * próximo upsert. No-op honesto quando a porta está desligada. Idempotente: só
+   * toca itens sem vetor/modelo atual (não reescreve os já embeddados). O vetor é
+   * gerado FORA da transação (chamada HTTP) e cada escrita roda sob RLS (GUC), de
+   * modo que funciona tanto na request (endpoint admin) quanto no cron (sem request).
+   */
+  async backfillEmbeddings(
+    tenantId: string,
+    opts: { max?: number } = {},
+    actorId?: string,
+  ): Promise<BackfillResult> {
+    if (!this.embeddings.isEnabled) {
+      return { enabled: false, scanned: 0, embedded: 0, failed: 0, remaining: 0 };
+    }
+    const model = this.embeddings.model;
+    const rawMax = Number(process.env.AI_MEMORY_BACKFILL_MAX);
+    const defMax = Number.isFinite(rawMax) && rawMax > 0 ? rawMax : 200;
+    const max = Math.min(2000, Math.max(1, Math.floor(opts.max ?? defMax)));
+    const where = this.backfillWhere(tenantId, model);
+
+    // Snapshot dos candidatos sob RLS. Itens já embeddados (modelo atual) não entram.
+    const candidates = await this.prisma.withTenant(tenantId, (tx) =>
+      tx.aiMemoryItem.findMany({
+        where,
+        orderBy: { createdAt: 'asc' },
+        take: max,
+        select: { id: true, title: true, content: true },
+      }),
+    );
+
+    let embedded = 0;
+    let failed = 0;
+    for (const item of candidates) {
+      let vector: number[] | null = null;
+      try {
+        vector = await this.embeddings.embed(
+          `${item.title ?? ''}\n${item.content}`.trim(),
+          tenantId,
+        );
+      } catch {
+        // Indisponibilidade do provedor não derruba o backfill: degrada por item.
+        vector = null;
+      }
+      if (!vector) {
+        failed += 1;
+        continue;
+      }
+      const v = vector;
+      await this.prisma.withTenant(tenantId, (tx) =>
+        tx.aiMemoryItem.updateMany({
+          where: { id: item.id, tenantId },
+          data: {
+            embedding: v as unknown as Prisma.InputJsonValue,
+            embeddingModel: model ?? undefined,
+          },
+        }),
+      );
+      embedded += 1;
+    }
+
+    const remaining = await this.prisma.withTenant(tenantId, (tx) =>
+      tx.aiMemoryItem.count({ where }),
+    );
+    await this.logAccess(tenantId, actorId, 'BACKFILL', { resultCount: embedded });
+    return { enabled: true, scanned: candidates.length, embedded, failed, remaining };
+  }
+
+  /** Backfill multi-tenant (usado pelo cron de auto-recuperação). No-op se desligado. */
+  async backfillAllTenants(
+    opts: { max?: number } = {},
+  ): Promise<BackfillResult & { tenants: number }> {
+    if (!this.embeddings.isEnabled) {
+      return { enabled: false, tenants: 0, scanned: 0, embedded: 0, failed: 0, remaining: 0 };
+    }
+    const tenants = await this.prisma.tenant.findMany({ select: { id: true } });
+    let scanned = 0;
+    let embedded = 0;
+    let failed = 0;
+    let remaining = 0;
+    for (const t of tenants) {
+      try {
+        const r = await this.backfillEmbeddings(t.id, opts, 'system:embeddings-backfill');
+        scanned += r.scanned;
+        embedded += r.embedded;
+        failed += r.failed;
+        remaining += r.remaining;
+      } catch (err) {
+        // Um tenant problemático não derruba a varredura dos demais.
+        this.logger.warn(
+          `Backfill de embeddings falhou no tenant ${t.id}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+    }
+    return { enabled: true, tenants: tenants.length, scanned, embedded, failed, remaining };
+  }
+
   // ─── internos ───────────────────────────────────────────────────────────────
+
+  /** Candidatos ao backfill: ACTIVE/ARCHIVED (nunca FORGOTTEN) sem vetor ou com modelo anterior. */
+  private backfillWhere(tenantId: string, model: string | null): Prisma.AiMemoryItemWhereInput {
+    const staleOrMissing: Prisma.AiMemoryItemWhereInput = model
+      ? { OR: [{ embeddingModel: null }, { embeddingModel: { not: model } }] }
+      : { embeddingModel: null };
+    return {
+      tenantId,
+      status: { not: MemoryStatus.FORGOTTEN },
+      ...staleOrMissing,
+    };
+  }
 
   private async getOrThrow(tenantId: string, id: string): Promise<AiMemoryItem> {
     const item = await this.prisma.aiMemoryItem.findFirst({ where: { id, tenantId } });

@@ -79,7 +79,18 @@ ROW LEVEL SECURITY`, policy `tenant_isolation` (USING+WITH CHECK em
   vazio → run igual); idempotência intacta (memória fora do fingerprint, replay
   reconstrói de `metadata.memoryContext`). `AiAgentsModule` importa `AiMemoryModule`. Sem
   migração, sem mudança em `ai-services` (motor é determinístico; LLM real = ambiente do
-  Carlos, consumindo `GET /ai-memory/context`). **Spec 072 completa (fatias 1–4).**
+  Carlos, consumindo `GET /ai-memory/context`). **Fatia 5 (2026-12-29):** backfill de
+  embeddings — reprocessa o acervo antigo (criado com a porta desligada ou com modelo
+  anterior) que sem vetor afunda na busca semântica (sim -1). `AiMemoryService
+.backfillEmbeddings(tenantId,{max},actor)` e `.backfillAllTenants({max})`: candidatos
+  por `status<>FORGOTTEN` + `embeddingModel` nulo/≠ modelo atual (filtra pelo escalar,
+  não pelo jsonb); vetor gerado FORA da tx, cada escrita sob RLS (`withTenant`) p/ rodar
+  também no cron; bounded por `max` (`AI_MEMORY_BACKFILL_MAX`, default 200, teto 2000),
+  retorna `remaining`; no-op honesto `{enabled:false}` com a porta desligada; degrada por
+  item (`failed`, segue sem vetor). Superfícies: `POST /ai-memory/backfill-embeddings`
+  (`@Roles(ADMIN)`, auditado `BACKFILL`) + cron `crm:cron:memory-backfill`
+  (`CRON_MEMORY_BACKFILL_EXPR`, default `45 * * * *`, no-op quando desligado). Nunca
+  reembeda FORGOTTEN (LGPD). Sem migração. **Spec 072 completa (fatias 1–5).**
 
 ## Como atualizar
 

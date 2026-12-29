@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import { CalendarService } from '../calendar/calendar.service';
 import { ConversationMemoryService } from '../ai-memory/conversation-memory.service';
+import { AiMemoryService } from '../ai-memory/ai-memory.service';
 import { LgpdService } from '../lgpd/lgpd.service';
 import { OpportunitiesService } from '../opportunities/opportunities.service';
 import { RedisService } from '../redis/redis.service';
@@ -11,6 +12,7 @@ const LOCK_SLA = 'crm:cron:sla';
 const LOCK_LGPD = 'crm:cron:lgpd';
 const LOCK_AGENDA_RETENTION = 'crm:cron:agenda-retention';
 const LOCK_MEMORY_INGEST = 'crm:cron:memory-ingest';
+const LOCK_MEMORY_BACKFILL = 'crm:cron:memory-backfill';
 /** Slightly under 1h so next hourly tick can acquire. */
 const LOCK_SLA_TTL_SEC = 50 * 60;
 /** Slightly under 24h so next daily tick can acquire. */
@@ -19,6 +21,8 @@ const LOCK_LGPD_TTL_SEC = 23 * 60 * 60;
 const LOCK_AGENDA_RETENTION_TTL_SEC = 10 * 60;
 /** Slightly under the hourly tick so the next run can acquire. */
 const LOCK_MEMORY_INGEST_TTL_SEC = 50 * 60;
+/** Slightly under the hourly tick so the next run can acquire. */
+const LOCK_MEMORY_BACKFILL_TTL_SEC = 50 * 60;
 
 @Injectable()
 export class PlatformJobsService {
@@ -32,6 +36,7 @@ export class PlatformJobsService {
     private readonly lgpd: LgpdService,
     private readonly calendar: CalendarService,
     private readonly conversationMemory: ConversationMemoryService,
+    private readonly aiMemory: AiMemoryService,
   ) {
     const raw = this.config.get<string>('CRON_ENABLED', 'true');
     this.cronEnabled = raw !== 'false' && raw !== '0';
@@ -130,6 +135,39 @@ export class PlatformJobsService {
       }
     } catch (err) {
       this.logger.error('Memory ingest cron failed', err instanceof Error ? err.stack : err);
+    }
+  }
+
+  /**
+   * Spec 072 fatia 5 — auto-recuperação do backfill de embeddings: reprocessa, em
+   * lotes limitados, as memórias antigas sem vetor (criadas com a porta desligada
+   * ou com modelo anterior), para que a busca semântica também as alcance. É um
+   * no-op honesto enquanto a porta de embeddings está desligada (default em prod):
+   * não toca banco nem `ai-services`. Idempotente e auto-limitante — ao zerar o
+   * acervo pendente, os ticks seguintes ficam baratos.
+   */
+  @Cron(process.env.CRON_MEMORY_BACKFILL_EXPR || '45 * * * *')
+  async runEmbeddingsBackfill(): Promise<void> {
+    if (!this.cronEnabled) {
+      return;
+    }
+    const acquired = await this.redis.tryAcquireLock(
+      LOCK_MEMORY_BACKFILL,
+      LOCK_MEMORY_BACKFILL_TTL_SEC,
+    );
+    if (!acquired) {
+      this.logger.debug('Embeddings backfill cron skipped — lock held by another instance');
+      return;
+    }
+    try {
+      const result = await this.aiMemory.backfillAllTenants();
+      if (result.enabled && (result.embedded > 0 || result.failed > 0)) {
+        this.logger.log(
+          `Embeddings backfill cron finished: tenants=${result.tenants} embedded=${result.embedded} failed=${result.failed} remaining=${result.remaining}`,
+        );
+      }
+    } catch (err) {
+      this.logger.error('Embeddings backfill cron failed', err instanceof Error ? err.stack : err);
     }
   }
 }

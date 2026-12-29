@@ -9,24 +9,28 @@ interface Delegate {
   create: jest.Mock;
   update: jest.Mock;
   updateMany: jest.Mock;
+  count: jest.Mock;
 }
 
-function makePrisma(over: Partial<Delegate> = {}) {
+function makePrisma(over: Partial<Delegate> & { tenantFindMany?: jest.Mock } = {}) {
   const aiMemoryItem: Delegate = {
     findFirst: over.findFirst ?? jest.fn(),
     findMany: over.findMany ?? jest.fn().mockResolvedValue([]),
     create: over.create ?? jest.fn().mockResolvedValue({ id: 'm1' }),
     update: over.update ?? jest.fn().mockResolvedValue({ id: 'm1' }),
     updateMany: over.updateMany ?? jest.fn().mockResolvedValue({ count: 0 }),
+    count: over.count ?? jest.fn().mockResolvedValue(0),
   };
   const aiMemoryAccessLog = { create: jest.fn().mockResolvedValue({}) };
+  const tenant = { findMany: over.tenantFindMany ?? jest.fn().mockResolvedValue([]) };
   const tx = { aiMemoryItem, $queryRaw: jest.fn().mockResolvedValue([]) };
   const prisma = {
     aiMemoryItem,
     aiMemoryAccessLog,
+    tenant,
     withTenant: jest.fn((_t: string, fn: (tx: unknown) => unknown) => fn(tx)),
   };
-  return { prisma: prisma as unknown as PrismaService, aiMemoryItem, aiMemoryAccessLog };
+  return { prisma: prisma as unknown as PrismaService, aiMemoryItem, aiMemoryAccessLog, tenant };
 }
 
 describe('AiMemoryService', () => {
@@ -270,6 +274,110 @@ describe('AiMemoryService', () => {
       // FTS roda sob withTenant; pool semântico não é usado.
       expect(prisma.withTenant).toHaveBeenCalled();
       expect(res).toEqual([]);
+    });
+  });
+
+  describe('backfill de embeddings (spec 072 fatia 5 — reprocessa o acervo antigo)', () => {
+    function fakeProvider(
+      over: Partial<{ isEnabled: boolean; model: string | null; embed: jest.Mock }> = {},
+    ) {
+      return {
+        isEnabled: over.isEnabled ?? true,
+        model: over.model ?? 'fake-model',
+        embed: over.embed ?? jest.fn().mockResolvedValue([0.1, 0.2]),
+      };
+    }
+
+    it('porta desligada (default): no-op honesto, sem tocar o banco', async () => {
+      const { prisma, aiMemoryItem } = makePrisma();
+      const service = new AiMemoryService(prisma); // DisabledEmbeddingProvider
+      const res = await service.backfillEmbeddings(tenantId, {}, 'admin1');
+      expect(res).toEqual({ enabled: false, scanned: 0, embedded: 0, failed: 0, remaining: 0 });
+      expect(aiMemoryItem.findMany).not.toHaveBeenCalled();
+      expect(aiMemoryItem.updateMany).not.toHaveBeenCalled();
+      expect(aiMemoryItem.count).not.toHaveBeenCalled();
+    });
+
+    it('porta ativa: gera e grava o vetor dos itens sem embedding e conta o restante', async () => {
+      const candidates = [
+        { id: 'a', title: 'T', content: 'c1' },
+        { id: 'b', title: null, content: 'c2' },
+      ];
+      const findMany = jest.fn().mockResolvedValue(candidates);
+      const count = jest.fn().mockResolvedValue(0);
+      const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+      const { prisma, aiMemoryItem, aiMemoryAccessLog } = makePrisma({
+        findMany,
+        count,
+        updateMany,
+      });
+      const provider = fakeProvider();
+      const service = new AiMemoryService(prisma, provider as never);
+      const res = await service.backfillEmbeddings(tenantId, {}, 'admin1');
+      expect(provider.embed).toHaveBeenCalledTimes(2);
+      // texto montado como no upsert: `${title}\n${content}`.trim()
+      expect(provider.embed).toHaveBeenNthCalledWith(1, 'T\nc1', tenantId);
+      expect(provider.embed).toHaveBeenNthCalledWith(2, 'c2', tenantId);
+      expect(updateMany).toHaveBeenCalledTimes(2);
+      const data0 = updateMany.mock.calls[0][0].data;
+      expect(data0.embedding).toEqual([0.1, 0.2]);
+      expect(data0.embeddingModel).toBe('fake-model');
+      // leitura/escrita/contagem sob RLS (GUC) — essencial para o contexto do cron.
+      expect(prisma.withTenant).toHaveBeenCalled();
+      expect(aiMemoryItem.count).toHaveBeenCalled();
+      expect(res).toEqual({ enabled: true, scanned: 2, embedded: 2, failed: 0, remaining: 0 });
+      expect(aiMemoryAccessLog.create).toHaveBeenCalled();
+      expect(aiMemoryAccessLog.create.mock.calls[0][0].data.action).toBe('BACKFILL');
+    });
+
+    it('embedding indisponível em um item: conta em failed e não grava', async () => {
+      const candidates = [{ id: 'a', title: null, content: 'c1' }];
+      const findMany = jest.fn().mockResolvedValue(candidates);
+      const count = jest.fn().mockResolvedValue(1);
+      const updateMany = jest.fn();
+      const { prisma } = makePrisma({ findMany, count, updateMany });
+      const provider = fakeProvider({ embed: jest.fn().mockResolvedValue(null) });
+      const service = new AiMemoryService(prisma, provider as never);
+      const res = await service.backfillEmbeddings(tenantId, {}, 'admin1');
+      expect(updateMany).not.toHaveBeenCalled();
+      expect(res).toEqual({ enabled: true, scanned: 1, embedded: 0, failed: 1, remaining: 1 });
+    });
+
+    it('respeita o teto `max` por execução', async () => {
+      const findMany = jest.fn().mockResolvedValue([]);
+      const { prisma } = makePrisma({ findMany });
+      const provider = fakeProvider();
+      const service = new AiMemoryService(prisma, provider as never);
+      await service.backfillEmbeddings(tenantId, { max: 7 }, 'admin1');
+      expect(findMany.mock.calls[0][0].take).toBe(7);
+    });
+
+    it('backfillAllTenants: desligado → no-op (enabled:false, tenants:0)', async () => {
+      const { prisma, tenant } = makePrisma();
+      const service = new AiMemoryService(prisma);
+      const res = await service.backfillAllTenants({});
+      expect(res).toEqual({
+        enabled: false,
+        tenants: 0,
+        scanned: 0,
+        embedded: 0,
+        failed: 0,
+        remaining: 0,
+      });
+      expect(tenant.findMany).not.toHaveBeenCalled();
+    });
+
+    it('backfillAllTenants: ligado → itera tenants e agrega', async () => {
+      const { prisma } = makePrisma({
+        findMany: jest.fn().mockResolvedValue([]),
+        count: jest.fn().mockResolvedValue(0),
+        tenantFindMany: jest.fn().mockResolvedValue([{ id: 't1' }, { id: 't2' }]),
+      });
+      const provider = fakeProvider();
+      const service = new AiMemoryService(prisma, provider as never);
+      const res = await service.backfillAllTenants({});
+      expect(res.enabled).toBe(true);
+      expect(res.tenants).toBe(2);
     });
   });
 });

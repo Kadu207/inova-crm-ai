@@ -1,7 +1,7 @@
 # Memória Permanente — Inova CRM AI (Spec 072)
 
-**Versão do documento:** 1.3 · **Data:** 2026-12-29 · **Autor:** Agente de desenvolvimento (Inova TI)
-**Escopo:** Fatias 1, 2, 3 e 4 entregues (backbone + ingestão/retenção/esquecimento + busca semântica off por default + injeção de contexto no fluxo de IA).
+**Versão do documento:** 1.4 · **Data:** 2026-12-29 · **Autor:** Agente de desenvolvimento (Inova TI)
+**Escopo:** Fatias 1–5 entregues (backbone + ingestão/retenção/esquecimento + busca semântica off por default + injeção de contexto no fluxo de IA + backfill de embeddings do acervo antigo).
 
 > Documento de entrega. Descreve o que é "memória permanente" neste CRM, como foi
 > implementada a primeira fatia, e como implementá-la/estendê-la em outro projeto
@@ -537,6 +537,69 @@ do ambiente do Carlos quando `ai-services` tiver o modelo.
 - [ ] Consumo por LLM real em `ai-services` (contrato já disponível).
 - [ ] Decisão de push/PR/deploy (fora do escopo: commit na branch, sem push).
 
+## 15. Fatia 5 em detalhe — backfill de embeddings
+
+### 15.1 O problema que resolve
+
+A revisão da Fatia 3 apontou: **ligar a porta de embeddings não re-embeda o acervo
+antigo.** Memórias criadas com a porta desligada (o default) ficam sem vetor; na busca
+semântica elas recebem similaridade **-1** e afundam (ainda ordenadas por
+importância/recência — nunca pior que o textual) até o próximo `upsert` reescrevê-las.
+O backfill reprocessa esse acervo para que a semântica também o alcance.
+
+### 15.2 Como funciona
+
+- **Candidatos.** `status <> FORGOTTEN` (ACTIVE/ARCHIVED; **nunca** FORGOTTEN — LGPD, e
+  já sem conteúdo) com `embeddingModel` nulo **ou** diferente do modelo atual (cobre uma
+  futura troca de modelo). O filtro usa o escalar `embeddingModel`, não o jsonb
+  `embedding` — como o `upsert` grava os dois juntos, o rótulo do modelo é o sinal fiel
+  de "tem vetor atual".
+- **Idempotente, sob RLS, fora da tx.** Só toca o que falta. O vetor é gerado **fora** da
+  transação (chamada HTTP) e cada gravação roda sob **RLS (GUC)** via `withTenant` — por
+  isso funciona tanto na request (endpoint admin) quanto no cron (sem request). Bounded
+  por `max` (default 200, teto 2000); devolve `remaining` para o operador re-executar até
+  zerar.
+- **No-op honesto.** Com a porta desligada (default em produção), retorna
+  `{ enabled: false, … }` sem tocar banco nem `ai-services`. O comportamento de produção
+  **não muda** até o Carlos ligar embeddings (`AI_EMBEDDINGS_URL`).
+- **Degradação por item.** Se o provedor falhar/der timeout num item, ele conta em
+  `failed` e **permanece sem vetor** (não regride, não trava a varredura); o próximo
+  backfill tenta de novo.
+
+**Duas superfícies:**
+
+1. **Comando admin** — `POST /ai-memory/backfill-embeddings` (`@Roles(ADMIN)`, por
+   tenant, body opcional `{ "max": 200 }`). Resposta:
+   `{ enabled, scanned, embedded, failed, remaining }`. Auditado como acesso `BACKFILL`.
+   Re-execute enquanto `remaining > 0`.
+2. **Cron de auto-recuperação** — `memory-backfill` chama `backfillAllTenants` em lotes
+   limitados por tenant; lock Redis próprio, gate `CRON_ENABLED`, no-op quando a porta
+   está desligada. Ao zerar o acervo pendente, os ticks seguintes ficam baratos.
+
+### 15.3 Configuração
+
+| Variável de ambiente        | Default      | Função                                                  |
+| --------------------------- | ------------ | ------------------------------------------------------- |
+| `AI_MEMORY_BACKFILL_MAX`    | `200`        | teto de itens reprocessados por execução (1–2000)       |
+| `CRON_MEMORY_BACKFILL_EXPR` | `45 * * * *` | expressão cron da auto-recuperação (horária, no-op off) |
+
+### 15.4 Honestidade (EDD)
+
+Valida-se (provider fake) o **no-op desligado**, a **gravação do vetor + contagem de
+`remaining`**, o **`failed`** na indisponibilidade e a **varredura multi-tenant**; e o
+cron (lock/skip/no-op). O **endpoint real de embeddings** e a **qualidade semântica**
+seguem dependendo do modelo em `ai-services`, no ambiente do Carlos/CI.
+
+### 15.5 Checklist da Fatia 5
+
+- [x] `backfillEmbeddings`/`backfillAllTenants` no `AiMemoryService` (RLS, fora da tx).
+- [x] Endpoint admin `POST /ai-memory/backfill-embeddings` + `BackfillEmbeddingsDto`.
+- [x] Cron `memory-backfill` no `PlatformJobsService` (lock próprio, no-op off).
+- [x] Acesso `BACKFILL` auditado; candidatos nunca incluem FORGOTTEN (LGPD).
+- [x] `tsc`, `eslint`, `prettier`, `jest` dos módulos verdes.
+- [ ] Ligar a porta real de embeddings e rodar o backfill no ambiente do Carlos/CI.
+- [ ] Decisão de push/PR/deploy (fora do escopo: commit na branch, sem push).
+
 ---
 
-_Fim do documento — Inova CRM AI · Spec 072 · Fatias 1–4._
+_Fim do documento — Inova CRM AI · Spec 072 · Fatias 1–5._
