@@ -28,6 +28,139 @@ export type ClientAddress = {
 
 export type ClientAddressDraft = Record<keyof ClientAddress, string>;
 
+/** Snapshot dos dados do cliente (spec 072) — regra e validação no backend. */
+export type ClientData = {
+  clientType: 'PF' | 'PJ' | null;
+  clientName: string | null;
+  clientDocument: string | null;
+  clientContactName: string | null;
+  clientPhone: string | null;
+  clientWhatsapp: string | null;
+  clientEmail: string | null;
+};
+
+export type ClientDataDraft = {
+  clientType: string;
+  clientName: string;
+  clientDocument: string;
+  clientContactName: string;
+  clientPhone: string;
+  clientWhatsapp: string;
+  clientEmail: string;
+};
+
+export function emptyClientData(): ClientDataDraft {
+  return {
+    clientType: '',
+    clientName: '',
+    clientDocument: '',
+    clientContactName: '',
+    clientPhone: '',
+    clientWhatsapp: '',
+    clientEmail: '',
+  };
+}
+
+export function clientDataDraft(doc: Partial<ClientData>): ClientDataDraft {
+  return {
+    clientType: doc.clientType ?? '',
+    clientName: doc.clientName ?? '',
+    clientDocument: doc.clientDocument ?? '',
+    clientContactName: doc.clientContactName ?? '',
+    clientPhone: doc.clientPhone ?? '',
+    clientWhatsapp: doc.clientWhatsapp ?? '',
+    clientEmail: doc.clientEmail ?? '',
+  };
+}
+
+/** Payload do bloco do cliente: vazio vira null (limpa no backend). */
+export function clientDataPayload(data: ClientDataDraft): Record<string, string | null> {
+  const clean = (value: string) => value.trim() || null;
+  return {
+    clientType: clean(data.clientType),
+    clientName: clean(data.clientName),
+    clientDocument: clean(data.clientDocument),
+    clientContactName: clean(data.clientContactName),
+    clientPhone: clean(data.clientPhone),
+    clientWhatsapp: clean(data.clientWhatsapp),
+    clientEmail: clean(data.clientEmail),
+  };
+}
+
+export type PaymentSimulation = {
+  method: string;
+  installments: number;
+  feePercent?: string | null;
+  feeBearer?: string | null;
+  baseTotal?: string;
+  feeValue?: string;
+  customerTotal: string;
+  installmentValue: string;
+  lastInstallmentValue: string;
+  companyNet?: string;
+};
+
+export type PaymentDraft = {
+  paymentMethod: string;
+  paymentInstallments: string;
+  paymentCardFeePercent: string;
+  paymentFeeBearer: string;
+};
+
+export function emptyPayment(): PaymentDraft {
+  return {
+    paymentMethod: '',
+    paymentInstallments: '1',
+    paymentCardFeePercent: '',
+    paymentFeeBearer: 'COMPANY',
+  };
+}
+
+export function paymentDraft(doc: {
+  paymentMethod?: string | null;
+  paymentInstallments?: number | null;
+  paymentCardFeePercent?: string | number | null;
+  paymentFeeBearer?: string | null;
+}): PaymentDraft {
+  return {
+    paymentMethod: doc.paymentMethod ?? '',
+    paymentInstallments: String(doc.paymentInstallments ?? 1),
+    paymentCardFeePercent:
+      doc.paymentCardFeePercent === null || doc.paymentCardFeePercent === undefined
+        ? ''
+        : String(doc.paymentCardFeePercent).replace('.', ','),
+    paymentFeeBearer: doc.paymentFeeBearer ?? 'COMPANY',
+  };
+}
+
+/**
+ * Payload de pagamento. Taxa vazia vai null (backend exige no portão para
+ * cartão; nunca presumida aqui). Quem pode alterar a taxa é o backend.
+ */
+export function paymentPayload(
+  payment: PaymentDraft,
+  canEditFee = true,
+): Record<string, unknown> {
+  const method = payment.paymentMethod || null;
+  const isCard = method === 'CREDIT_CARD' || method === 'DEBIT_CARD';
+  const fee = payment.paymentCardFeePercent.trim().replace(',', '.');
+  const base = {
+    paymentMethod: method,
+    paymentInstallments:
+      method === 'CREDIT_CARD' || method === 'BOLETO'
+        ? Number(payment.paymentInstallments) || 1
+        : 1,
+  };
+  // Sem permissão de taxa, omite os campos: o backend mantém o gravado e
+  // não interpreta o padrão da tela como alteração do comercial.
+  if (!canEditFee) return base;
+  return {
+    ...base,
+    paymentCardFeePercent: isCard && fee ? Number(fee) : null,
+    paymentFeeBearer: isCard ? payment.paymentFeeBearer || 'COMPANY' : null,
+  };
+}
+
 export type CepLookupResult = {
   postalCode: string;
   street: string | null;
@@ -100,49 +233,56 @@ export function formatClientAddress(address: Partial<ClientAddress>): string | n
   return parts.length ? parts.join(' — ') : null;
 }
 
-export type Proposal = ClientAddress & {
-  id: string;
-  number: string | null;
-  title: string;
-  status: string;
-  leadId: string | null;
-  contactId: string | null;
-  companyId: string | null;
-  objective: string | null;
-  scope: string | null;
-  outOfScope: string | null;
-  subtotalEquipment: string | number;
-  subtotalServices: string | number;
-  optionalsTotal: string | number;
-  discountValue: string | number;
-  totalValue: string | number;
-  totalCost?: string | number;
-  marginValue?: string | number;
-  marginPercent?: string | number | null;
-  validUntil: string | null;
-  paymentTerms: string | null;
-  executionDeadline: string | null;
-  scheduleSummary: string | null;
-  warrantyTerms: string | null;
-  approvalNote?: string | null;
-  sentAt: string | null;
-  acceptanceTokenExpiresAt: string | null;
-  acceptedAt: string | null;
-  acceptedByName: string | null;
-  rejectedAt: string | null;
-  rejectionReason: string | null;
-  createdAt: string;
-  items: ProposalItem[];
-  lead?: { id: string; title: string } | null;
-  company?: { id: string; name: string; document?: string | null } | null;
-  contact?: { id: string; name: string; email?: string | null; phone?: string | null } | null;
-  createdBy?: { id: string; name: string } | null;
-  approvedBy?: { id: string; name: string } | null;
-  serviceOrder?: { id: string; number: string | null; status: string } | null;
-  tenantName?: string;
-  acceptanceToken?: string | null;
-  idempotencyReplayed?: boolean;
-};
+export type Proposal = ClientAddress &
+  ClientData & {
+    id: string;
+    number: string | null;
+    title: string;
+    status: string;
+    leadId: string | null;
+    contactId: string | null;
+    companyId: string | null;
+    objective: string | null;
+    scope: string | null;
+    outOfScope: string | null;
+    subtotalEquipment: string | number;
+    subtotalServices: string | number;
+    optionalsTotal: string | number;
+    discountValue: string | number;
+    totalValue: string | number;
+    totalCost?: string | number;
+    marginValue?: string | number;
+    marginPercent?: string | number | null;
+    validUntil: string | null;
+    paymentTerms: string | null;
+    paymentMethod: string | null;
+    paymentInstallments: number | null;
+    paymentCardFeePercent: string | number | null;
+    paymentFeeBearer: string | null;
+    paymentSimulation?: PaymentSimulation | null;
+    missingClientFields?: string[];
+    executionDeadline: string | null;
+    scheduleSummary: string | null;
+    warrantyTerms: string | null;
+    approvalNote?: string | null;
+    sentAt: string | null;
+    acceptanceTokenExpiresAt: string | null;
+    acceptedAt: string | null;
+    acceptedByName: string | null;
+    rejectedAt: string | null;
+    rejectionReason: string | null;
+    createdAt: string;
+    items: ProposalItem[];
+    lead?: { id: string; title: string } | null;
+    company?: { id: string; name: string; document?: string | null } | null;
+    contact?: { id: string; name: string; email?: string | null; phone?: string | null } | null;
+    createdBy?: { id: string; name: string } | null;
+    approvedBy?: { id: string; name: string } | null;
+    serviceOrder?: { id: string; number: string | null; status: string } | null;
+    tenantName?: string;
+    acceptanceToken?: string | null;
+    idempotencyReplayed?: boolean;
+  };
 
 export type ServiceOrderItem = {
   id: string;
@@ -176,59 +316,63 @@ export type ServiceOrderChecklist = {
   garantiaExplicada?: boolean;
 };
 
-export type ServiceOrder = ClientAddress & {
-  id: string;
-  number: string | null;
-  proposalId: string | null;
-  title: string;
-  status: string;
-  type: string;
-  priority: string;
-  location: string;
-  areas: string[];
-  problem: string | null;
-  diagnosis: string | null;
-  observations: string | null;
-  checklist: ServiceOrderChecklist | null;
-  photoUrls: string[];
-  laborTotal: string | number;
-  materialsTotal: string | number;
-  travelValue: string | number;
-  subtotal: string | number;
-  discountPercent: string | number | null;
-  discountValue: string | number;
-  totalValue: string | number;
-  approvedTotalValue: string | number | null;
-  totalCost?: string | number;
-  marginValue?: string | number;
-  marginPercent?: string | number | null;
-  paymentMethod: string | null;
-  pixKey: string | null;
-  pixBeneficiary: string | null;
-  dueDate: string | null;
-  warrantyDays: number | null;
-  warrantyTerms: string | null;
-  scheduledFor: string | null;
-  completedAt: string | null;
-  acceptanceTokenExpiresAt: string | null;
-  acceptedAt: string | null;
-  acceptedByName: string | null;
-  assignedToId: string | null;
-  leadId: string | null;
-  companyId: string | null;
-  contactId: string | null;
-  createdAt: string;
-  items: ServiceOrderItem[];
-  entries: ServiceOrderEntry[];
-  lead?: { id: string; title: string } | null;
-  company?: { id: string; name: string; document?: string | null } | null;
-  contact?: { id: string; name: string; email?: string | null; phone?: string | null } | null;
-  assignedTo?: { id: string; name: string; role: string } | null;
-  proposal?: { id: string; number: string | null; status: string } | null;
-  tenantName?: string;
-  acceptanceToken?: string | null;
-  idempotencyReplayed?: boolean;
-};
+export type ServiceOrder = ClientAddress &
+  ClientData & {
+    id: string;
+    number: string | null;
+    proposalId: string | null;
+    title: string;
+    status: string;
+    type: string;
+    priority: string;
+    location: string;
+    areas: string[];
+    problem: string | null;
+    diagnosis: string | null;
+    observations: string | null;
+    checklist: ServiceOrderChecklist | null;
+    photoUrls: string[];
+    laborTotal: string | number;
+    materialsTotal: string | number;
+    travelValue: string | number;
+    subtotal: string | number;
+    discountPercent: string | number | null;
+    discountValue: string | number;
+    totalValue: string | number;
+    approvedTotalValue: string | number | null;
+    totalCost?: string | number;
+    marginValue?: string | number;
+    marginPercent?: string | number | null;
+    paymentMethod: string | null;
+    paymentInstallments: number | null;
+    paymentCardFeePercent: string | number | null;
+    paymentFeeBearer: string | null;
+    pixKey: string | null;
+    pixBeneficiary: string | null;
+    dueDate: string | null;
+    warrantyDays: number | null;
+    warrantyTerms: string | null;
+    scheduledFor: string | null;
+    completedAt: string | null;
+    acceptanceTokenExpiresAt: string | null;
+    acceptedAt: string | null;
+    acceptedByName: string | null;
+    assignedToId: string | null;
+    leadId: string | null;
+    companyId: string | null;
+    contactId: string | null;
+    createdAt: string;
+    items: ServiceOrderItem[];
+    entries: ServiceOrderEntry[];
+    lead?: { id: string; title: string } | null;
+    company?: { id: string; name: string; document?: string | null } | null;
+    contact?: { id: string; name: string; email?: string | null; phone?: string | null } | null;
+    assignedTo?: { id: string; name: string; role: string } | null;
+    proposal?: { id: string; number: string | null; status: string } | null;
+    tenantName?: string;
+    acceptanceToken?: string | null;
+    idempotencyReplayed?: boolean;
+  };
 
 export const PROPOSAL_STATUS_LABEL: Record<string, string> = {
   DRAFT: 'Rascunho',
@@ -288,12 +432,61 @@ export const LOCATION_LABEL: Record<string, string> = {
 };
 
 export const PAYMENT_METHOD_LABEL: Record<string, string> = {
+  CASH: 'Dinheiro',
   PIX: 'PIX',
   BOLETO: 'Boleto',
-  CREDIT_CARD: 'Cartão',
+  CREDIT_CARD: 'Cartão de crédito',
+  DEBIT_CARD: 'Cartão de débito',
   BANK_TRANSFER: 'Transferência',
   OTHER: 'Outro',
 };
+
+export const CLIENT_FIELD_LABEL: Record<string, string> = {
+  clientType: 'tipo do cliente (PF/PJ)',
+  clientName: 'nome/razão social',
+  clientDocument: 'CPF/CNPJ válido',
+  clientContactName: 'contato responsável',
+  clientPhone: 'telefone',
+  clientWhatsapp: 'WhatsApp',
+  clientEmail: 'e-mail',
+  clientPostalCode: 'CEP',
+  clientAddressLine: 'logradouro',
+  clientAddressNumber: 'número do endereço (ou S/N)',
+  clientNeighborhood: 'bairro',
+  clientCity: 'cidade',
+  clientState: 'UF',
+  paymentMethod: 'forma de pagamento',
+  paymentCardFeePercent: 'taxa da máquina (diretor/gestor informa)',
+  paymentInstallments: 'número de parcelas',
+};
+
+/**
+ * Resumo da forma de pagamento a partir da simulação calculada no backend
+ * (aqui é só apresentação — nenhum cálculo de taxa no frontend).
+ */
+export function paymentSummary(doc: {
+  paymentMethod?: string | null;
+  paymentSimulation?: PaymentSimulation | null;
+}): string | null {
+  if (!doc.paymentMethod) return null;
+  const label = PAYMENT_METHOD_LABEL[doc.paymentMethod] ?? doc.paymentMethod;
+  const sim = doc.paymentSimulation;
+  if (!sim) return label;
+  const parts = [label];
+  if (sim.installments > 1) {
+    parts.push(
+      `${sim.installments}x de ${formatBrl(sim.installmentValue)}` +
+        (sim.lastInstallmentValue !== sim.installmentValue
+          ? ` (última de ${formatBrl(sim.lastInstallmentValue)})`
+          : ''),
+    );
+  }
+  parts.push(`total ${formatBrl(sim.customerTotal)}`);
+  if (sim.feeBearer === 'CLIENT' && sim.feePercent) {
+    parts.push(`taxa da máquina de ${sim.feePercent.replace('.', ',')}% incluída`);
+  }
+  return parts.join(' · ');
+}
 
 export const ENTRY_STATUS_LABEL: Record<string, string> = {
   COMPLETED: 'Concluído',
@@ -352,11 +545,14 @@ export function formatDateTime(value: string | null | undefined): string {
 }
 
 export function clientLabel(doc: {
+  clientName?: string | null;
   company?: { name: string } | null;
   contact?: { name: string } | null;
   lead?: { title: string } | null;
 }): string {
-  return doc.company?.name || doc.contact?.name || doc.lead?.title || 'Sem cliente vinculado';
+  return (
+    doc.clientName || doc.company?.name || doc.contact?.name || doc.lead?.title || 'Sem cliente'
+  );
 }
 
 /**

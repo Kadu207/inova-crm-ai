@@ -45,9 +45,28 @@ const items = [
   },
 ];
 
+// Spec 072: cliente completo + pagamento para passar no portão.
+const clienteCompleto = {
+  clientType: 'PJ' as const,
+  clientName: 'Empresa Exemplo LTDA',
+  clientDocument: '11.222.333/0001-81',
+  clientContactName: 'Maria Responsável',
+  clientPhone: '(31) 3333-4444',
+  clientWhatsapp: '(31) 99999-8888',
+  clientEmail: 'contato@empresaexemplo.com.br',
+  clientPostalCode: '36400-000',
+  clientAddressLine: 'Rua Exemplo',
+  clientAddressNumber: '123',
+  clientNeighborhood: 'Centro',
+  clientCity: 'Conselheiro Lafaiete',
+  clientState: 'MG',
+  paymentMethod: 'PIX' as const,
+};
+
 async function draftProposal(service: ProposalsService) {
   return service.create(TENANT, comercial, {
     title: 'CFTV loja',
+    ...clienteCompleto,
     leadId: 'lead-1',
     companyId: 'company-1',
     discountValue: 200,
@@ -284,6 +303,7 @@ describe('Propostas — endereço do cliente (BuscaCEP)', () => {
     const { service } = makeService();
     const draft = await service.create(TENANT, comercial, {
       title: 'CFTV com endereço',
+      ...clienteCompleto,
       leadId: 'lead-1',
       clientPostalCode: '36400000',
       clientAddressLine: ' Rua Exemplo ',
@@ -348,11 +368,10 @@ describe('Propostas — reenvio com token idempotente (spec 061 fatia 5)', () =>
     // O link da primeira tentativa continua válido (não foi invalidado).
     const view = await service.publicView('inova', first.acceptanceToken as string);
     expect(view.status).toBe(ProposalStatus.SENT);
-    const sentAudits = prisma.auditLogs.filter(
-      (log) =>
-        ['sent_to_client', 'resent_to_client'].includes(
-          (log.metadata as Record<string, unknown>)?.event as string,
-        ),
+    const sentAudits = prisma.auditLogs.filter((log) =>
+      ['sent_to_client', 'resent_to_client'].includes(
+        (log.metadata as Record<string, unknown>)?.event as string,
+      ),
     );
     expect(sentAudits).toHaveLength(1);
     // Snapshot nunca guarda o token cru.
@@ -377,9 +396,9 @@ describe('Propostas — reenvio com token idempotente (spec 061 fatia 5)', () =>
     await expect(service.publicView('inova', first.acceptanceToken as string)).rejects.toThrow(
       NotFoundException,
     );
-    expect(
-      (await service.publicView('inova', second.acceptanceToken as string)).status,
-    ).toBe(ProposalStatus.SENT);
+    expect((await service.publicView('inova', second.acceptanceToken as string)).status).toBe(
+      ProposalStatus.SENT,
+    );
   });
 
   it('mesma chave em outra proposta é 422 sem executar; replay após rebaixamento é negado', async () => {
@@ -394,8 +413,6 @@ describe('Propostas — reenvio com token idempotente (spec 061 fatia 5)', () =>
     // Rebaixado no banco depois da tentativa: replay não entrega sucesso antigo.
     const user = prisma.users.find((u) => u.id === comercial.sub);
     if (user) user.role = UserRole.SUPPORT;
-    await expect(service.send(TENANT, comercial, id, attempt)).rejects.toThrow(
-      ForbiddenException,
-    );
+    await expect(service.send(TENANT, comercial, id, attempt)).rejects.toThrow(ForbiddenException);
   });
 });

@@ -444,9 +444,15 @@ export function ServiceOrderDetailClient() {
           <p className="text-xs uppercase tracking-wide text-faint">Cliente</p>
           <p className="mt-1 text-base font-medium text-bone">{clientLabel(order)}</p>
           <p className="mt-1 text-xs text-smoke">
-            {[order.contact?.name, order.contact?.phone, order.contact?.email]
+            {[
+              order.clientDocument,
+              order.clientContactName ?? order.contact?.name,
+              order.clientPhone ?? order.contact?.phone,
+              order.clientWhatsapp,
+              order.clientEmail ?? order.contact?.email,
+            ]
               .filter(Boolean)
-              .join(' · ') || 'Sem contato vinculado'}
+              .join(' · ') || 'Dados do cliente não informados'}
           </p>
           {formatClientAddress(order) ? (
             <p className="mt-1 text-xs text-smoke">{formatClientAddress(order)}</p>
