@@ -91,6 +91,19 @@ ROW LEVEL SECURITY`, policy `tenant_isolation` (USING+WITH CHECK em
   (`@Roles(ADMIN)`, auditado `BACKFILL`) + cron `crm:cron:memory-backfill`
   (`CRON_MEMORY_BACKFILL_EXPR`, default `45 * * * *`, no-op quando desligado). Nunca
   reembeda FORGOTTEN (LGPD). Sem migração. **Spec 072 completa (fatias 1–5).**
+- **Spec 072 — validação de entrega para o MUSE (2026-12-29):** o gate completo revelou
+  que o `AiMemoryController` (novo na 072) não estava registrado no teste de acesso
+  spec-050 (`auth/support-access-denied.spec.ts`). **Corrigido** (commit `3097229`):
+  leitura de `ai-memory` restrita a ADMIN/MANAGER (SUPPORT **negado** — PII multi-titular
+  fora do app do técnico; nenhum consumidor SUPPORT-facing usa a rota), controller
+  registrado no teste. Bloqueios do gate completo que **não são da 072** (dono): 5
+  `Finance*Controller` (Spec 071) nunca registrados nesse mesmo teste;
+  `calendar/field-photo-upload.spec.ts:454` erro de tipo pré-existente; bcrypt binário
+  nativo (resolvido com `npm rebuild bcrypt`); e2e Playwright (lockfiles); npm-audit
+  waived. Entrega empurrada para `origin` (GitHub) e `gitlab`; docs em
+  `specs/072-memoria-permanente/` (+ `guia-integracao-muse.md`, `relatorio-validacao-072.md`
+  - docx/pdf). **Deploy deixado para o MUSE** (gate completo vermelho por itens não-072;
+    migration/RLS só validam em Postgres real).
 
 ## Como atualizar
 
