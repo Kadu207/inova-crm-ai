@@ -1,6 +1,6 @@
 # Memória Permanente — Inova CRM AI (Spec 072)
 
-**Versão do documento:** 1.4 · **Data:** 2026-12-29 · **Autor:** Agente de desenvolvimento (Inova TI)
+**Versão do documento:** 1.5 · **Data:** 2026-12-29 · **Autor:** Agente de desenvolvimento (Inova TI)
 **Escopo:** Fatias 1–5 entregues (backbone + ingestão/retenção/esquecimento + busca semântica off por default + injeção de contexto no fluxo de IA + backfill de embeddings do acervo antigo).
 
 > Documento de entrega. Descreve o que é "memória permanente" neste CRM, como foi
@@ -196,19 +196,23 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "ai_memory_items" TO crm_app;
 Base: `/api/v1/ai-memory`. Toda rota é autenticada (JWT) e declara `@Roles`
 explicitamente (rota sem papel nasce fechada → 403).
 
-| Método | Rota             | Papéis                  | Função                                       |
-| ------ | ---------------- | ----------------------- | -------------------------------------------- |
-| POST   | `/`              | ADMIN, MANAGER          | Criar/reforçar (idempotente por `dedupeKey`) |
-| GET    | `/`              | ADMIN, MANAGER, SUPPORT | Listar/buscar (FTS via `q`)                  |
-| GET    | `/context`       | ADMIN, MANAGER, SUPPORT | Top-K para contexto da IA                    |
-| GET    | `/:id`           | ADMIN, MANAGER, SUPPORT | Detalhe                                      |
-| PATCH  | `/:id`           | ADMIN, MANAGER          | Editar / arquivar                            |
-| POST   | `/:id/reinforce` | ADMIN, MANAGER          | Reforçar (occurrences++)                     |
-| POST   | `/forget`        | ADMIN                   | LGPD — esquecer titular                      |
-| GET    | `/export`        | ADMIN                   | LGPD — exportar titular                      |
+| Método | Rota             | Papéis         | Função                                       |
+| ------ | ---------------- | -------------- | -------------------------------------------- |
+| POST   | `/`              | ADMIN, MANAGER | Criar/reforçar (idempotente por `dedupeKey`) |
+| GET    | `/`              | ADMIN, MANAGER | Listar/buscar (FTS via `q`)                  |
+| GET    | `/context`       | ADMIN, MANAGER | Top-K para contexto da IA                    |
+| GET    | `/:id`           | ADMIN, MANAGER | Detalhe                                      |
+| PATCH  | `/:id`           | ADMIN, MANAGER | Editar / arquivar                            |
+| POST   | `/:id/reinforce` | ADMIN, MANAGER | Reforçar (occurrences++)                     |
+| POST   | `/forget`        | ADMIN          | LGPD — esquecer titular                      |
+| GET    | `/export`        | ADMIN          | LGPD — exportar titular                      |
 
-> Nota de permissão (Fatia 1): leitura liberada a ADMIN/MANAGER/SUPPORT. O acesso
-> parcial de SALES "ao próprio cliente" exige amarrar o vínculo usuário↔cliente e
+> Nota de permissão (corrigida na validação de entrega): leitura restrita a **ADMIN e
+> MANAGER**. **SUPPORT** (técnico de campo — spec 048/050) é **negado**: a memória agrega
+> PII de vários titulares, fora do escopo do app do técnico. O teste de cobertura spec-050
+> (`auth/support-access-denied.spec.ts`) registra o `AiMemoryController` e exige essa
+> negação explícita — controller novo que libere SUPPORT fora da allowlist quebra o teste.
+> O acesso parcial de SALES "ao próprio cliente" exige amarrar o vínculo usuário↔cliente e
 > fica para refinamento posterior — por padrão deny (nasce fechada).
 
 ### 6.1 Exemplo — gravar/reforçar

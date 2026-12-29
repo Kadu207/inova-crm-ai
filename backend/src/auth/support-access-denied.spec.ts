@@ -8,6 +8,7 @@ import { IS_PUBLIC_KEY, PLATFORM_API_KEY } from '../common/constants';
 import { AuthController } from './auth.controller';
 import { AddressLookupController } from '../address-lookup/address-lookup.controller';
 import { AiAgentsController } from '../ai-agents/ai-agents.controller';
+import { AiMemoryController } from '../ai-memory/ai-memory.controller';
 import { AiToolbeltController } from '../ai-toolbelt/ai-toolbelt.controller';
 import { AuditController } from '../audit/audit.controller';
 import { BillingController } from '../billing/billing.controller';
@@ -105,6 +106,7 @@ const SUPPORT_ALLOWED = new Set([
 const CONTROLLERS = [
   AddressLookupController,
   AiAgentsController,
+  AiMemoryController,
   AiToolbeltController,
   AuditController,
   AuthController,

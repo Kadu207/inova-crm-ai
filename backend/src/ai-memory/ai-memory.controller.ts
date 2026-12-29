@@ -20,7 +20,7 @@ export class AiMemoryController {
   constructor(private readonly service: AiMemoryService) {}
 
   @Get()
-  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPPORT)
+  @Roles(UserRole.ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Listar/buscar memórias (FTS por q)' })
   findAll(
     @TenantId() tenantId: string,
@@ -31,7 +31,7 @@ export class AiMemoryController {
   }
 
   @Get('context')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPPORT)
+  @Roles(UserRole.ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Top-K de memória para contexto da IA' })
   context(
     @TenantId() tenantId: string,
@@ -89,7 +89,7 @@ export class AiMemoryController {
   }
 
   @Get(':id')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPPORT)
+  @Roles(UserRole.ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Detalhe de uma memória' })
   findOne(@TenantId() tenantId: string, @CurrentUser() user: JwtPayload, @Param('id') id: string) {
     return this.service.findOne(tenantId, id, user.sub);
