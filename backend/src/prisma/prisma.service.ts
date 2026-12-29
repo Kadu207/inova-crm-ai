@@ -270,6 +270,14 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
     return this.client.financeUserPermission;
   }
 
+  get aiMemoryItem() {
+    return this.client.aiMemoryItem;
+  }
+
+  get aiMemoryAccessLog() {
+    return this.client.aiMemoryAccessLog;
+  }
+
   $transaction(...args: Parameters<PrismaClient['$transaction']>) {
     return (
       baseClient().$transaction as (

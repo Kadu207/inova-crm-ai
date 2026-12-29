@@ -14,7 +14,8 @@ Fases 0–7 **DONE**. Pós-fase: Spec Kit `026+`. Versão **1.1.5**. Prod **`35d
 2. Ler [`docs/agents.md`](docs/agents.md) (squads SK/C/R/EMB)
 3. Ler [`.specify/memory/constitution.md`](.specify/memory/constitution.md)
 4. Ler [`.specify/memory/baseline.md`](.specify/memory/baseline.md)
-5. Se ops Chatwoot: PID rails ≥ 80% → recreate **antes** de feature (EMB-04)
+5. Ler [`.specify/memory/project-memory.md`](.specify/memory/project-memory.md) (memória permanente do agente de dev — Spec 072)
+6. Se ops Chatwoot: PID rails ≥ 80% → recreate **antes** de feature (EMB-04)
 
 ## Fluxo SDD (ordem fixa)
 

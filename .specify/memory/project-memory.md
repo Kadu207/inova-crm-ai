@@ -1,0 +1,63 @@
+# Project memory — memória permanente do agente de dev (Spec 072, frente C)
+
+> Memória **durável e reaproveitável entre sessões/agentes** do conhecimento do
+> projeto (decisões, convenções, invariantes). Leia antes de qualquer tarefa
+> (AGENTS.md) e **atualize ao fim de uma tarefa** que tome uma decisão durável.
+> É dado de projeto — não cola segredo aqui (use o cofre). Isto complementa, não
+> substitui, [`constitution.md`](./constitution.md) e [`baseline.md`](./baseline.md).
+
+## Como a "memória permanente" vive em 3 camadas (Spec 072)
+
+1. **Agente de dev (este arquivo).** Conhecimento do projeto para os agentes de IA
+   que trabalham no código. Markdown versionado; opcionalmente indexado por um
+   sistema de memória local (ex.: claude-mem) no ambiente do desenvolvedor.
+2. **Produto / IA do CRM.** Tabelas `ai_memory_items` + `ai_memory_access_log`
+   (módulo `backend/src/ai-memory`, Spec 072): memória por tenant/sujeito que a IA
+   do CRM recupera. RLS, idempotente por `dedupeKey`, esquecível (LGPD).
+3. **Histórico omnichannel.** `conversations`/`conversation_messages` retidos +
+   resumos permanentes (`SUMMARY`) indexados (frente B, Fatia 2).
+
+## Invariantes de arquitetura (não quebrar)
+
+- **Tenant-first + RLS** em toda tabela nova, na MESMA migration: `ENABLE`+`FORCE
+ROW LEVEL SECURITY`, policy `tenant_isolation` (USING+WITH CHECK em
+  `app.tenant_id`), grants mínimos a `crm_app` (NOSUPERUSER/NOBYPASSRLS). Migration
+  roda como dono; app como `crm_app`. Padrão: specs 041/051/071/072.
+- **Backend é a fonte da regra.** Permissão/valor/saldo/ranqueamento só no backend;
+  frontend apresenta; IA/n8n via HTTP, nunca tocam DB/MinIO/Rabbit direto.
+- **Idempotência por desenho.** Núcleo spec 061 (`IdempotencyService.executeCreate`,
+  `withTenant`); ou chave natural (`dedupeKey` na memória).
+- **Dinheiro sem float:** `Decimal(15,2)`.
+- **Toda rota autenticada declara `@Roles`** (nasce fechada; spec 048).
+- **Auditoria em toda escrita** (interceptor global); leituras sensíveis (memória)
+  têm trilha própria (`ai_memory_access_log`) para LGPD.
+- **EDD honesto:** só declarar validado com evidência e seu alcance. Migration
+  aplicada + RLS real só validam com Postgres (ambiente do Carlos/CI), não no
+  worktree de dev sem banco.
+
+## Convenções de código
+
+- Prisma client gerado em `backend/src/generated/prisma` (import `.../generated/prisma/client`).
+  Regenerar com `node backend/scripts/prisma-generate.mjs` (usa DATABASE_URL dummy).
+- Migrations manuais idempotentes (DO/IF NOT EXISTS) + `prisma migrate resolve --applied`
+  em produção (tabelas do dono `inova`; `crm_app` sem DDL — baseline).
+- Busca textual: GIN `to_tsvector('portuguese', …)` + `plainto_tsquery` (spec 031).
+- Monorepo npm workspaces; pre-commit lefthook roda format-check + lint + gate-foundation
+  (GATE_PASS obrigatório). `pnpm-*` na raiz são lixo de ferramenta — não commitar.
+
+## Decisões duráveis recentes
+
+- **Spec 071 — financeiro:** backbone de lançamentos novo (`finance_entries`), sem
+  duplicar `invoices`. Fatia 2 (contas/plano de contas/lançamentos) entregue;
+  permissão financeira granular por usuário (override > papel). **D-08 ROI:**
+  relatório na Fatia 7, grãos cliente/centro/investimento/OS (OS por cliente e
+  geral); ROI por OS usa o vínculo de origem (`origin_*`) da Fatia 3.
+- **Spec 072 — memória permanente:** Fatia 1 = backbone da memória da IA (este
+  módulo) + esta memória de dev + documentação. Semântica/pgvector = Fatia 3;
+  ingestão automática + retenção/arquivamento = Fatia 2.
+
+## Como atualizar
+
+Ao fim de uma tarefa com decisão durável: acrescente um item em "Decisões duráveis
+recentes" (data + 1–2 linhas), ou ajuste uma convenção/invariante. Mantenha curto;
+o detalhe mora na spec correspondente em `specs/NNN-*`.

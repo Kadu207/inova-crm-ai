@@ -1,0 +1,157 @@
+# Spec 072 — Memória permanente (infinita) do CRM
+
+> Status: **Fatia 1 entregue para revisão** (backbone da memória da IA + setup de
+> memória do agente de dev + documentação). Fatias seguintes planejadas abaixo.
+> Método: SDD (Specify → Plan → Tasks → Implement + Gate → Delivery), TDD, EDD,
+> backend como fonte única da regra, RLS desde o nascimento, idempotência por
+> desenho, auditoria em toda escrita, **LGPD por desenho** (memória de pessoa é
+> dado pessoal e precisa ser esquecível). Sem float (N/A aqui).
+
+## 1. Contexto
+
+CRM omnichannel multi-tenant em produção. Hoje a "memória" da IA é **efêmera**:
+
+- `ai-services` (FastAPI) tem um RAG **in-memory** (`app/rag/in_memory.py`) que se
+  perde a cada restart e um conjunto de agentes stub (qualify, suggest-reply,
+  summarize, next-step, sla) sem persistência.
+- `AiSuggestion` (spec 034) guarda sugestões por conversa, mas não há uma memória
+  consolidada por cliente/empresa/usuário que a IA recupere entre conversas.
+- O histórico omnichannel (`conversations`, `conversation_messages`) é retido, mas
+  não há índice de longo prazo nem resumo pesquisável.
+
+"Memória permanente/infinita" = dar ao CRM uma memória **durável, por tenant,
+recuperável e esquecível** que a IA use para "lembrar" indefinidamente — sem
+quebrar nada em produção e sem a IA/n8n acessarem o banco direto (regra dura:
+IA fala só via API/toolbelt; `ai-services` não toca DB).
+
+## 2. Objetivo
+
+As **três frentes** aprovadas por Carlos (2026-12-29):
+
+- **A — Memória de longo prazo da IA do CRM:** armazenar fatos, preferências,
+  resumos, eventos e entidades por tenant e por sujeito (cliente/empresa/lead/
+  usuário/conversa); recuperar por filtro + busca textual (FTS) agora e semântica
+  (embeddings) depois; injetar como contexto nas chamadas a `ai-services`.
+- **B — Retenção ilimitada de histórico:** garantir que o histórico omnichannel
+  não seja descartado e fique indexado para busca/recuperação de longo prazo
+  (resumos permanentes + índice), respeitando LGPD.
+- **C — Memória do agente de desenvolvimento:** memória persistente do conhecimento
+  do projeto para os agentes de IA que trabalham no **código** (não é feature do
+  CRM): índice de decisões/baseline reutilizável entre sessões.
+
+## 3. Fora de escopo (desta spec / produto)
+
+- Integração com provedor de embeddings/LLM real e `pgvector` como índice vetorial
+  — fica **planejado** (Fatia 3) e roda no ambiente do Carlos/CI; o backbone já
+  nasce com a coluna/contrato prontos, degradando para busca textual.
+- Alterar o fluxo de ingestão de mensagens do Chatwoot ou a tabela
+  `conversation_messages` (produção) — a Fatia 1 é **aditiva**.
+- Decisão/automação que dispense revisão humana: a IA sugere, nunca decide.
+
+## 4. Reuso (não reinventar)
+
+| Reuso                                                                | Origem                   |
+| -------------------------------------------------------------------- | ------------------------ |
+| RLS (enable+force+policy+grants na mesma migration)                  | padrão specs 041/051/071 |
+| Idempotência (`executeCreate`/`execute`, `withTenant`)               | spec 061                 |
+| Auditoria de escrita (interceptor global)                            | spec 051/068             |
+| Busca textual GIN `to_tsvector('portuguese', …)` + `plainto_tsquery` | spec 031                 |
+| LGPD soft-delete/purge por titular                                   | spec 018                 |
+| Contrato de IA por HTTP (sem DB na IA)                               | spec 039 / `ai-services` |
+| Conversas/mensagens/sugestões como fonte de memória                  | specs 033/034            |
+
+## 5. Papéis e permissões
+
+Memória sobre pessoas é **dado pessoal** → acesso mínimo e auditado.
+
+| Papel                 | Pode                                                                                                                |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `ADMIN`/`SUPER_ADMIN` | Tudo: criar/editar/arquivar, **esquecer (LGPD)**, exportar, ver auditoria de acesso                                 |
+| `MANAGER`             | Criar/editar/arquivar, ler/buscar, recuperar contexto; **não** esquece em lote nem exporta tudo sem ser por titular |
+| `SUPPORT`             | Ler/buscar/recuperar contexto do atendimento (para a IA assistir); não edita memória estrutural                     |
+| `SALES`               | Ler/buscar memória **do próprio cliente/lead** (parcial); sem visão global                                          |
+| `VIEWER`              | Sem memória por default                                                                                             |
+
+Toda rota declara papel explícito (nasce fechada). Decisão final no backend.
+Leituras/buscas/esquecimentos são gravados em `ai_memory_access_log` (trilha LGPD),
+pois o interceptor global só audita escrita.
+
+## 6. Requisitos funcionais
+
+- **RF-01 Item de memória.** `ai_memory_items` com `scope` (TENANT/USER/CONTACT/
+  COMPANY/LEAD/CONVERSATION), `subjectId`, `kind` (FACT/PREFERENCE/SUMMARY/EVENT/
+  ENTITY/INSIGHT), `title?`, `content`, `importance` (0–100), `source*`,
+  `dedupeKey` (upsert idempotente), `status` (ACTIVE/ARCHIVED/FORGOTTEN), `pii`
+  (default true), `occurrences`/`lastReinforcedAt` (reforço), `expiresAt?`
+  (null = permanente), `embedding?`+`embeddingModel?` (placeholder vetorial).
+- **RF-02 Ingestão/derivação.** Criar memória manualmente ou a partir de fonte
+  (conversa, `AiSuggestion` de `summarize`), idempotente por `dedupeKey`; reforço
+  incrementa `occurrences` em vez de duplicar.
+- **RF-03 Recuperação.** Filtro por scope/subject/kind/status + **busca textual**
+  (FTS português) com ranqueamento por relevância×importância×recência.
+  `GET /ai-memory/context` devolve top-K para injetar nas chamadas a `ai-services`.
+  Busca semântica (embeddings) entra na Fatia 3 sem mudar o contrato.
+- **RF-04 Retenção ilimitada (frente B).** Política explícita de não-descarte do
+  histórico + geração de resumos permanentes pesquisáveis. Fatia 1 entrega o
+  armazenamento de resumo (SUMMARY) e o índice; a varredura/arquivamento do
+  histórico antigo e o gatilho automático pós-conversa ficam na Fatia 2.
+- **RF-05 Memória do agente de dev (frente C).** Índice de memória do projeto em
+  `.specify/memory/project-memory.md` (decisões, baselines, convenções) + guia
+  operacional; reaproveitável entre sessões/agentes. Não altera o CRM.
+- **RF-06 LGPD.** `POST /ai-memory/forget` por titular (scope+subjectId): marca
+  `FORGOTTEN`, zera `content/title/embedding` (mantém tombstone auditável). Método
+  de serviço `forgetSubject()` pronto para o job de purge (spec 018) chamar —
+  fiação no job fica na Fatia 2 (não tocar purge de produção agora). Export por
+  titular disponível para ADMIN.
+
+## 7. Requisitos não-funcionais
+
+- **RNF-01 Tenant-first + RLS** desde o nascimento de cada tabela, mesma migration.
+- **RNF-02 Backend fonte única.** Permissões, ranqueamento, dedupe, forget e
+  limites só no backend; IA/n8n via HTTP, sem DB.
+- **RNF-03 Idempotência** em toda criação sensível (`dedupeKey`).
+- **RNF-04 Auditoria.** Escrita pelo interceptor global; leitura/forget em
+  `ai_memory_access_log`.
+- **RNF-05 Sem segredo na memória.** Sanitização reaproveitando guardrails/sanitizer
+  (nunca gravar token/senha/chave).
+- **RNF-06 Limites.** Tamanho de `content` limitado; top-K limitado; paginação.
+- **RNF-07 Degradação honesta.** Sem embeddings/pgvector, a busca é textual; o
+  sistema declara o alcance (não promete semântica onde não há).
+
+## 8. Decisões tomadas (autonomia autorizada por Carlos, 2026-12-29)
+
+1. Backbone **aditivo**: 2 tabelas novas (`ai_memory_items`, `ai_memory_access_log`),
+   sem tocar `conversation_messages`/`ai_suggestions`.
+2. Busca **textual (FTS pt)** na Fatia 1; **semântica/pgvector** na Fatia 3 (coluna
+   `embedding` já nasce como placeholder; sem dependência de extensão agora).
+3. `expiresAt` default **null** = permanente ("infinita"); TTL é opcional por item.
+4. Memória de pessoa é **PII por default** e **esquecível** (LGPD).
+5. Permissões por **papel** (sem granular por usuário nesta spec; pode evoluir).
+
+## 9. Plano em fatias (pequenas, revisáveis)
+
+| Fatia        | Entrega                                                                                                                                                                   | Cria                                                                                                      |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| **1 (esta)** | Backbone memória IA (CRUD/upsert idempotente + busca FTS + contexto + LGPD forget + auditoria de acesso) + memória do agente de dev + documentação md/docx/pdf            | `ai_memory_items`, `ai_memory_access_log`, enums; módulo `ai-memory`; `.specify/memory/project-memory.md` |
+| 2            | Ingestão automática: resumo permanente pós-conversa (via `ai-services`), varredura/arquivamento do histórico (frente B), fiação do forget no job de purge LGPD (spec 018) | consumidores/cron; sem tabela nova                                                                        |
+| 3            | Busca semântica: embeddings via `ai-services`, `pgvector` + índice no ambiente do Carlos; ranqueamento híbrido                                                            | extensão `vector`, índice, endpoint embeddings                                                            |
+| 4            | Injeção de memória nas chamadas de IA (suggest-reply/summarize/next-step) usando `GET /ai-memory/context`; avaliação de qualidade                                         | integração `ai-services`                                                                                  |
+
+Cada fatia: TDD → EDD → Quality Gate PASS → Delivery. **Sem** merge/deploy/push
+sem aprovação expressa do Carlos.
+
+## 10. Aceite da Fatia 1
+
+- [ ] Migration cria as 2 tabelas + enums com RLS ativa+forçada, policy
+      `tenant_isolation`, grants mínimos a `crm_app`, aditiva (sem DROP/DELETE/ALTER
+      em tabela existente).
+- [ ] Módulo `ai-memory`: upsert idempotente, busca FTS, contexto top-K, forget LGPD,
+      auditoria de acesso; toda rota com `@Roles`.
+- [ ] Testes unitários (ranqueamento, dedupe/upsert, forget, sanitização) + teste de
+      RLS cross-tenant **gated** (`RUN_RLS_INTEGRATION=1`).
+- [ ] `prisma validate`/`generate`, `tsc`, `eslint`, `prettier`, `jest` do módulo
+      verdes; Quality Gate PASS no pre-commit.
+- [ ] Memória do agente de dev documentada em `.specify/memory/project-memory.md`.
+- [ ] Documentação md/docx/pdf gerada (padrão da pasta MUSE).
+- [ ] **Honestidade EDD:** migration aplicada e RLS real só validam no ambiente do
+      Carlos/CI (sem Postgres neste worktree).

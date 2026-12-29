@@ -367,37 +367,37 @@ model Tenant {
   maxStorageMb     Int? @map("max_storage_mb")
   maxAiRequestsDay Int? @map("max_ai_requests_day")
 
-  users                  User[]
-  refreshTokens          RefreshToken[]
-  companies              Company[]
-  contacts               Contact[]
-  leads                  Lead[]
-  pipelines              Pipeline[]
-  opportunities          Opportunity[]
-  tasks                  Task[]
-  products               Product[]
-  services               Service[]
-  conversations          Conversation[]
-  conversationMessages   ConversationMessage[]
-  aiSuggestions          AiSuggestion[]
-  calendarEvents         CalendarEvent[]
-  calendarAccounts       CalendarAccount[]
-  auditLogs              AuditLog[]
-  proposals              Proposal[]
-  proposalItems          ProposalItem[]
-  serviceOrders          ServiceOrder[]
-  serviceOrderItems      ServiceOrderItem[]
-  serviceOrderEntries    ServiceOrderEntry[]
-  documentSequences      DocumentSequence[]
-  contracts              Contract[]
-  invoices               Invoice[]
-  payments               Payment[]
-  outboxEvents           OutboxEvent[]
-  tenantConfigs          TenantConfig[]
-  webhookSubscriptions   WebhookSubscription[]
-  bulkJobs               BulkJob[]
-  customFieldDefinitions CustomFieldDefinition[]
-  blueprintTransitions   BlueprintTransition[]
+  users                   User[]
+  refreshTokens           RefreshToken[]
+  companies               Company[]
+  contacts                Contact[]
+  leads                   Lead[]
+  pipelines               Pipeline[]
+  opportunities           Opportunity[]
+  tasks                   Task[]
+  products                Product[]
+  services                Service[]
+  conversations           Conversation[]
+  conversationMessages    ConversationMessage[]
+  aiSuggestions           AiSuggestion[]
+  calendarEvents          CalendarEvent[]
+  calendarAccounts        CalendarAccount[]
+  auditLogs               AuditLog[]
+  proposals               Proposal[]
+  proposalItems           ProposalItem[]
+  serviceOrders           ServiceOrder[]
+  serviceOrderItems       ServiceOrderItem[]
+  serviceOrderEntries     ServiceOrderEntry[]
+  documentSequences       DocumentSequence[]
+  contracts               Contract[]
+  invoices                Invoice[]
+  payments                Payment[]
+  outboxEvents            OutboxEvent[]
+  tenantConfigs           TenantConfig[]
+  webhookSubscriptions    WebhookSubscription[]
+  bulkJobs                BulkJob[]
+  customFieldDefinitions  CustomFieldDefinition[]
+  blueprintTransitions    BlueprintTransition[]
   fieldExecutions         FieldExecution[]
   fieldChecklistItems     FieldChecklistItem[]
   fieldPhotos             FieldPhoto[]
@@ -420,6 +420,8 @@ model Tenant {
   financeEntries          FinanceEntry[]
   financeInstallments     FinanceInstallment[]
   financeUserPermissions  FinanceUserPermission[]
+  aiMemoryItems           AiMemoryItem[]
+  aiMemoryAccessLogs      AiMemoryAccessLog[]
 
   @@map("tenants")
 }
@@ -441,14 +443,14 @@ model User {
   tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   refreshTokens RefreshToken[]
 
-  assignedLeads          Lead[]          @relation("LeadAssignee")
-  assignedOpportunities  Opportunity[]   @relation("OpportunityAssignee")
-  assignedTasks          Task[]          @relation("TaskAssignee")
-  assignedCalendarEvents CalendarEvent[] @relation("CalendarEventAssignee")
-  createdCalendarEvents  CalendarEvent[] @relation("CalendarEventCreatedBy")
-  updatedCalendarEvents  CalendarEvent[] @relation("CalendarEventUpdatedBy")
-  auditLogs              AuditLog[]
-  fieldReminderConfigs   FieldReminderConfig[]
+  assignedLeads           Lead[]                  @relation("LeadAssignee")
+  assignedOpportunities   Opportunity[]           @relation("OpportunityAssignee")
+  assignedTasks           Task[]                  @relation("TaskAssignee")
+  assignedCalendarEvents  CalendarEvent[]         @relation("CalendarEventAssignee")
+  createdCalendarEvents   CalendarEvent[]         @relation("CalendarEventCreatedBy")
+  updatedCalendarEvents   CalendarEvent[]         @relation("CalendarEventUpdatedBy")
+  auditLogs               AuditLog[]
+  fieldReminderConfigs    FieldReminderConfig[]
   fieldReminderDeliveries FieldReminderDelivery[]
 
   createdCompanies      Company[]           @relation("CompanyCreatedBy")
@@ -858,16 +860,16 @@ model CalendarEvent {
   createdAt          DateTime             @default(now()) @map("created_at")
   updatedAt          DateTime             @updatedAt @map("updated_at")
 
-  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  conversation  Conversation?  @relation(fields: [conversationId], references: [id], onDelete: SetNull)
-  lead          Lead?          @relation(fields: [leadId], references: [id], onDelete: SetNull)
-  task          Task?          @relation(fields: [taskId], references: [id], onDelete: SetNull)
-  assignedTo    User?          @relation("CalendarEventAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
-  createdBy     User?          @relation("CalendarEventCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
-  updatedBy     User?          @relation("CalendarEventUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
-  serviceOrders ServiceOrder[]
-  fieldExecution FieldExecution?
-  fieldClientLinks FieldClientLink[]
+  tenant                  Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversation            Conversation?           @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  lead                    Lead?                   @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  task                    Task?                   @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  assignedTo              User?                   @relation("CalendarEventAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  createdBy               User?                   @relation("CalendarEventCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy               User?                   @relation("CalendarEventUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  serviceOrders           ServiceOrder[]
+  fieldExecution          FieldExecution?
+  fieldClientLinks        FieldClientLink[]
   fieldReminderDeliveries FieldReminderDelivery[]
 
   @@unique([tenantId, provider, externalId])
@@ -923,6 +925,88 @@ model ConversationMessage {
   @@index([tenantId])
   @@index([tenantId, conversationId, sentAt])
   @@map("conversation_messages")
+}
+
+/// Spec 072 — memória permanente (infinita) do CRM
+enum MemoryScope {
+  TENANT
+  USER
+  CONTACT
+  COMPANY
+  LEAD
+  CONVERSATION
+}
+
+enum MemoryKind {
+  FACT
+  PREFERENCE
+  SUMMARY
+  EVENT
+  ENTITY
+  INSIGHT
+}
+
+enum MemoryStatus {
+  ACTIVE
+  ARCHIVED
+  FORGOTTEN
+}
+
+/// Spec 072 — item de memória durável por tenant e sujeito. subjectId é
+/// polimórfico por `scope` (validado no serviço + isolado por RLS). `embedding`
+/// é placeholder vetorial (null até a Fatia 3 com pgvector no ambiente).
+model AiMemoryItem {
+  id               String       @id @default(cuid())
+  tenantId         String       @map("tenant_id")
+  scope            MemoryScope
+  subjectId        String?      @map("subject_id")
+  kind             MemoryKind
+  title            String?
+  content          String
+  importance       Int          @default(0)
+  occurrences      Int          @default(1)
+  lastReinforcedAt DateTime?    @map("last_reinforced_at")
+  pii              Boolean      @default(true)
+  status           MemoryStatus @default(ACTIVE)
+  sourceType       String?      @map("source_type")
+  sourceId         String?      @map("source_id")
+  dedupeKey        String?      @map("dedupe_key")
+  expiresAt        DateTime?    @map("expires_at")
+  embedding        Json?
+  embeddingModel   String?      @map("embedding_model")
+  createdById      String?      @map("created_by_id")
+  createdAt        DateTime     @default(now()) @map("created_at")
+  updatedAt        DateTime     @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, dedupeKey])
+  @@index([tenantId])
+  @@index([tenantId, scope, subjectId])
+  @@index([tenantId, kind])
+  @@index([tenantId, status])
+  @@map("ai_memory_items")
+}
+
+/// Spec 072 — trilha de acesso (leitura/busca/esquecimento) para LGPD, já que o
+/// interceptor global só audita escrita.
+model AiMemoryAccessLog {
+  id          String       @id @default(cuid())
+  tenantId    String       @map("tenant_id")
+  actorId     String?      @map("actor_id")
+  action      String
+  scope       MemoryScope?
+  subjectId   String?      @map("subject_id")
+  query       String?
+  resultCount Int?         @map("result_count")
+  createdAt   DateTime     @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([tenantId, action, createdAt])
+  @@index([tenantId, subjectId])
+  @@map("ai_memory_access_log")
 }
 
 /// Spec 034 — agent-assist suggestions (summarize / reply / next_step)
@@ -1267,17 +1351,17 @@ model Invoice {
 }
 
 model Payment {
-  id        String        @id @default(cuid())
-  tenantId  String        @map("tenant_id")
-  invoiceId String        @map("invoice_id")
-  amount    Decimal       @db.Decimal(15, 2)
-  status    PaymentStatus @default(PENDING)
-  method    PaymentMethod @default(PIX)
-  paidAt    DateTime?     @map("paid_at")
-  reference String?
-  destinationAccount String? @map("destination_account")
-  createdAt DateTime      @default(now()) @map("created_at")
-  updatedAt DateTime      @updatedAt @map("updated_at")
+  id                 String        @id @default(cuid())
+  tenantId           String        @map("tenant_id")
+  invoiceId          String        @map("invoice_id")
+  amount             Decimal       @db.Decimal(15, 2)
+  status             PaymentStatus @default(PENDING)
+  method             PaymentMethod @default(PIX)
+  paidAt             DateTime?     @map("paid_at")
+  reference          String?
+  destinationAccount String?       @map("destination_account")
+  createdAt          DateTime      @default(now()) @map("created_at")
+  updatedAt          DateTime      @updatedAt @map("updated_at")
 
   tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
@@ -1532,7 +1616,6 @@ model CustomFieldDefinition {
   @@index([tenantId])
   @@map("custom_field_definitions")
 }
-
 
 // ─── Spec 038: execução em campo (app do técnico) ───────────────────────────
 // Tabelas novas nascem com RLS + política tenant_isolation na mesma migration
