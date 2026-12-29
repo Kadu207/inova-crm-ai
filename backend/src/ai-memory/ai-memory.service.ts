@@ -1,4 +1,10 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
 import {
   AiMemoryItem,
   MemoryKind,
@@ -15,6 +21,9 @@ import {
   UpsertAiMemoryDto,
 } from './dto/ai-memory.dto';
 import { redactSecrets } from './memory-sanitizer';
+import { EMBEDDING_PROVIDER, EmbeddingProvider } from './embeddings/embedding-provider';
+import { DisabledEmbeddingProvider } from './embeddings/disabled-embedding.provider';
+import { rerankBySimilarity } from './embeddings/embedding.util';
 
 interface SearchFilters {
   scope?: MemoryScope;
@@ -33,7 +42,15 @@ type AccessAction = 'READ' | 'SEARCH' | 'CONTEXT' | 'EXPORT' | 'FORGET' | 'REINF
  */
 @Injectable()
 export class AiMemoryService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly embeddings: EmbeddingProvider;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    // Spec 072 fatia 3: porta de embeddings. Default desligada (busca textual).
+    @Optional() @Inject(EMBEDDING_PROVIDER) embeddings?: EmbeddingProvider,
+  ) {
+    this.embeddings = embeddings ?? new DisabledEmbeddingProvider();
+  }
 
   /** Upsert idempotente por `dedupeKey`: reenvio reforça (não duplica). */
   async upsert(tenantId: string, dto: UpsertAiMemoryDto, actorId?: string): Promise<AiMemoryItem> {
@@ -59,6 +76,17 @@ export class AiMemoryService {
   ): Promise<AiMemoryItem> {
     const content = redactSecrets(dto.content);
     const title = dto.title ? redactSecrets(dto.title) : null;
+    // Spec 072 fatia 3: embedding gerado FORA da transação (chamada HTTP). Porta
+    // desligada ou indisponível → `null` → não grava/não regride o vetor.
+    const vector = this.embeddings.isEnabled
+      ? await this.embeddings.embed(`${title ?? ''}\n${content}`.trim(), tenantId)
+      : null;
+    const embeddingData: { embedding?: Prisma.InputJsonValue; embeddingModel?: string } = vector
+      ? {
+          embedding: vector as unknown as Prisma.InputJsonValue,
+          embeddingModel: this.embeddings.model ?? undefined,
+        }
+      : {};
     return this.prisma.withTenant(tenantId, async (tx) => {
       if (dto.dedupeKey) {
         const existing = await tx.aiMemoryItem.findFirst({
@@ -68,6 +96,7 @@ export class AiMemoryService {
           return tx.aiMemoryItem.update({
             where: { id: existing.id },
             data: {
+              ...embeddingData,
               content,
               title,
               kind: dto.kind,
@@ -88,6 +117,7 @@ export class AiMemoryService {
       }
       return tx.aiMemoryItem.create({
         data: {
+          ...embeddingData,
           tenantId,
           scope: dto.scope,
           subjectId: dto.subjectId ?? null,
@@ -286,12 +316,46 @@ export class AiMemoryService {
    * Busca: com `q` usa FTS português (ranqueado por relevância × importância ×
    * recência); sem `q`, ordena por importância/recência. Sempre sob RLS.
    */
+  private searchWhere(tenantId: string, filters: SearchFilters): Prisma.AiMemoryItemWhereInput {
+    return {
+      tenantId,
+      ...(filters.scope ? { scope: filters.scope } : {}),
+      ...(filters.subjectId ? { subjectId: filters.subjectId } : {}),
+      ...(filters.kind ? { kind: filters.kind } : {}),
+      status: filters.status ?? { not: MemoryStatus.FORGOTTEN },
+    };
+  }
+
   private async searchItems(
     tenantId: string,
     filters: SearchFilters,
     limit: number,
   ): Promise<AiMemoryItem[]> {
     const take = Math.min(Math.max(limit, 1), 100);
+
+    // Caminho semântico (Fatia 3): só com a porta de embeddings ligada e `q`. Busca
+    // um pool ACTIVE por tenant/escopo e reclassifica por cosseno × importância ×
+    // recência. Porta desligada ou embedding indisponível → segue para o textual.
+    if (this.embeddings.isEnabled && filters.q && filters.q.trim()) {
+      const queryVec = await this.embeddings.embed(filters.q.trim(), tenantId);
+      if (queryVec) {
+        const rawPool = Number(process.env.AI_MEMORY_SEMANTIC_POOL);
+        const poolSize = Math.min(
+          500,
+          Math.max(take, Number.isFinite(rawPool) && rawPool > 0 ? rawPool : 200),
+        );
+        const pool = await this.prisma.aiMemoryItem.findMany({
+          where: this.searchWhere(tenantId, filters),
+          orderBy: [
+            { importance: 'desc' },
+            { lastReinforcedAt: { sort: 'desc', nulls: 'last' } },
+            { createdAt: 'desc' },
+          ],
+          take: poolSize,
+        });
+        return rerankBySimilarity(pool, queryVec, take);
+      }
+    }
 
     if (filters.q && filters.q.trim()) {
       const q = filters.q.trim();
@@ -328,13 +392,7 @@ export class AiMemoryService {
     }
 
     return this.prisma.aiMemoryItem.findMany({
-      where: {
-        tenantId,
-        ...(filters.scope ? { scope: filters.scope } : {}),
-        ...(filters.subjectId ? { subjectId: filters.subjectId } : {}),
-        ...(filters.kind ? { kind: filters.kind } : {}),
-        status: filters.status ?? { not: MemoryStatus.FORGOTTEN },
-      },
+      where: this.searchWhere(tenantId, filters),
       orderBy: [
         { importance: 'desc' },
         { lastReinforcedAt: { sort: 'desc', nulls: 'last' } },

@@ -59,8 +59,16 @@ ROW LEVEL SECURITY`, policy `tenant_isolation` (USING+WITH CHECK em
   de obsolescência), cron `crm:cron:memory-ingest` em `PlatformJobsService`, retenção
   ilimitada travada por teste (purge nunca deleta `conversations`/`conversation_messages`)
   e `forget` amarrado ao expurgo LGPD na mesma tx (`AiMemoryService.forgetSubjectsInTx`;
-  purge reporta `aiMemoriesForgotten`). Sem tabela nova. Semântica/pgvector = Fatia 3;
-  injeção de contexto na IA = Fatia 4.
+  purge reporta `aiMemoriesForgotten`). Sem tabela nova. **Fatia 3 (2026-12-29):**
+  busca semântica por embeddings **desligada por default** — porta `EmbeddingProvider`
+  (`backend/src/ai-memory/embeddings/`), `DisabledEmbeddingProvider` default e
+  `AiServicesEmbeddingProvider` (HTTP, liga com `AI_EMBEDDINGS_URL`, degrada p/ `null`);
+  `embedding` segue `jsonb` (SEM migração nova, SEM pgvector obrigatório); cosseno em TS
+  sobre pool ACTIVE por tenant/escopo (`AI_MEMORY_SEMANTIC_POOL`, default 200); `upsert`
+  grava vetor fora da tx quando a porta está ativa; `searchItems` reclassifica por
+  cosseno×importância×recência com fallback textual (FTS) honesto. Contrato
+  `POST /v1/embeddings {tenant_id,input}→{embedding,model}` fica no ambiente do Carlos;
+  pgvector/ANN = otimização opcional (apêndice). Injeção de contexto na IA = Fatia 4.
 
 ## Como atualizar
 

@@ -1,7 +1,7 @@
 # Memória Permanente — Inova CRM AI (Spec 072)
 
-**Versão do documento:** 1.1 · **Data:** 2026-12-29 · **Autor:** Agente de desenvolvimento (Inova TI)
-**Escopo:** Fatias 1 e 2 entregues (backbone + ingestão/retenção/esquecimento) + roteiro das fatias seguintes.
+**Versão do documento:** 1.2 · **Data:** 2026-12-29 · **Autor:** Agente de desenvolvimento (Inova TI)
+**Escopo:** Fatias 1, 2 e 3 entregues (backbone + ingestão/retenção/esquecimento + busca semântica off por default) + roteiro da fatia seguinte.
 
 > Documento de entrega. Descreve o que é "memória permanente" neste CRM, como foi
 > implementada a primeira fatia, e como implementá-la/estendê-la em outro projeto
@@ -30,9 +30,11 @@ A **Fatia 1** (entregue) implementa o _backbone_ da Frente A (tabelas, API, busc
 LGPD), cria a memória da Frente C e documenta tudo. A **Fatia 2** (entregue para
 revisão) liga a ingestão automática: gera um resumo permanente por conversa
 resolvida, trava a retenção ilimitada do histórico por teste e amarra o
-"direito ao esquecimento" ao expurgo LGPD existente (ver seção 12). A busca
-semântica por embeddings (Fatia 3) e a injeção do contexto nas chamadas de IA
-(Fatia 4) ficam para as fatias seguintes, já planejadas.
+"direito ao esquecimento" ao expurgo LGPD existente (ver seção 12). A **Fatia 3**
+(entregue para revisão) dá à memória **busca semântica** por embeddings — **desligada
+por default**, degradando para a busca textual atual, e ligada apenas quando houver um
+endpoint de embeddings em `ai-services` (ver seção 13). A injeção do contexto de
+memória nas chamadas de IA (Fatia 4) fica para a fatia seguinte, já planejada.
 
 ### Princípios inegociáveis respeitados
 
@@ -285,6 +287,8 @@ Passo a passo mínimo para reproduzir a Frente A:
 | Teste RLS cross-tenant          | ⏸️ gated      | roda com `RUN_RLS_INTEGRATION=1` e **Postgres real** (ambiente do cliente/CI)                                                                                                |
 | Aplicação da migration          | ⏸️ pendente   | Fatia 1 (sem tabela nova na Fatia 2); aplicar em staging/CI antes de produção                                                                                                |
 | Cron/scheduler + RabbitMQ real  | ⏸️ ambiente   | ingestão por cron e eventos só validam de ponta a ponta no ambiente do Carlos/CI                                                                                             |
+| Testes unitários Fatia 3 (Jest) | ✅ passam     | cosseno/rerank, provedor HTTP (mock de `fetch`, degradação), upsert grava embedding, reclassificação semântica e fallback textual                                            |
+| Modelo de embeddings real       | ⏸️ ambiente   | qualidade semântica depende de um endpoint de embeddings em `ai-services` (ligado por `AI_EMBEDDINGS_URL` no ambiente do Carlos/CI)                                          |
 
 **Transparência:** a migration e o isolamento RLS só se validam de ponta a ponta com
 um PostgreSQL real, que não existe neste worktree de desenvolvimento. As asserções
@@ -298,8 +302,10 @@ fica gated para o ambiente do Carlos/CI.
 - **Fatia 2 — Ingestão e retenção automáticas (Frente B).** ✅ Entregue para revisão
   (detalhe na seção 12): resumo `SUMMARY` permanente por conversa resolvida, retenção
   ilimitada travada por teste e `forget` amarrado ao expurgo LGPD.
-- **Fatia 3 — Busca semântica.** Instalar `pgvector`, promover `embedding` para
-  `vector`, gerar embeddings e combinar FTS + similaridade (busca híbrida).
+- **Fatia 3 — Busca semântica.** ✅ Entregue para revisão (detalhe na seção 13): porta
+  de embeddings (HTTP `ai-services`, off por default) + reclassificação por cosseno no
+  backend sobre o `embedding` (jsonb), degradando para textual. pgvector/ANN fica como
+  otimização de escala opcional.
 - **Fatia 4 — Injeção na IA.** `ai-services` passa a buscar o contexto de memória
   via API e injetá-lo em qualificação, resposta sugerida, resumo e próximos passos.
 
@@ -386,4 +392,82 @@ resultado do expurgo passa a reportar `aiMemoriesForgotten`.
 
 ---
 
-_Fim do documento — Inova CRM AI · Spec 072 · Fatias 1–2._
+## 13. Fatia 3 em detalhe — busca semântica por embeddings
+
+### 13.1 Decisão de arquitetura
+
+A busca semântica entra **sem acoplar o CRM a uma infraestrutura que ainda não
+existe**. Três escolhas sustentam isso:
+
+1. **Porta de embeddings desligada por default.** O `AiMemoryService` recebe um
+   `EmbeddingProvider` opcional. Sem `AI_EMBEDDINGS_URL`, o provedor é o
+   `DisabledEmbeddingProvider`: `embed()` devolve `null`, nada muda, a busca segue
+   **textual** (FTS). Com a URL, usa o `AiServicesEmbeddingProvider` (HTTP para
+   `ai-services`). A IA fala por HTTP; o backend continua sendo a fonte da regra.
+2. **Sem migração no pipeline / sem pgvector obrigatório.** O campo `embedding`
+   permanece `jsonb` (array de floats, criado na Fatia 1). Não há migração nova nesta
+   fatia — logo, **nenhum deploy quebra** por extensão `vector` ausente. A
+   similaridade é calculada em TypeScript (cosseno), sobre um **pool** de itens
+   ACTIVE do tenant/escopo (teto `AI_MEMORY_SEMANTIC_POOL`, default 200). pgvector +
+   índice ANN ficam como **otimização de escala opcional** (apêndice 13.4), a aplicar
+   no ambiente do Carlos quando o volume justificar.
+3. **Degradação honesta (RNF-07).** Se o endpoint de embeddings cair, der timeout ou
+   responder algo inesperado, o provedor devolve `null` e a busca **volta ao textual**
+   sem erro para o chamador. Nenhuma request de memória depende do serviço de IA estar
+   de pé.
+
+### 13.2 Como funciona
+
+- **Gravação (`upsert`).** Com a porta ativa, o serviço gera o embedding de
+  `title + content` (já sanitizado, sem segredo) **fora da transação** e grava em
+  `embedding`/`embeddingModel`. Porta desligada ou indisponível → grava o item sem
+  vetor (ou mantém o vetor anterior num reforço).
+- **Recuperação (`search`/`context`).** Com um termo `q` e a porta ativa, o serviço
+  busca um pool ordenado por importância/recência e **reclassifica por cosseno ×
+  importância × recência**, cortando no limite pedido. Sem `q`, ou com a porta
+  desligada, ou se o embedding da consulta falhar, mantém-se **exatamente** o caminho
+  atual (FTS/listagem).
+
+### 13.3 Contrato do endpoint de embeddings (a habilitar no ambiente do Carlos)
+
+`POST {AI_EMBEDDINGS_URL}` (bearer AI token), corpo
+`{ "tenant_id": "<id>", "input": "<texto já sanitizado>" }`, resposta
+`{ "embedding": number[], "model": "<nome>" }` (também aceita
+`{ "data": [{ "embedding": [...] }] }`). Variáveis: `AI_EMBEDDINGS_URL` (liga a
+porta), `AI_EMBEDDINGS_TOKEN`/`AI_SERVICES_TOKEN` (bearer), `AI_EMBEDDINGS_MODEL`
+(rótulo), `AI_EMBEDDINGS_TIMEOUT_MS` (default 3000), `AI_MEMORY_SEMANTIC_POOL`
+(default 200). Enquanto não existir o modelo real em `ai-services`, a porta fica
+desligada e a busca é textual — **sem regressão**.
+
+### 13.4 Apêndice — pgvector/ANN (otimização opcional, ambiente do Carlos)
+
+Quando o volume por tenant crescer, dá para promover `embedding` para o tipo
+`vector` (extensão `pgvector`), criar índice ANN e trocar o pool+cosseno por uma
+ordenação no banco. É **aditivo**: a porta e o contrato acima não mudam; muda só onde
+o cosseno é calculado. Fica fora do pipeline automático justamente para não exigir a
+extensão em todo deploy.
+
+### 13.5 Honestidade (EDD)
+
+Os testes desta fatia validam o **consumidor**: cosseno/reclassificação (puro),
+provedor HTTP com `fetch` mockado (parsing + degradação em erro/timeout/HTTP≠200),
+gravação do vetor no `upsert` e a reclassificação semântica com _fallback_ textual.
+A **qualidade semântica real** (quais memórias o modelo acha parecidas) depende do
+modelo de embeddings em `ai-services`, que só existe no ambiente do Carlos/CI — isso
+não é afirmado como pronto aqui.
+
+### 13.6 Checklist da Fatia 3
+
+- [x] Porta `EmbeddingProvider` (desligada por default) + fábrica por config.
+- [x] Util de cosseno/reclassificação puro e testado.
+- [x] Provedor HTTP `ai-services` com timeout e degradação honesta.
+- [x] `upsert` grava embedding quando a porta está ativa (fora da transação).
+- [x] `search` reclassifica por similaridade, com _fallback_ textual.
+- [x] `tsc`, `eslint`, `prettier`, `jest` do módulo verdes.
+- [ ] Habilitar endpoint real de embeddings em `ai-services` (ambiente do Carlos/CI).
+- [ ] Opcional: pgvector/ANN quando o volume justificar.
+- [ ] Decisão de push/PR/deploy (fora do escopo: commit na branch, sem push).
+
+---
+
+_Fim do documento — Inova CRM AI · Spec 072 · Fatias 1–3._

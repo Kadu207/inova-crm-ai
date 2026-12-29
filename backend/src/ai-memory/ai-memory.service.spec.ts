@@ -195,4 +195,81 @@ describe('AiMemoryService', () => {
       expect(updateMany).not.toHaveBeenCalled();
     });
   });
+
+  describe('embeddings (spec 072 fatia 3 — busca semântica, off por default)', () => {
+    function fakeProvider(
+      over: Partial<{ isEnabled: boolean; model: string | null; embed: jest.Mock }> = {},
+    ) {
+      return {
+        isEnabled: over.isEnabled ?? true,
+        model: over.model ?? 'fake-model',
+        embed: over.embed ?? jest.fn().mockResolvedValue([0.5, 0.5]),
+      };
+    }
+
+    it('grava embedding no upsert quando a porta está ativa', async () => {
+      const { prisma, aiMemoryItem } = makePrisma();
+      const provider = fakeProvider();
+      const service = new AiMemoryService(prisma, provider as never);
+      await service.upsert(tenantId, {
+        scope: MemoryScope.CONTACT,
+        subjectId: 'c1',
+        kind: MemoryKind.FACT,
+        content: 'oi',
+      });
+      expect(provider.embed).toHaveBeenCalledWith('oi', tenantId);
+      const data = aiMemoryItem.create.mock.calls[0][0].data;
+      expect(data.embedding).toEqual([0.5, 0.5]);
+      expect(data.embeddingModel).toBe('fake-model');
+    });
+
+    it('porta desligada (default) não gera nem grava embedding', async () => {
+      const { prisma, aiMemoryItem } = makePrisma();
+      const service = new AiMemoryService(prisma); // sem provider → DisabledEmbeddingProvider
+      await service.upsert(tenantId, {
+        scope: MemoryScope.CONTACT,
+        subjectId: 'c1',
+        kind: MemoryKind.FACT,
+        content: 'oi',
+      });
+      const data = aiMemoryItem.create.mock.calls[0][0].data;
+      expect(data.embedding).toBeUndefined();
+    });
+
+    it('com q e porta ativa, reordena o pool por similaridade de cosseno', async () => {
+      const pool = [
+        {
+          id: 'orto',
+          embedding: [0, 1],
+          importance: 0,
+          lastReinforcedAt: null,
+          createdAt: new Date('2026-01-01'),
+        },
+        {
+          id: 'igual',
+          embedding: [1, 0],
+          importance: 0,
+          lastReinforcedAt: null,
+          createdAt: new Date('2026-01-01'),
+        },
+      ];
+      const { prisma } = makePrisma({ findMany: jest.fn().mockResolvedValue(pool) });
+      const provider = fakeProvider({ embed: jest.fn().mockResolvedValue([1, 0]) });
+      const service = new AiMemoryService(prisma, provider as never);
+      const res = await service.findAll(tenantId, { q: 'consulta', limit: 5 }, 'u1');
+      expect(provider.embed).toHaveBeenCalledWith('consulta', tenantId);
+      expect(res.map((i) => i.id)).toEqual(['igual', 'orto']);
+    });
+
+    it('porta ativa mas embedding indisponível → degrada para busca textual (FTS)', async () => {
+      const { prisma } = makePrisma();
+      const provider = fakeProvider({ embed: jest.fn().mockResolvedValue(null) });
+      const service = new AiMemoryService(prisma, provider as never);
+      const res = await service.findAll(tenantId, { q: 'consulta' }, 'u1');
+      expect(provider.embed).toHaveBeenCalled();
+      // FTS roda sob withTenant; pool semântico não é usado.
+      expect(prisma.withTenant).toHaveBeenCalled();
+      expect(res).toEqual([]);
+    });
+  });
 });
