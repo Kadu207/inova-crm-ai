@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { PlatformJobsService } from './platform-jobs.service';
 import { OpportunitiesService } from '../opportunities/opportunities.service';
 import { CalendarService } from '../calendar/calendar.service';
+import { ConversationMemoryService } from '../ai-memory/conversation-memory.service';
 import { LgpdService } from '../lgpd/lgpd.service';
 import { RedisService } from '../redis/redis.service';
 
@@ -12,6 +13,7 @@ describe('PlatformJobsService', () => {
   let lgpd: { purgeExpired: jest.Mock };
   let redis: { tryAcquireLock: jest.Mock };
   let calendar: { expireStaleBookingRequests: jest.Mock };
+  let conversationMemory: { ingestAllTenants: jest.Mock };
 
   async function create(cronEnabled = 'true'): Promise<void> {
     opportunities = {
@@ -35,6 +37,9 @@ describe('PlatformJobsService', () => {
     calendar = {
       expireStaleBookingRequests: jest.fn().mockResolvedValue({ tenants: 1, expired: 2 }),
     };
+    conversationMemory = {
+      ingestAllTenants: jest.fn().mockResolvedValue({ tenants: 1, scanned: 3, ingested: 2 }),
+    };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -49,6 +54,7 @@ describe('PlatformJobsService', () => {
         { provide: OpportunitiesService, useValue: opportunities },
         { provide: LgpdService, useValue: lgpd },
         { provide: CalendarService, useValue: calendar },
+        { provide: ConversationMemoryService, useValue: conversationMemory },
       ],
     }).compile();
 
@@ -88,5 +94,26 @@ describe('PlatformJobsService', () => {
     await service.runLgpdPurge();
     expect(redis.tryAcquireLock).toHaveBeenCalledWith('crm:cron:lgpd', 23 * 60 * 60);
     expect(lgpd.purgeExpired).toHaveBeenCalled();
+  });
+
+  it('runConversationMemoryIngestion ingests when lock acquired', async () => {
+    await create('true');
+    await service.runConversationMemoryIngestion();
+    expect(redis.tryAcquireLock).toHaveBeenCalledWith('crm:cron:memory-ingest', 50 * 60);
+    expect(conversationMemory.ingestAllTenants).toHaveBeenCalled();
+  });
+
+  it('runConversationMemoryIngestion skips when lock not acquired', async () => {
+    await create('true');
+    redis.tryAcquireLock.mockResolvedValue(false);
+    await service.runConversationMemoryIngestion();
+    expect(conversationMemory.ingestAllTenants).not.toHaveBeenCalled();
+  });
+
+  it('runConversationMemoryIngestion no-ops when CRON_ENABLED=false', async () => {
+    await create('false');
+    await service.runConversationMemoryIngestion();
+    expect(redis.tryAcquireLock).not.toHaveBeenCalled();
+    expect(conversationMemory.ingestAllTenants).not.toHaveBeenCalled();
   });
 });

@@ -1,7 +1,9 @@
 # Spec 072 — Memória permanente (infinita) do CRM
 
-> Status: **Fatia 1 entregue para revisão** (backbone da memória da IA + setup de
-> memória do agente de dev + documentação). Fatias seguintes planejadas abaixo.
+> Status: **Fatia 1 entregue** + **Fatia 2 implementada para revisão** (ingestão
+> automática de resumo permanente pós-conversa, retenção ilimitada travada por teste
+> e fiação do forget no purge LGPD). Detalhe em `tasks-fatia-2.md`. Fatias 3–4
+> seguem planejadas abaixo.
 > Método: SDD (Specify → Plan → Tasks → Implement + Gate → Delivery), TDD, EDD,
 > backend como fonte única da regra, RLS desde o nascimento, idempotência por
 > desenho, auditoria em toda escrita, **LGPD por desenho** (memória de pessoa é
@@ -130,12 +132,12 @@ pois o interceptor global só audita escrita.
 
 ## 9. Plano em fatias (pequenas, revisáveis)
 
-| Fatia        | Entrega                                                                                                                                                                   | Cria                                                                                                      |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| **1 (esta)** | Backbone memória IA (CRUD/upsert idempotente + busca FTS + contexto + LGPD forget + auditoria de acesso) + memória do agente de dev + documentação md/docx/pdf            | `ai_memory_items`, `ai_memory_access_log`, enums; módulo `ai-memory`; `.specify/memory/project-memory.md` |
-| 2            | Ingestão automática: resumo permanente pós-conversa (via `ai-services`), varredura/arquivamento do histórico (frente B), fiação do forget no job de purge LGPD (spec 018) | consumidores/cron; sem tabela nova                                                                        |
-| 3            | Busca semântica: embeddings via `ai-services`, `pgvector` + índice no ambiente do Carlos; ranqueamento híbrido                                                            | extensão `vector`, índice, endpoint embeddings                                                            |
-| 4            | Injeção de memória nas chamadas de IA (suggest-reply/summarize/next-step) usando `GET /ai-memory/context`; avaliação de qualidade                                         | integração `ai-services`                                                                                  |
+| Fatia        | Entrega                                                                                                                                                                                                                     | Cria                                                                                                      |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| **1 (esta)** | Backbone memória IA (CRUD/upsert idempotente + busca FTS + contexto + LGPD forget + auditoria de acesso) + memória do agente de dev + documentação md/docx/pdf                                                              | `ai_memory_items`, `ai_memory_access_log`, enums; módulo `ai-memory`; `.specify/memory/project-memory.md` |
+| **2**        | Ingestão automática: resumo permanente pós-conversa (motor determinístico), varredura/índice do histórico (frente B, retenção travada por teste), fiação do forget no purge LGPD (spec 018) — detalhe em `tasks-fatia-2.md` | `ConversationMemoryService`, cron `memory-ingest`, `forgetSubjectsInTx`; **sem tabela nova**              |
+| 3            | Busca semântica: embeddings via `ai-services`, `pgvector` + índice no ambiente do Carlos; ranqueamento híbrido                                                                                                              | extensão `vector`, índice, endpoint embeddings                                                            |
+| 4            | Injeção de memória nas chamadas de IA (suggest-reply/summarize/next-step) usando `GET /ai-memory/context`; avaliação de qualidade                                                                                           | integração `ai-services`                                                                                  |
 
 Cada fatia: TDD → EDD → Quality Gate PASS → Delivery. **Sem** merge/deploy/push
 sem aprovação expressa do Carlos.
@@ -155,3 +157,28 @@ sem aprovação expressa do Carlos.
 - [ ] Documentação md/docx/pdf gerada (padrão da pasta MUSE).
 - [ ] **Honestidade EDD:** migration aplicada e RLS real só validam no ambiente do
       Carlos/CI (sem Postgres neste worktree).
+
+## 11. Fatia 2 — ingestão, retenção e forget (implementada para revisão)
+
+Tarefas e aceite em `tasks-fatia-2.md`. Resumo das decisões:
+
+- **Resumo permanente pós-conversa (frente A).** `ConversationMemoryService` monta
+  um `SUMMARY` determinístico por conversa `RESOLVED` e faz `upsert` idempotente
+  (`dedupeKey = conversation:<id>:summary`, scope `CONVERSATION`, `expiresAt=null`).
+  Motor determinístico — sem LLM, sem HTTP para `ai-services` (o backend segue a
+  fonte da regra); o modelo real entra atrás desta política na Fatia 4. Guard de
+  obsolescência evita inflar `occurrences` em varreduras repetidas.
+- **Gatilho.** Cron `runConversationMemoryIngestion` em `PlatformJobsService`, lock
+  Redis próprio, janela e limite por env — fora do caminho de request da conversa
+  (sem latência/risco em produção; auto-recuperação na próxima varredura).
+- **Retenção ilimitada (frente B).** Confirmado que nada apaga `conversations`/
+  `conversation_messages`; teste-guarda garante que o purge LGPD nunca os deleta. O
+  índice `SUMMARY` permanente torna o histórico recuperável por FTS.
+- **Forget no purge LGPD (frente LGPD, spec 018).** `purgeExpired` coleta os ids de
+  contact/lead/company a expurgar e esquece a memória deles **na mesma transação**
+  (`AiMemoryService.forgetSubjectsInTx`), evitando órfãos; o resultado reporta
+  `aiMemoriesForgotten`.
+
+Correção de documentação: `MemoryKind` real é `FACT/PREFERENCE/SUMMARY/EVENT/ENTITY/
+INSIGHT` (a `documentacao-memoria-permanente.md` da Fatia 1 descrevia valores
+antigos e foi corrigida nesta fatia).

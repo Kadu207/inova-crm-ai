@@ -1,7 +1,7 @@
 # Memória Permanente — Inova CRM AI (Spec 072)
 
-**Versão do documento:** 1.0 · **Data:** 2026-12-29 · **Autor:** Agente de desenvolvimento (Inova TI)
-**Escopo:** Fatia 1 entregue (backbone) + roteiro das fatias seguintes.
+**Versão do documento:** 1.1 · **Data:** 2026-12-29 · **Autor:** Agente de desenvolvimento (Inova TI)
+**Escopo:** Fatias 1 e 2 entregues (backbone + ingestão/retenção/esquecimento) + roteiro das fatias seguintes.
 
 > Documento de entrega. Descreve o que é "memória permanente" neste CRM, como foi
 > implementada a primeira fatia, e como implementá-la/estendê-la em outro projeto
@@ -27,9 +27,12 @@ longo do tempo, sem perder histórico e sem vazar entre clientes (tenants):
   tarefa, para não "reaprender" o projeto a cada sessão.
 
 A **Fatia 1** (entregue) implementa o _backbone_ da Frente A (tabelas, API, busca,
-LGPD), cria a memória da Frente C e documenta tudo. As Frentes B (ingestão/retenção
-automática) e a busca semântica por embeddings ficam para as fatias seguintes, já
-planejadas.
+LGPD), cria a memória da Frente C e documenta tudo. A **Fatia 2** (entregue para
+revisão) liga a ingestão automática: gera um resumo permanente por conversa
+resolvida, trava a retenção ilimitada do histórico por teste e amarra o
+"direito ao esquecimento" ao expurgo LGPD existente (ver seção 12). A busca
+semântica por embeddings (Fatia 3) e a injeção do contexto nas chamadas de IA
+(Fatia 4) ficam para as fatias seguintes, já planejadas.
 
 ### Princípios inegociáveis respeitados
 
@@ -52,7 +55,7 @@ planejadas.
 - **Escopo (`scope`):** a dimensão da memória — `TENANT` (geral do cliente),
   `CONTACT`, `COMPANY`, `LEAD`, `CONVERSATION`, `USER`.
 - **Tipo (`kind`):** a natureza do item — `FACT` (fato), `PREFERENCE` (preferência),
-  `SUMMARY` (resumo), `DECISION` (decisão), `RELATIONSHIP` (relação), `OTHER`.
+  `SUMMARY` (resumo), `EVENT` (evento), `ENTITY` (entidade), `INSIGHT` (percepção).
 - **RLS (Row Level Security):** mecanismo do PostgreSQL que filtra linhas por
   política; aqui garante que um tenant nunca lê/escreve dados de outro.
 - **FTS (Full-Text Search):** busca textual nativa do PostgreSQL (`to_tsvector` +
@@ -112,11 +115,11 @@ backend acessa o PostgreSQL; a IA pede contexto de memória por HTTP.
 
 ### 4.1 Enums
 
-| Enum           | Valores                                                  |
-| -------------- | -------------------------------------------------------- |
-| `MemoryScope`  | TENANT, CONTACT, COMPANY, LEAD, CONVERSATION, USER       |
-| `MemoryKind`   | FACT, PREFERENCE, SUMMARY, DECISION, RELATIONSHIP, OTHER |
-| `MemoryStatus` | ACTIVE, ARCHIVED, FORGOTTEN                              |
+| Enum           | Valores                                            |
+| -------------- | -------------------------------------------------- |
+| `MemoryScope`  | TENANT, USER, CONTACT, COMPANY, LEAD, CONVERSATION |
+| `MemoryKind`   | FACT, PREFERENCE, SUMMARY, EVENT, ENTITY, INSIGHT  |
+| `MemoryStatus` | ACTIVE, ARCHIVED, FORGOTTEN                        |
 
 ### 4.2 Tabela `ai_memory_items`
 
@@ -271,15 +274,17 @@ Passo a passo mínimo para reproduzir a Frente A:
 
 ## 9. Testes e verificação (estado honesto)
 
-| Verificação             | Estado        | Observação                                                                          |
-| ----------------------- | ------------- | ----------------------------------------------------------------------------------- |
-| `prisma validate`       | ✅ PASS       | schema válido com os modelos novos                                                  |
-| `prisma generate`       | ✅            | client regenerado com `AiMemoryItem`/`AiMemoryAccessLog`                            |
-| Typecheck (`tsc`)       | ✅            | limpo no módulo; resta 1 erro **pré-existente** no `calendar` (não é desta entrega) |
-| ESLint                  | ✅ 0 warnings | no módulo `ai-memory`                                                               |
-| Testes unitários (Jest) | ✅ 16 passam  | sanitizer + serviço (dedupe/reforço, LGPD, busca, bloqueios)                        |
-| Teste RLS cross-tenant  | ⏸️ gated      | roda com `RUN_RLS_INTEGRATION=1` e **Postgres real** (ambiente do cliente/CI)       |
-| Aplicação da migration  | ⏸️ pendente   | exige banco; aplicar em staging/CI antes de produção                                |
+| Verificação                     | Estado        | Observação                                                                                                                                                                   |
+| ------------------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `prisma validate`               | ✅ PASS       | schema válido com os modelos novos                                                                                                                                           |
+| `prisma generate`               | ✅            | client regenerado com `AiMemoryItem`/`AiMemoryAccessLog`                                                                                                                     |
+| Typecheck (`tsc`)               | ✅            | limpo no módulo; resta 1 erro **pré-existente** no `calendar` (não é desta entrega)                                                                                          |
+| ESLint                          | ✅ 0 warnings | no módulo `ai-memory`                                                                                                                                                        |
+| Testes unitários Fatia 1 (Jest) | ✅ 16 passam  | sanitizer + serviço (dedupe/reforço, LGPD, busca, bloqueios)                                                                                                                 |
+| Testes unitários Fatia 2 (Jest) | ✅ passam     | resumo determinístico, ingestão idempotente (guard de obsolescência), `forgetSubjectsInTx`, purge esquece memória, guarda de retenção (nunca deleta conversa/mensagem), cron |
+| Teste RLS cross-tenant          | ⏸️ gated      | roda com `RUN_RLS_INTEGRATION=1` e **Postgres real** (ambiente do cliente/CI)                                                                                                |
+| Aplicação da migration          | ⏸️ pendente   | Fatia 1 (sem tabela nova na Fatia 2); aplicar em staging/CI antes de produção                                                                                                |
+| Cron/scheduler + RabbitMQ real  | ⏸️ ambiente   | ingestão por cron e eventos só validam de ponta a ponta no ambiente do Carlos/CI                                                                                             |
 
 **Transparência:** a migration e o isolamento RLS só se validam de ponta a ponta com
 um PostgreSQL real, que não existe neste worktree de desenvolvimento. As asserções
@@ -290,9 +295,9 @@ fica gated para o ambiente do Carlos/CI.
 
 ## 10. Roteiro das próximas fatias
 
-- **Fatia 2 — Ingestão e retenção automáticas (Frente B).** Gerar `SUMMARY` de
-  conversas automaticamente; reter/arquivar histórico omnichannel sem apagar; ligar
-  o `forget` ao job de expurgo LGPD existente.
+- **Fatia 2 — Ingestão e retenção automáticas (Frente B).** ✅ Entregue para revisão
+  (detalhe na seção 12): resumo `SUMMARY` permanente por conversa resolvida, retenção
+  ilimitada travada por teste e `forget` amarrado ao expurgo LGPD.
 - **Fatia 3 — Busca semântica.** Instalar `pgvector`, promover `embedding` para
   `vector`, gerar embeddings e combinar FTS + similaridade (busca híbrida).
 - **Fatia 4 — Injeção na IA.** `ai-services` passa a buscar o contexto de memória
@@ -315,4 +320,70 @@ fica gated para o ambiente do Carlos/CI.
 
 ---
 
-_Fim do documento — Inova CRM AI · Spec 072 · Fatia 1._
+## 12. Fatia 2 — ingestão, retenção e esquecimento (entregue para revisão)
+
+A Fatia 2 operacionaliza as frentes **A** (resumo permanente pós-conversa) e **B**
+(retenção ilimitada) e amarra o **direito ao esquecimento** (LGPD) ao expurgo
+existente. **Não cria tabela nova** e **não toca o fluxo de mensagens de produção**.
+
+### 12.1 Resumo permanente por conversa (frentes A/B)
+
+`ConversationMemoryService` monta, de forma **determinística**, um resumo por conversa
+`RESOLVED` e grava como memória `SUMMARY` permanente (`expiresAt = null`):
+
+- **Escopo/sujeito:** `CONVERSATION` / `conversationId`; origem `sourceType=CONVERSATION`.
+- **Idempotência:** `dedupeKey = conversation:<id>:summary` — reenviar **reforça**,
+  não duplica. Uma **guarda de obsolescência** pula a conversa quando o resumo já
+  reflete a última mensagem (`resumo.updatedAt >= últimaMensagem.sentAt`), de modo que
+  varreduras repetidas **não inflam `occurrences`**.
+- **Conteúdo:** período, canal, contagem de mensagens (recebidas/enviadas) e trechos
+  da primeira/última mensagem — tudo passando pela sanitização de segredos do `upsert`.
+- **Por que determinístico:** o backend continua a **fonte da regra** e não chama LLM
+  aqui; o modelo real entra **atrás desta política** na Fatia 4, sem mudar o contrato.
+
+### 12.2 Gatilho (cron) e configuração
+
+Um cron em `PlatformJobsService` (`runConversationMemoryIngestion`) varre, por tenant,
+as conversas resolvidas recentes e garante o resumo de cada uma. Características:
+
+- **Lock Redis próprio** (`crm:cron:memory-ingest`) — só uma instância roda por vez.
+- **Fora do caminho de request** da conversa: zero latência/risco no atendimento;
+  se uma varredura falhar ou for perdida, a próxima reprocessa (auto-recuperação).
+- **Respeita `CRON_ENABLED`** (igual aos demais jobs).
+
+| Variável de ambiente           | Default      | Função                                       |
+| ------------------------------ | ------------ | -------------------------------------------- |
+| `CRON_MEMORY_INGEST_EXPR`      | `30 * * * *` | expressão cron da varredura (horária)        |
+| `MEMORY_INGEST_LOOKBACK_HOURS` | `25`         | janela de conversas resolvidas a reprocessar |
+| `MEMORY_INGEST_MAX_PER_TENANT` | `200`        | teto de conversas por tenant por varredura   |
+
+### 12.3 Retenção ilimitada (frente B) — travada por teste
+
+Confirmado que **nada** no backend apaga `conversations`/`conversation_messages` — o
+histórico omnichannel é retido por desenho. Um **teste-guarda** garante que o expurgo
+LGPD **nunca** deleta conversa ou mensagem. O índice `SUMMARY` permanente torna esse
+histórico **recuperável** por busca textual (e, na Fatia 3, semântica).
+
+### 12.4 Esquecimento amarrado ao expurgo LGPD (spec 018)
+
+Quando o expurgo LGPD faz _hard-delete_ de contato/lead/empresa _soft-deletado_ além
+do prazo, a memória de IA desses titulares precisa sumir junto. A Fatia 2 coleta os
+ids que serão expurgados e esquece a memória deles **na mesma transação** do delete
+(`AiMemoryService.forgetSubjectsInTx`), evitando memória **órfã** (se fosse depois do
+commit e o processo caísse, o titular já não existiria para ser reencontrado). O
+resultado do expurgo passa a reportar `aiMemoriesForgotten`.
+
+### 12.5 Checklist da Fatia 2
+
+- [x] `ConversationMemoryService` gera `SUMMARY` permanente idempotente por conversa resolvida.
+- [x] Guarda de obsolescência evita reforço espúrio em varreduras repetidas.
+- [x] Cron com lock próprio, janela/limite por env, fora do caminho de request.
+- [x] Retenção ilimitada travada por teste (purge nunca deleta conversa/mensagem).
+- [x] `forget` do titular amarrado ao expurgo LGPD, na mesma transação, com contagem.
+- [x] `tsc`, `eslint`, `prettier`, `jest` do módulo verdes.
+- [ ] Validar cron/RabbitMQ e comportamento multi-tenant real no ambiente do Carlos/CI.
+- [ ] Decisão de push/PR/deploy (fora do escopo: commit na branch, sem push).
+
+---
+
+_Fim do documento — Inova CRM AI · Spec 072 · Fatias 1–2._

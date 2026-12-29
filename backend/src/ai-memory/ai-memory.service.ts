@@ -216,6 +216,45 @@ export class AiMemoryService {
     return { forgotten: res.count };
   }
 
+  /**
+   * LGPD — esquece em lote vários titulares de um mesmo escopo DENTRO da
+   * transação do chamador (spec 072 fatia 2). Usado pelo purge LGPD (spec 018):
+   * esquecer na mesma tx do hard-delete evita que a memória vire órfã quando o
+   * titular já não existe para ser re-encontrado numa próxima varredura.
+   */
+  async forgetSubjectsInTx(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    scope: MemoryScope,
+    subjectIds: string[],
+    actorId = 'system:lgpd-purge',
+  ): Promise<{ forgotten: number }> {
+    if (subjectIds.length === 0) return { forgotten: 0 };
+    const res = await tx.aiMemoryItem.updateMany({
+      where: {
+        tenantId,
+        scope,
+        subjectId: { in: subjectIds },
+        status: { not: MemoryStatus.FORGOTTEN },
+      },
+      data: {
+        status: MemoryStatus.FORGOTTEN,
+        content: '',
+        title: null,
+        embedding: Prisma.DbNull,
+        importance: 0,
+      },
+    });
+    try {
+      await tx.aiMemoryAccessLog.create({
+        data: { tenantId, actorId, action: 'FORGET', scope, resultCount: res.count },
+      });
+    } catch {
+      // Trilha de acesso não deve derrubar o expurgo.
+    }
+    return { forgotten: res.count };
+  }
+
   /** LGPD — portabilidade: tudo que há sobre um titular. */
   async exportSubject(
     tenantId: string,

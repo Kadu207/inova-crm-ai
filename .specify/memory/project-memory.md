@@ -53,8 +53,14 @@ ROW LEVEL SECURITY`, policy `tenant_isolation` (USING+WITH CHECK em
   relatório na Fatia 7, grãos cliente/centro/investimento/OS (OS por cliente e
   geral); ROI por OS usa o vínculo de origem (`origin_*`) da Fatia 3.
 - **Spec 072 — memória permanente:** Fatia 1 = backbone da memória da IA (este
-  módulo) + esta memória de dev + documentação. Semântica/pgvector = Fatia 3;
-  ingestão automática + retenção/arquivamento = Fatia 2.
+  módulo) + esta memória de dev + documentação. **Fatia 2 (2026-12-29):** ingestão
+  automática de resumo permanente por conversa resolvida (`ConversationMemoryService`,
+  motor determinístico, `dedupeKey=conversation:<id>:summary`, `expiresAt` null, guard
+  de obsolescência), cron `crm:cron:memory-ingest` em `PlatformJobsService`, retenção
+  ilimitada travada por teste (purge nunca deleta `conversations`/`conversation_messages`)
+  e `forget` amarrado ao expurgo LGPD na mesma tx (`AiMemoryService.forgetSubjectsInTx`;
+  purge reporta `aiMemoriesForgotten`). Sem tabela nova. Semântica/pgvector = Fatia 3;
+  injeção de contexto na IA = Fatia 4.
 
 ## Como atualizar
 

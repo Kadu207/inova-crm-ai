@@ -1,6 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { MemoryScope } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { AiMemoryService } from '../ai-memory/ai-memory.service';
 
 export type LgpdPurgeResult = {
   retentionDays: number;
@@ -20,6 +22,7 @@ export type LgpdPurgeResult = {
     notificationTextsCleared: number;
     idempotencyRecords: number;
     fieldSyncOperations: number;
+    aiMemoriesForgotten: number;
   };
 };
 
@@ -30,6 +33,10 @@ export class LgpdService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
+    // Spec 072 fatia 2: quando ligado (sempre em produção, via módulo), o purge
+    // esquece a memória de IA do titular expurgado na mesma transação. Opcional
+    // para não acoplar os testes unitários existentes do purge.
+    @Optional() private readonly aiMemory?: AiMemoryService,
   ) {}
 
   retentionDays(): number {
@@ -67,6 +74,7 @@ export class LgpdService {
       notificationTextsCleared: 0,
       idempotencyRecords: 0,
       fieldSyncOperations: 0,
+      aiMemoriesForgotten: 0,
     };
     const refreshCutoff = new Date(
       Date.now() - this.envDays('RETENTION_REFRESH_TOKEN_DAYS', 30) * 24 * 60 * 60 * 1000,
@@ -89,6 +97,21 @@ export class LgpdService {
     for (const tenant of tenants) {
       const tenantWhere = { tenantId: tenant.id, deletedAt: { lte: cutoff } };
       const counts = await this.prisma.withTenant(tenant.id, async (tx) => {
+        // Spec 072 fatia 2: ids dos titulares que serão expurgados, coletados
+        // antes do delete para esquecer a memória de IA deles na MESMA transação.
+        let contactIds: string[] = [];
+        let leadIds: string[] = [];
+        let companyIds: string[] = [];
+        if (this.aiMemory) {
+          const [contactRows, leadRows, companyRows] = await Promise.all([
+            tx.contact.findMany({ where: tenantWhere, select: { id: true } }),
+            tx.lead.findMany({ where: tenantWhere, select: { id: true } }),
+            tx.company.findMany({ where: tenantWhere, select: { id: true } }),
+          ]);
+          contactIds = contactRows.map((r) => r.id);
+          leadIds = leadRows.map((r) => r.id);
+          companyIds = companyRows.map((r) => r.id);
+        }
         const [
           companies,
           contacts,
@@ -164,6 +187,15 @@ export class LgpdService {
             where: { tenantId: tenant.id, createdAt: { lte: fieldSyncCutoff } },
           }),
         ]);
+        let aiMemoriesForgotten = 0;
+        if (this.aiMemory) {
+          const forgotten = await Promise.all([
+            this.aiMemory.forgetSubjectsInTx(tx, tenant.id, MemoryScope.CONTACT, contactIds),
+            this.aiMemory.forgetSubjectsInTx(tx, tenant.id, MemoryScope.LEAD, leadIds),
+            this.aiMemory.forgetSubjectsInTx(tx, tenant.id, MemoryScope.COMPANY, companyIds),
+          ]);
+          aiMemoriesForgotten = forgotten.reduce((acc, r) => acc + r.forgotten, 0);
+        }
         return {
           companies: companies.count,
           contacts: contacts.count,
@@ -179,6 +211,7 @@ export class LgpdService {
           notificationTextsCleared: notificationTexts.count,
           idempotencyRecords: idempotencyRecords.count,
           fieldSyncOperations: fieldSyncOperations.count,
+          aiMemoriesForgotten,
         };
       });
 
@@ -196,6 +229,7 @@ export class LgpdService {
       totals.notificationTextsCleared += counts.notificationTextsCleared;
       totals.idempotencyRecords += counts.idempotencyRecords;
       totals.fieldSyncOperations += counts.fieldSyncOperations;
+      totals.aiMemoriesForgotten += counts.aiMemoriesForgotten;
     }
 
     const result: LgpdPurgeResult = {

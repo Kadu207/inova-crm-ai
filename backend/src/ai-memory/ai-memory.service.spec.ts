@@ -147,4 +147,52 @@ describe('AiMemoryService', () => {
       expect(aiMemoryAccessLog.create.mock.calls[0][0].data.action).toBe('READ');
     });
   });
+
+  describe('forgetSubjectsInTx (spec 072 fatia 2 — forget em lote no purge)', () => {
+    it('esquece em lote (tombstone) na tx do chamador e audita FORGOTTEN', async () => {
+      const { prisma } = makePrisma();
+      const service = new AiMemoryService(prisma);
+      const updateMany = jest.fn().mockResolvedValue({ count: 2 });
+      const logCreate = jest.fn().mockResolvedValue({});
+      const tx = {
+        aiMemoryItem: { updateMany },
+        aiMemoryAccessLog: { create: logCreate },
+      };
+      const res = await service.forgetSubjectsInTx(tx as never, tenantId, MemoryScope.CONTACT, [
+        'a',
+        'b',
+      ]);
+      expect(res).toEqual({ forgotten: 2 });
+      const arg = updateMany.mock.calls[0][0];
+      expect(arg.where).toEqual(
+        expect.objectContaining({
+          tenantId,
+          scope: MemoryScope.CONTACT,
+          subjectId: { in: ['a', 'b'] },
+          status: { not: MemoryStatus.FORGOTTEN },
+        }),
+      );
+      expect(arg.data).toEqual(
+        expect.objectContaining({
+          status: MemoryStatus.FORGOTTEN,
+          content: '',
+          title: null,
+          importance: 0,
+        }),
+      );
+      expect(logCreate).toHaveBeenCalled();
+      expect(logCreate.mock.calls[0][0].data.action).toBe('FORGET');
+      expect(logCreate.mock.calls[0][0].data.actorId).toBe('system:lgpd-purge');
+    });
+
+    it('é no-op quando a lista de titulares está vazia', async () => {
+      const { prisma } = makePrisma();
+      const service = new AiMemoryService(prisma);
+      const updateMany = jest.fn();
+      const tx = { aiMemoryItem: { updateMany }, aiMemoryAccessLog: { create: jest.fn() } };
+      const res = await service.forgetSubjectsInTx(tx as never, tenantId, MemoryScope.LEAD, []);
+      expect(res).toEqual({ forgotten: 0 });
+      expect(updateMany).not.toHaveBeenCalled();
+    });
+  });
 });
