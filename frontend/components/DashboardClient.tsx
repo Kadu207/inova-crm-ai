@@ -9,12 +9,21 @@ import { LoadingState } from '@/components/LoadingState';
 import { PageHeader } from '@/components/PageHeader';
 import { StatusBadge } from '@/components/StatusBadge';
 import { apiFetch } from '@/lib/api';
+import { BarChart, PieChart } from '@/components/Charts';
+import type { ChartItem } from '@/lib/dashboard-charts';
 
 type DashboardSummary = {
   leadsActive: number;
   opportunitiesOpen: number;
   conversationsOpen: number;
   pipelineValue: number;
+};
+
+type DashboardCharts = {
+  leadsByStatus: { total: number; slices: ChartItem[] };
+  conversationsByChannel: { total: number; slices: ChartItem[] };
+  leadsByMonth: { total: number; bars: ChartItem[] };
+  serviceOrdersByStatus: { total: number; bars: ChartItem[] };
 };
 
 type ActivityItem = {
@@ -75,14 +84,16 @@ function kindTone(kind: ActivityItem['kind']): 'ok' | 'warn' | 'bad' | 'neutral'
 export function DashboardClient() {
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [activity, setActivity] = useState<ActivityItem[] | null>(null);
+  const [charts, setCharts] = useState<DashboardCharts | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const [summaryResult, activityResult] = await Promise.all([
+      const [summaryResult, activityResult, chartsResult] = await Promise.all([
         apiFetch<DashboardSummary>('/dashboard/summary'),
         apiFetch<ActivityItem[]>('/dashboard/activity?limit=20'),
+        apiFetch<DashboardCharts>('/dashboard/charts'),
       ]);
       if (cancelled) return;
       if (!summaryResult.ok) {
@@ -98,6 +109,7 @@ export function DashboardClient() {
       } else {
         setActivity([]);
       }
+      setCharts(chartsResult.ok ? chartsResult.data : null);
     })();
     return () => {
       cancelled = true;
@@ -138,6 +150,30 @@ export function DashboardClient() {
               hint="soma do funil aberto"
             />
           </div>
+          {charts ? (
+            <div className="mt-6 grid gap-4 xl:grid-cols-2">
+              <PieChart
+                title="Leads por status"
+                items={charts.leadsByStatus.slices}
+                total={charts.leadsByStatus.total}
+              />
+              <PieChart
+                title="Conversas por canal"
+                items={charts.conversationsByChannel.slices}
+                total={charts.conversationsByChannel.total}
+              />
+              <BarChart
+                title="Leads criados — últimos 6 meses"
+                items={charts.leadsByMonth.bars}
+                total={charts.leadsByMonth.total}
+              />
+              <BarChart
+                title="Ordens de serviço por status"
+                items={charts.serviceOrdersByStatus.bars}
+                total={charts.serviceOrdersByStatus.total}
+              />
+            </div>
+          ) : null}
           <section className="mt-6 card-panel">
             <h2 className="font-display text-lg text-bone">Atividade recente</h2>
             {activity === null ? (
