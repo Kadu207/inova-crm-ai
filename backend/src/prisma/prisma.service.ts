@@ -251,6 +251,24 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
   get idempotencyRecord() {
     return this.client.idempotencyRecord;
   }
+  get financeAccount() {
+    return this.client.financeAccount;
+  }
+  get financeChartAccount() {
+    return this.client.financeChartAccount;
+  }
+  get financeCostCenter() {
+    return this.client.financeCostCenter;
+  }
+  get financeEntry() {
+    return this.client.financeEntry;
+  }
+  get financeInstallment() {
+    return this.client.financeInstallment;
+  }
+  get financeUserPermission() {
+    return this.client.financeUserPermission;
+  }
 
   $transaction(...args: Parameters<PrismaClient['$transaction']>) {
     return (
