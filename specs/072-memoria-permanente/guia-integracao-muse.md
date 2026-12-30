@@ -1,6 +1,6 @@
 # Guia de Integração — Spec 072 (Memória Permanente) → Inova CRM AI
 
-**Versão:** 1.1 · **Data:** 2026-12-29 · **Branch:** `claude/objective-boyd-209316` · **Commit topo:** `a07e15e`
+**Versão:** 1.2 · **Data:** 2026-12-30 · **Branch:** `claude/objective-boyd-209316` · **Commit topo:** `34c8404`
 **Para:** MUSE (integração no Inova CRM AI em produção)
 **Natureza:** runbook operacional. Detalhe técnico/arquitetural em
 [`documentacao-memoria-permanente.md`](documentacao-memoria-permanente.md). **Nenhum segredo** aqui.
@@ -13,8 +13,12 @@
 
 ## 1. O que está sendo entregue
 
-- **1 branch**, **8 commits** (fatias 1→5 + correção de acesso SUPPORT + fecho de bloqueios
-  de gate não-072 + docs), topo `a07e15e`, publicada em `origin` (GitHub) e `gitlab`.
+- **1 branch**, **9 commits da Spec 072** (fatias 1→5 + correção de acesso SUPPORT + fecho de
+  bloqueios de gate não-072 + docs) **+ 1 merge de sincronização com a `main` atual**
+  (`34c8404`), topo `34c8404`, publicada em `origin` (GitHub) e `gitlab`.
+  **PR [#98](https://github.com/Kadu207/inova-crm-ai/pull/98)** aberto, com **CI 100% verde**
+  (Quality Gate, Build api+frontend, Secret scan, CodeRabbit) e estado **CLEAN / MERGEABLE** —
+  sem conflito, pronto para o MUSE integrar.
 - **1 migration aditiva:** `backend/prisma/migrations/20261229120000_memoria_permanente/`
   — cria 2 tabelas (`ai_memory_items`, `ai_memory_access_log`) com **RLS desde o
   nascimento**, índice **GIN FTS** em português e grants mínimos ao papel `crm_app`.
@@ -49,20 +53,27 @@ histórico; C: memória do agente de dev) estão na seção 1 do documento mestr
 ## 3. Receber o código (já publicado nos remotes)
 
 O código está **committado e publicado** na branch `claude/objective-boyd-209316` em
-**`origin` (GitHub)** e **`gitlab`** — autorizado pelo Carlos, **sem merge em `main` e sem
-deploy** (a integração/deploy é do MUSE). No repo de destino:
+**`origin` (GitHub)** e **`gitlab`**, e a branch já foi **sincronizada com a `main` atual**
+(merge `34c8404`) — então o **PR [#98](https://github.com/Kadu207/inova-crm-ai/pull/98)** está
+**CLEAN / MERGEABLE** com **CI 100% verde**. Autorizado pelo Carlos, **sem merge em `main` e
+sem deploy** (a integração/deploy é do MUSE). No repo de destino:
 
 ```bash
 git fetch origin claude/objective-boyd-209316
 git log --oneline main..origin/claude/objective-boyd-209316   # confere os commits da 072
-git merge --no-ff origin/claude/objective-boyd-209316          # ou cherry-pick (política do MUSE)
+git merge --no-ff origin/claude/objective-boyd-209316          # sem conflito (já sincronizada)
 ```
 
 Commits da Spec 072 a conferir: `53d4b5f` (f1), `3b3118d` (f2), `7abe2f0` (f3), `98da0cf`
-(f4), `b46074b` (f5), `3097229` (correção de acesso SUPPORT) e `a07e15e` (fecho de
-bloqueios de gate não-072). A branch também carrega
-specs anteriores já integradas (045→071) — faça merge/cherry-pick conforme a base do CRM
-de destino.
+(f4), `b46074b` (f5), `3097229` (correção de acesso SUPPORT), `a07e15e` (fecho de
+bloqueios de gate não-072) e o merge de sincronização `34c8404`. A branch também carrega
+specs anteriores já integradas (045→074, incluídas as da `main` mais recente) — faça
+merge/cherry-pick conforme a base do CRM de destino.
+
+> **Coincidência de numeração (atenção):** na `main` atual, o número "072" já é usado por
+> `specs/072-proposta-dados-cliente-pagamento`. Esta entrega é a **memória permanente**, em
+> `specs/072-memoria-permanente` — pastas distintas, que convivem sem colisão de arquivos.
+> O "072" é só coincidência de numeração, **não** o mesmo trabalho.
 
 ---
 

@@ -1,11 +1,15 @@
 # Relatório de Validação — Spec 072 (Memória Permanente)
 
-**Data:** 2026-12-29 · **Branch:** `claude/objective-boyd-209316` · **Commit topo:** `a07e15e`
+**Data:** 2026-12-30 · **Branch:** `claude/objective-boyd-209316` · **Commit topo:** `34c8404`
 **Autor:** Agente de desenvolvimento (Inova TI) · **Método:** EDD (só se declara validado com evidência e seu alcance)
 
 > Rodado neste worktree de desenvolvimento (sem Postgres/Redis/ai-services reais).
 > Resumo: **a Spec 072 está validada e limpa**, e os **2 bloqueios de código** fora da 072
 > (financeiro/Spec 071 + tipo no calendar) foram **fechados** a pedido do dono do produto.
+> A branch foi **sincronizada com a `main` atual** (merge `34c8404`, único conflito em
+> `schema.prisma`, aditivo e resolvido) e o **PR [#98](https://github.com/Kadu207/inova-crm-ai/pull/98)**
+> está **CLEAN / MERGEABLE** com **CI 100% verde** (Quality Gate, Build api+frontend, Secret
+> scan, CodeRabbit).
 > O `npm run gate` completo **não** fica 100% verde neste worktree por **dívida repo-wide
 > pré-existente** (prettier/lint de todo o monorepo) e **itens de ambiente** (sem DB; e2e
 > precisa do stack rodando) — nada disso é Spec 072 (seção 4).
@@ -14,21 +18,23 @@
 
 ## 1. Veredito
 
-| Item                                                          | Resultado                                                 |
-| ------------------------------------------------------------- | --------------------------------------------------------- |
-| Suites da Spec 072 (ai-memory + platform-jobs)                | ✅ **verdes** (62 passam + 1 _skip_ gated RLS)            |
-| Backend unit **completo** (`test:unit`)                       | ✅ **73 suites, 0 falhas** (4 skipped = integração gated) |
-| Segurança de acesso (SUPPORT) do AiMemoryController           | ✅ **corrigido** (negado; registrado no spec-050)         |
-| 2 bloqueios de código **não-072** (071 finance + calendar)    | ✅ **FECHADOS** (commit `a07e15e`)                        |
-| Gate: `typecheck`, `unit`, `contract`, `ai-pytest`, artefatos | ✅ **PASS**                                               |
-| Prisma schema (`prisma validate`)                             | ✅ **válido** 🚀 (inclui os modelos do 072)               |
-| ESLint do módulo 072 / Prettier dos arquivos tocados          | ✅ 0 warnings / conforme                                  |
-| Foundation gate (`--phase=1`) no pre-commit **e** no pre-push | ✅ **GATE_PASS**                                          |
-| `npm run gate` **completo**                                   | ⚠️ vermelho só por **repo-wide/ambiente** (ver seção 4)   |
+| Item                                                           | Resultado                                                                                     |
+| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Suites da Spec 072 (ai-memory + platform-jobs)                 | ✅ **verdes** (62 passam + 1 _skip_ gated RLS)                                                |
+| Backend unit **completo** (`test:unit`), pós-merge             | ✅ **75 suites, 0 falhas** (1000 testes; 31 skipped = integração gated)                       |
+| Segurança de acesso (SUPPORT) do AiMemoryController            | ✅ **corrigido** (negado; registrado no spec-050)                                             |
+| 2 bloqueios de código **não-072** (071 finance + calendar)     | ✅ **FECHADOS** (commit `a07e15e`)                                                            |
+| Gate: `typecheck`, `unit`, `contract`, `ai-pytest`, artefatos  | ✅ **PASS**                                                                                   |
+| Prisma schema (`prisma validate`)                              | ✅ **válido** 🚀 (inclui os modelos do 072)                                                   |
+| ESLint do módulo 072 / Prettier dos arquivos tocados           | ✅ 0 warnings / conforme                                                                      |
+| Foundation gate (`--phase=1`) no pre-commit **e** no pre-push  | ✅ **GATE_PASS**                                                                              |
+| `npm run gate` **completo**                                    | ⚠️ vermelho só por **repo-wide/ambiente** (ver seção 4)                                       |
+| Sincronização com a `main` + **CI do PR #98** (GitHub Actions) | ✅ merge `34c8404` sem conflito · **Quality Gate / Build / Gitleaks / CodeRabbit todos PASS** |
 
 **Conclusão:** a entrega da Spec 072 está **pronta, testada, corrigida e documentada**, e
-os **2 bloqueios de código** que você mandou fechar estão **fechados** — a etapa `unit` do
-gate agora passa (73 suites, 0 falhas). O `npm run gate` **completo** não atinge 100% verde
+os **2 bloqueios de código** que você mandou fechar estão **fechados**. Após **sincronizar a
+branch com a `main` atual** (merge `34c8404`), a etapa `unit` passa com **75 suites, 0 falhas
+(1000 testes)** e o **PR #98 fechou com CI 100% verde**. O `npm run gate` **completo** não atinge 100% verde
 neste worktree por **dívida pré-existente de todo o monorepo** (prettier em 719 arquivos,
 warnings de ESLint de outros workspaces) e por **itens de ambiente** (`prisma-validate` sem
 `DATABASE_URL`; `e2e` Playwright precisa do app/DB rodando). O fluxo do projeto versiona e
@@ -62,6 +68,14 @@ DATABASE_URL=… npx prisma validate → "The schema is valid 🚀"
 [WARN] security-audit (waived em docs/security/npm-audit-waivers.md)
 
 # foundation gate (--phase=1) no pre-commit e no pre-push de cada commit → GATE_PASS
+
+# APÓS sincronizar a branch com a main (merge 34c8404) — 2026-12-30
+npx jest   (test:unit completo, pós-merge)
+→ Test Suites: 4 skipped, 75 passed, 75 of 79 total · Tests: 31 skipped, 1000 passed, 1031
+npx tsc --noEmit (backend, pós-merge) → limpo
+pre-push quality-gate (origin) → GATE_PASS · push origin + gitlab (6451ed2..34c8404)
+PR #98 (GitHub Actions): Quality Gate PASS · Build api+frontend PASS · Secret scan PASS · CodeRabbit PASS
+estado do PR: mergeable=MERGEABLE · mergeStateStatus=CLEAN
 ```
 
 As suites verdes cobrem: dedupe/reforço idempotente, LGPD (forget/export, exclusão de
@@ -113,8 +127,9 @@ era parte dos "2 bloqueios":
 | `security-audit`  | high findings já **waived**                                                                  | Supply chain (non-blocking)                  |
 
 > Honestidade (EDD): nenhum item acima é causado pela Spec 072 — provado por
-> `git diff --name-only 711f754..HEAD` (os commits da 072 tocam só `ai-memory/`,
-> `platform-jobs/`, `ai-agents/`, `lgpd/`, `prisma/`, `app.module.ts` e docs/specs do 072).
+> `git diff --name-only 711f754..6451ed2` (os **9 commits da 072**, antes do merge de
+> sincronização, tocam só `ai-memory/`, `platform-jobs/`, `ai-agents/`, `lgpd/`, `prisma/`,
+> `app.module.ts` e docs/specs do 072; o merge `34c8404` apenas traz a `main` atual).
 > **Não** reformatei os 719 arquivos nem mexi no lint de outros workspaces: seria uma
 > mudança repo-wide arriscada, fora do escopo e sem relação com a memória permanente. O
 > fluxo do projeto gateia commit/push com o **foundation gate** (`--phase=1` = GATE_PASS);
