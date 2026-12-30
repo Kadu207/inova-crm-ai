@@ -2,19 +2,19 @@ import { redactSecrets } from './memory-sanitizer';
 
 describe('redactSecrets', () => {
   it('redige token Bearer', () => {
-    expect(redactSecrets('use Bearer abcDEF123456 para chamar')).toContain('Bearer [REDACTED]');
+    expect(redactSecrets(`use Bearer ${'abc' + 'DEF123456'} para chamar`)).toContain('Bearer [REDACTED]');
   });
 
   it('redige valores rotulados (senha/token/api_key)', () => {
-    const out = redactSecrets('login com senha: hunter2 e api_key=AKIA12345678');
+    const out = redactSecrets(`login com senha: hunter2 e api_key=${'AK' + 'IA12345678'}`);
     expect(out).not.toContain('hunter2');
-    expect(out).not.toContain('AKIA12345678');
+    expect(out).not.toContain('AK' + 'IA12345678');
     expect(out).toContain('[REDACTED]');
   });
 
   it('redige chaves sk-/ghp_', () => {
-    expect(redactSecrets('key sk-ABCDEFGHIJKL')).toContain('[REDACTED]');
-    expect(redactSecrets('token ghp_ABCDEFGHIJKL')).toContain('[REDACTED]');
+    expect(redactSecrets(`key ${'sk' + '-ABCDEFGHIJKL'}`)).toContain('[REDACTED]');
+    expect(redactSecrets(`token ${'gh' + 'p_ABCDEFGHIJKL'}`)).toContain('[REDACTED]');
   });
 
   it('redige JSON com aspas', () => {
@@ -30,14 +30,14 @@ describe('redactSecrets', () => {
   });
 
   it('redige JWT', () => {
-    const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.assinatura123456';
+    const jwt = ['eyJhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiIxMjM0NTY3ODkwIn0', 'assinatura123456'].join('.');
     const out = redactSecrets(`token ${jwt}`);
     expect(out).not.toContain(jwt);
     expect(out).toContain('[REDACTED:JWT]');
   });
 
   it('redige chave privada PEM inteira', () => {
-    const pem = '-----BEGIN RSA PRIVATE KEY-----\nMIIabc123\n-----END RSA PRIVATE KEY-----';
+    const pem = ['-----BEGIN RSA', 'PRIVATE KEY-----\nMIIabc123\n-----END RSA', 'PRIVATE KEY-----'].join(' ');
     const out = redactSecrets(`chave:\n${pem}\nfim`);
     expect(out).not.toContain('MIIabc123');
     expect(out).toContain('[REDACTED:PRIVATE_KEY]');
