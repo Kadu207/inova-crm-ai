@@ -6,9 +6,11 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
-import { AuditAction, Prisma, UserRole } from '../generated/prisma/client';
+import { AuditAction, MemoryKind, MemoryScope, Prisma, UserRole } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { EventsService } from '../events/events.service';
+import { AiMemoryService } from '../ai-memory/ai-memory.service';
+import { canReceiveMemoryTitle } from '../ai-memory/memory-policy';
 import {
   IdempotencyAttempt,
   IdempotencyService,
@@ -74,6 +76,18 @@ export interface RunInput {
   conversationId?: string;
 }
 
+/**
+ * Spec 075 fatia 4: contexto de memória recuperado para o run. Forma compacta e
+ * segura (sem conteúdo cru) — serve para o humano ver "o que a IA lembrou" ao aprovar.
+ */
+export interface AgentMemoryContextItem {
+  id: string;
+  scope: MemoryScope;
+  kind: MemoryKind;
+  title: string | null;
+  importance: number;
+}
+
 export interface AgentRunResult {
   id: string;
   agentId: AgentId;
@@ -81,6 +95,8 @@ export interface AgentRunResult {
   status: string;
   content: string;
   createdAt?: Date;
+  /** Spec 075 fatia 4: memória relevante anexada (nunca entra no rascunho enviável). */
+  memory?: AgentMemoryContextItem[];
 }
 
 @Injectable()
@@ -90,6 +106,8 @@ export class AiAgentsService {
     private readonly prisma: PrismaService,
     private readonly events: EventsService,
     @Optional() idempotency?: IdempotencyService,
+    // Spec 075 fatia 4: memória da IA. Opcional → sem ela, o run segue igual ao de hoje.
+    @Optional() private readonly memory?: AiMemoryService,
   ) {
     this.idempotency = idempotency ?? new IdempotencyService(prisma);
   }
@@ -149,6 +167,10 @@ export class AiAgentsService {
       throw new BadRequestException('Sugestão com preço é recusada pelo backend');
     }
 
+    // Spec 075 fatia 4: recupera memória relevante para anexar como contexto. Nunca
+    // entra no rascunho enviável (as guardas acima cobrem só `suggestion.content`).
+    const memory = await this.gatherMemory(tenantId, role, input, attempt.actorId ?? userId);
+
     const pending: { payload: Record<string, unknown>; eventId: string }[] = [];
     const outcome = await this.idempotency.executeCreate<AgentRunResult>({
       tenantId,
@@ -173,7 +195,15 @@ export class AiAgentsService {
               status: 'pending_approval',
               requestedBy: userId,
               requiresHumanApproval: true,
-            } as Prisma.InputJsonValue,
+              // Sem título na cópia persistida: metadata não vaza título de
+              // memória (Spec 075); forget limpa as entradas pelo id.
+              memoryContext: memory.map((m) => ({
+                id: m.id,
+                scope: m.scope,
+                kind: m.kind,
+                importance: m.importance,
+              })),
+            } as unknown as Prisma.InputJsonValue,
           },
         });
         await tx.auditLog.create({
@@ -204,13 +234,14 @@ export class AiAgentsService {
           status: 'pending_approval',
           content: suggestion.content,
           createdAt: row.createdAt,
+          memory,
         };
       },
       reload: async (tx, id) => {
         const row = await tx.aiSuggestion.findFirst({
           where: { id, tenantId, kind: `agent:${agent.id}` },
         });
-        return row ? this.toResult(row) : null;
+        return row ? this.toResult(row, role) : null;
       },
       snapshot: () =>
         pending.length
@@ -252,7 +283,7 @@ export class AiAgentsService {
       orderBy: { createdAt: 'desc' },
       take: 50,
     });
-    return rows.map((row) => this.toResult(row));
+    return rows.map((row) => this.toResult(row, role));
   }
 
   async decide(
@@ -318,17 +349,32 @@ export class AiAgentsService {
       eventId: pending.eventId,
       duplicate: false,
     });
-    return this.toResult(updated);
+    return this.toResult(updated, role);
   }
 
-  private toResult(row: {
-    id: string;
-    kind: string;
-    content: string;
-    metadata: unknown;
-    createdAt?: Date;
-  }): AgentRunResult {
+  private toResult(
+    row: {
+      id: string;
+      kind: string;
+      content: string;
+      metadata: unknown;
+      createdAt?: Date;
+    },
+    role?: UserRole,
+  ): AgentRunResult {
     const metadata = (row.metadata ?? {}) as Record<string, unknown>;
+    // Spec 075: replay reconstrói a memória do metadata; título só para
+    // ADMIN/MANAGER (cópias antigas com título não vazam p/ SALES/SUPPORT).
+    const showTitle = role !== undefined && canReceiveMemoryTitle(role);
+    const memory = Array.isArray(metadata.memoryContext)
+      ? (metadata.memoryContext as AgentMemoryContextItem[]).map((m) => ({
+          id: m.id,
+          scope: m.scope,
+          kind: m.kind,
+          title: showTitle ? (m.title ?? null) : null,
+          importance: m.importance,
+        }))
+      : [];
     return {
       id: row.id,
       agentId: String(metadata.agentId ?? row.kind.replace('agent:', '')) as AgentId,
@@ -336,7 +382,60 @@ export class AiAgentsService {
       status: String(metadata.status ?? 'pending_approval'),
       content: row.content,
       createdAt: row.createdAt,
+      memory,
     };
+  }
+
+  /**
+   * Spec 075 fatia 4: recupera top-K de memória relevante para o run, nos escopos que
+   * o run conhece (TENANT sempre; CONVERSATION quando há `conversationId`), priorizada
+   * pelo texto do run. Reaproveita FTS (fatia 1) e a semântica (fatia 3) via
+   * `AiMemoryService.context`. Degradação honesta: sem serviço, erro ou vazio → `[]`;
+   * nunca lança e nunca toca o rascunho enviável.
+   */
+  private async gatherMemory(
+    tenantId: string,
+    role: UserRole,
+    input: RunInput,
+    actorId: string,
+  ): Promise<AgentMemoryContextItem[]> {
+    // Spec 075: injeção de memória só p/ ADMIN/MANAGER (+SUPER_ADMIN da
+    // plataforma). SALES/SUPPORT/VIEWER não recebem título nem contexto.
+    if (!this.memory || !canReceiveMemoryTitle(role)) return [];
+    const rawLimit = Number(process.env.AI_AGENT_MEMORY_LIMIT);
+    const limit = Math.min(
+      20,
+      Math.max(1, Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : 5),
+    );
+    const q = (input.context ?? '').trim().slice(0, 300) || undefined;
+    const scopes: { scope: MemoryScope; subjectId?: string }[] = [{ scope: MemoryScope.TENANT }];
+    if (input.conversationId) {
+      scopes.push({ scope: MemoryScope.CONVERSATION, subjectId: input.conversationId });
+    }
+    const byId = new Map<string, AgentMemoryContextItem>();
+    for (const target of scopes) {
+      try {
+        const items = await this.memory.context(
+          tenantId,
+          { scope: target.scope, subjectId: target.subjectId, q, limit },
+          actorId,
+        );
+        for (const item of items) {
+          if (!byId.has(item.id)) {
+            byId.set(item.id, {
+              id: item.id,
+              scope: item.scope,
+              kind: item.kind,
+              title: item.title ?? null,
+              importance: item.importance,
+            });
+          }
+        }
+      } catch {
+        // degradação honesta: memória indisponível não derruba o run
+      }
+    }
+    return [...byId.values()].sort((a, b) => b.importance - a.importance).slice(0, limit);
   }
 
   /** Motor determinístico: funciona sem provedor externo; LLM futuro entra atrás desta política. */

@@ -158,6 +158,12 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
   get aiSuggestion() {
     return this.client.aiSuggestion;
   }
+  get aiMemoryItem() {
+    return this.client.aiMemoryItem;
+  }
+  get aiMemoryAccessLog() {
+    return this.client.aiMemoryAccessLog;
+  }
   get auditLog() {
     return this.client.auditLog;
   }

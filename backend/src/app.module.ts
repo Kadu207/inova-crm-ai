@@ -30,6 +30,7 @@ import { WebhooksModule } from './webhooks/webhooks.module';
 import { EventsModule } from './events/events.module';
 import { AiToolbeltModule } from './ai-toolbelt/ai-toolbelt.module';
 import { AiAgentsModule } from './ai-agents/ai-agents.module';
+import { AiMemoryModule } from './ai-memory/ai-memory.module';
 import { SaasModule } from './saas/saas.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { LgpdModule } from './lgpd/lgpd.module';
@@ -107,6 +108,7 @@ import { NotificationsModule } from './notifications/notifications.module';
     EventsModule,
     AiToolbeltModule,
     AiAgentsModule,
+    AiMemoryModule,
     SaasModule,
     DashboardModule,
     LgpdModule,

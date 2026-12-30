@@ -231,6 +231,12 @@ services:
       CHATWOOT_SYNC_WEBHOOK_SECRET: ${CHATWOOT_SYNC_WEBHOOK_SECRET:-}
       CHATWOOT_HMAC_REQUIRED: ${CHATWOOT_HMAC_REQUIRED:-false}
       IDEMPOTENCY_REQUIRE_KEY: ${IDEMPOTENCY_REQUIRE_KEY:-false}
+      # Spec 075: kill-switch so da memoria permanente (default ligado;
+      # false desliga leitura/injecao/ingestao/crons de memoria, sem afetar
+      # SLA/LGPD/agenda). Embeddings seguem desligados sem AI_EMBEDDINGS_URL.
+      AI_MEMORY_ENABLED: ${AI_MEMORY_ENABLED:-true}
+      AI_EMBEDDINGS_URL: ${AI_EMBEDDINGS_URL:-}
+      AI_EMBEDDINGS_MODEL: ${AI_EMBEDDINGS_MODEL:-}
       WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
       AI_BASE_URL: http://ai:8000
       AI_API_TOKEN: ${AI_API_TOKEN:-}
