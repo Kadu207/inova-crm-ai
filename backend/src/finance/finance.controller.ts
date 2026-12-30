@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Patch, Body, Param, Res } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Body, Param, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { FinanceService } from './finance.service';
@@ -7,16 +7,26 @@ import { CurrentUser, TenantId } from '../common/decorators/tenant.decorator';
 import { JwtPayload } from '../common/constants';
 import { IdempotencyKey, unwrapIdempotent } from '../idempotency/idempotency-key.decorator';
 import { Roles } from '../common/constants';
-import { UserRole } from '../generated/prisma/client';
+import { FinancePermission, UserRole } from '../generated/prisma/client';
+import { FinancePermissionGuard } from '../finance-management/permissions/finance-permission.guard';
+import { RequireFinancePermission } from '../finance-management/permissions/finance-permission.decorator';
 
+/**
+ * Recebimentos/invoices existentes sob a permissão financeira granular
+ * (Spec 071): revogar FIN_VIEW de um MANAGER bloqueia leitura e cobrança
+ * aqui também; ADMIN mantém. Guard fail-closed: rota nova sem
+ * @RequireFinancePermission nasce fechada.
+ */
 @ApiTags('finance')
 @ApiBearerAuth()
+@UseGuards(FinancePermissionGuard)
 @Controller('invoices')
 export class FinanceController {
   constructor(private readonly financeService: FinanceService) {}
 
   @Get()
   @Roles(UserRole.ADMIN, UserRole.MANAGER)
+  @RequireFinancePermission(FinancePermission.FIN_VIEW)
   @ApiOperation({ summary: 'List invoices' })
   findAll(@TenantId() tenantId: string) {
     return this.financeService.findAll(tenantId);
@@ -24,6 +34,7 @@ export class FinanceController {
 
   @Get('receivables/summary')
   @Roles(UserRole.ADMIN, UserRole.MANAGER)
+  @RequireFinancePermission(FinancePermission.FIN_VIEW)
   @ApiOperation({ summary: 'Receivables summary (open/overdue/received)' })
   receivablesSummary(@TenantId() tenantId: string) {
     return this.financeService.receivablesSummary(tenantId);
@@ -31,6 +42,7 @@ export class FinanceController {
 
   @Post('receivables/alerts/run')
   @Roles(UserRole.ADMIN, UserRole.MANAGER)
+  @RequireFinancePermission(FinancePermission.FIN_VIEW)
   @ApiOperation({ summary: 'Run receivable due/overdue alerts now' })
   runAlerts(@TenantId() tenantId: string) {
     return this.financeService.runReceivableAlerts(tenantId);
@@ -38,6 +50,7 @@ export class FinanceController {
 
   @Get(':id')
   @Roles(UserRole.ADMIN, UserRole.MANAGER)
+  @RequireFinancePermission(FinancePermission.FIN_VIEW)
   @ApiOperation({ summary: 'Get invoice' })
   findOne(@TenantId() tenantId: string, @Param('id') id: string) {
     return this.financeService.findOne(tenantId, id);
@@ -45,6 +58,7 @@ export class FinanceController {
 
   @Post()
   @Roles(UserRole.ADMIN, UserRole.MANAGER)
+  @RequireFinancePermission(FinancePermission.FIN_POST)
   @ApiOperation({ summary: 'Create invoice' })
   async create(
     @TenantId() tenantId: string,
@@ -64,6 +78,7 @@ export class FinanceController {
 
   @Patch(':id')
   @Roles(UserRole.ADMIN, UserRole.MANAGER)
+  @RequireFinancePermission(FinancePermission.FIN_EDIT)
   @ApiOperation({ summary: 'Update invoice' })
   update(@TenantId() tenantId: string, @Param('id') id: string, @Body() dto: UpdateInvoiceDto) {
     return this.financeService.update(tenantId, id, dto);
@@ -71,6 +86,7 @@ export class FinanceController {
 
   @Post(':id/approve')
   @Roles(UserRole.ADMIN, UserRole.MANAGER)
+  @RequireFinancePermission(FinancePermission.FIN_POST)
   @ApiOperation({ summary: 'Approve invoice (HITL)' })
   approve(@TenantId() tenantId: string, @Param('id') id: string) {
     return this.financeService.approve(tenantId, id);
@@ -78,6 +94,7 @@ export class FinanceController {
 
   @Post(':id/pay')
   @Roles(UserRole.ADMIN)
+  @RequireFinancePermission(FinancePermission.FIN_SETTLE)
   @ApiOperation({ summary: 'Mark receivable as settled (quitado)' })
   async markPaid(
     @TenantId() tenantId: string,
@@ -98,6 +115,7 @@ export class FinanceController {
 
   @Post(':id/payments')
   @Roles(UserRole.ADMIN)
+  @RequireFinancePermission(FinancePermission.FIN_SETTLE)
   @ApiOperation({ summary: 'Register partial/full payment' })
   async registerPayment(
     @TenantId() tenantId: string,
@@ -118,6 +136,7 @@ export class FinanceController {
 
   @Post(':id/reopen')
   @Roles(UserRole.ADMIN)
+  @RequireFinancePermission(FinancePermission.FIN_REVERSE)
   @ApiOperation({ summary: 'Reopen settled receivable (refund payments)' })
   async reopen(
     @TenantId() tenantId: string,
@@ -137,6 +156,7 @@ export class FinanceController {
 
   @Post(':id/charge')
   @Roles(UserRole.ADMIN, UserRole.MANAGER)
+  @RequireFinancePermission(FinancePermission.FIN_VIEW)
   @ApiOperation({ summary: 'Generate charge message for open receivable' })
   async generateCharge(
     @TenantId() tenantId: string,

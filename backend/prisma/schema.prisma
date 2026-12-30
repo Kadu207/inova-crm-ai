@@ -256,6 +256,64 @@ enum PaymentMethod {
   OTHER
 }
 
+// ─── Spec 071 — Financeiro gestão (Fatia 2) ──────────────────────────────────
+
+enum FinanceAccountKind {
+  CHECKING
+  SAVINGS
+  INVESTMENT
+  DIGITAL_WALLET
+  CASH_DRAWER
+}
+
+enum ChartAccountType {
+  REVENUE
+  COST
+  EXPENSE
+  TAX
+  INVESTMENT
+  TRANSFER
+  ASSET
+  LIABILITY
+}
+
+enum FinanceDirection {
+  RECEIVABLE
+  PAYABLE
+}
+
+enum FinanceEntryStatus {
+  OPEN
+  PARTIAL
+  SETTLED
+  OVERDUE
+  CANCELLED
+}
+
+enum FinanceRecurrence {
+  NONE
+  INSTALLMENTS
+  RECURRING
+}
+
+/// Permissões granulares do financeiro (Spec 071 RF-09). O papel define o
+/// default; finance_user_permissions sobrepõe por colaborador. Decisão
+/// final sempre no backend (tenant + usuário + papel + permissão).
+enum FinancePermission {
+  FIN_VIEW
+  FIN_POST
+  FIN_EDIT
+  FIN_SETTLE
+  FIN_REVERSE
+  FIN_RECONCILE
+  FIN_CLOSE_CASH
+  FIN_MANAGE_ACCOUNTS
+  FIN_MANAGE_CHART
+  FIN_VIEW_DRE
+  FIN_EXPORT
+  FIN_MANAGE_DDA
+}
+
 /// Spec 072 — tipo do cliente no snapshot da proposta/OS.
 enum ClientType {
   PF
@@ -371,6 +429,12 @@ model Tenant {
   notificationDeliveries  NotificationDelivery[]
   aiMemoryItems           AiMemoryItem[]
   aiMemoryAccessLogs      AiMemoryAccessLog[]
+  financeAccounts         FinanceAccount[]
+  financeChartAccounts    FinanceChartAccount[]
+  financeCostCenters      FinanceCostCenter[]
+  financeEntries          FinanceEntry[]
+  financeInstallments     FinanceInstallment[]
+  financeUserPermissions  FinanceUserPermission[]
 
   @@map("tenants")
 }
@@ -424,8 +488,11 @@ model User {
   createdServiceOrders  ServiceOrder[]      @relation("ServiceOrderCreatedBy")
   updatedServiceOrders  ServiceOrder[]      @relation("ServiceOrderUpdatedBy")
   serviceOrderEntries   ServiceOrderEntry[] @relation("ServiceOrderEntryTechnician")
+  financeAccountsResponsible FinanceAccount[]        @relation("FinanceAccountResponsible")
+  financeUserPermissions     FinanceUserPermission[] @relation("FinanceUserPermissionUser")
 
   @@unique([tenantId, email])
+  @@unique([tenantId, id])
   @@index([tenantId])
   @@map("users")
 }
@@ -489,7 +556,9 @@ model Company {
   serviceOrders ServiceOrder[]
   contracts     Contract[]
   invoices      Invoice[]
+  financeEntries FinanceEntry[] @relation("FinanceEntryCompany")
 
+  @@unique([tenantId, id])
   @@index([tenantId])
   @@index([tenantId, deletedAt])
   @@map("companies")
@@ -525,7 +594,9 @@ model Contact {
   conversations Conversation[]
   proposals     Proposal[]
   serviceOrders ServiceOrder[]
+  financeEntries FinanceEntry[] @relation("FinanceEntryContact")
 
+  @@unique([tenantId, id])
   @@index([tenantId])
   @@index([tenantId, email])
   @@index([tenantId, whatsappExternalId])
@@ -1348,6 +1419,177 @@ model Payment {
   @@index([tenantId])
   @@index([invoiceId])
   @@map("payments")
+}
+
+// ─── Spec 071 fatia 2 — Financeiro de gestão ─────────────────────────────────
+// Contas/caixas, plano de contas hierárquico, centros de custo, lançamentos a
+// pagar/receber (backbone), parcelas e permissões financeiras granulares por
+// usuário. Aditivo: não altera invoices/payments. A ligação fatura↔lançamento
+// e a geração por proposta/OS entram na fatia 3. Dinheiro em Decimal(15,2),
+// nunca float. Toda tabela nasce com RLS forçada (ver migration).
+
+model FinanceAccount {
+  id                 String             @id @default(cuid())
+  tenantId           String             @map("tenant_id")
+  name               String
+  kind               FinanceAccountKind
+  bank               String?
+  /// Agência mascarada ao exibir; backend nunca loga número completo.
+  agencyMasked       String?            @map("agency_masked")
+  accountMasked      String?            @map("account_masked")
+  openingBalance     Decimal            @default(0) @map("opening_balance") @db.Decimal(15, 2)
+  openingBalanceDate DateTime?          @map("opening_balance_date")
+  currency           String             @default("BRL")
+  responsibleUserId  String?            @map("responsible_user_id")
+  location           String?
+  active             Boolean            @default(true)
+  createdAt          DateTime           @default(now()) @map("created_at")
+  updatedAt          DateTime           @updatedAt @map("updated_at")
+
+  tenant          Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  responsibleUser User?          @relation("FinanceAccountResponsible", fields: [tenantId, responsibleUserId], references: [tenantId, id], onDelete: SetNull)
+  entries         FinanceEntry[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId])
+  @@index([tenantId, active])
+  @@map("finance_accounts")
+}
+
+model FinanceChartAccount {
+  id        String           @id @default(cuid())
+  tenantId  String           @map("tenant_id")
+  parentId  String?          @map("parent_id")
+  code      String
+  name      String
+  type      ChartAccountType
+  /// Nós base do seed; usado em lançamento não se exclui, só inativa.
+  isSystem  Boolean          @default(false) @map("is_system")
+  active    Boolean          @default(true)
+  createdAt DateTime         @default(now()) @map("created_at")
+  updatedAt DateTime         @updatedAt @map("updated_at")
+
+  tenant   Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  parent   FinanceChartAccount?  @relation("FinanceChartAccountTree", fields: [tenantId, parentId], references: [tenantId, id], onDelete: SetNull)
+  children FinanceChartAccount[] @relation("FinanceChartAccountTree")
+  entries  FinanceEntry[]
+
+  @@unique([tenantId, code])
+  @@unique([tenantId, id])
+  @@index([tenantId])
+  @@index([tenantId, parentId])
+  @@index([tenantId, type])
+  @@map("finance_chart_accounts")
+}
+
+model FinanceCostCenter {
+  id        String   @id @default(cuid())
+  tenantId  String   @map("tenant_id")
+  code      String
+  name      String
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  tenant  Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  entries FinanceEntry[]
+
+  @@unique([tenantId, code])
+  @@unique([tenantId, id])
+  @@index([tenantId])
+  @@map("finance_cost_centers")
+}
+
+model FinanceEntry {
+  id             String             @id @default(cuid())
+  tenantId       String             @map("tenant_id")
+  direction      FinanceDirection
+  description    String
+  chartAccountId String             @map("chart_account_id")
+  costCenterId   String?            @map("cost_center_id")
+  /// Conta/caixa prevista; cliente/fornecedor por company_id/contact_id.
+  /// FK composta (tenant_id, id) em todas as referências: referência
+  /// cross-tenant é impossível no banco, além da validação no service.
+  accountId      String?            @map("account_id")
+  companyId      String?            @map("company_id")
+  contactId      String?            @map("contact_id")
+  amount         Decimal            @default(0) @db.Decimal(15, 2)
+  discount       Decimal            @default(0) @db.Decimal(15, 2)
+  interestFine   Decimal            @default(0) @map("interest_fine") @db.Decimal(15, 2)
+  competenceDate DateTime           @map("competence_date")
+  dueDate        DateTime           @map("due_date")
+  status         FinanceEntryStatus @default(OPEN)
+  recurrence     FinanceRecurrence  @default(NONE)
+  recurrenceMeta Json?              @map("recurrence_meta")
+  /// Origem idempotente (proposta/OS/fatura/DDA) preenchida na fatia 3.
+  originType     String?            @map("origin_type")
+  originId       String?            @map("origin_id")
+  originKey      String?            @map("origin_key")
+  createdById    String?            @map("created_by_id")
+  createdAt      DateTime           @default(now()) @map("created_at")
+  updatedAt      DateTime           @updatedAt @map("updated_at")
+
+  tenant       Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  chartAccount FinanceChartAccount  @relation(fields: [tenantId, chartAccountId], references: [tenantId, id], onDelete: Restrict)
+  costCenter   FinanceCostCenter?   @relation(fields: [tenantId, costCenterId], references: [tenantId, id], onDelete: SetNull)
+  account      FinanceAccount?      @relation(fields: [tenantId, accountId], references: [tenantId, id], onDelete: SetNull)
+  company      Company?             @relation("FinanceEntryCompany", fields: [tenantId, companyId], references: [tenantId, id], onDelete: SetNull)
+  contact      Contact?             @relation("FinanceEntryContact", fields: [tenantId, contactId], references: [tenantId, id], onDelete: SetNull)
+  installments FinanceInstallment[]
+
+  @@unique([tenantId, originKey])
+  @@unique([tenantId, id])
+  @@index([tenantId])
+  @@index([tenantId, direction, status])
+  @@index([tenantId, dueDate])
+  @@index([tenantId, competenceDate])
+  @@index([tenantId, chartAccountId])
+  @@map("finance_entries")
+}
+
+model FinanceInstallment {
+  id        String             @id @default(cuid())
+  tenantId  String             @map("tenant_id")
+  entryId   String             @map("entry_id")
+  number    Int
+  amount    Decimal            @db.Decimal(15, 2)
+  dueDate   DateTime           @map("due_date")
+  status    FinanceEntryStatus @default(OPEN)
+  createdAt DateTime           @default(now()) @map("created_at")
+  updatedAt DateTime           @updatedAt @map("updated_at")
+
+  tenant Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  entry  FinanceEntry @relation(fields: [tenantId, entryId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, entryId, number])
+  @@unique([tenantId, id])
+  @@index([tenantId])
+  @@index([tenantId, dueDate])
+  @@map("finance_installments")
+}
+
+/// Permissão financeira por colaborador (Spec 071 RF-09). Sobrepõe o default
+/// do papel, dentro do teto do papel (override nunca libera SUPPORT/SALES/
+/// VIEWER nem permissão só-ADMIN para MANAGER). FK composta (tenant_id,
+/// user_id): override de usuário de outro tenant é impossível no banco.
+model FinanceUserPermission {
+  id          String            @id @default(cuid())
+  tenantId    String            @map("tenant_id")
+  userId      String            @map("user_id")
+  permission  FinancePermission
+  allowed     Boolean
+  updatedById String?           @map("updated_by_id")
+  createdAt   DateTime          @default(now()) @map("created_at")
+  updatedAt   DateTime          @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User   @relation("FinanceUserPermissionUser", fields: [tenantId, userId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, userId, permission])
+  @@unique([tenantId, id])
+  @@index([tenantId])
+  @@index([tenantId, userId])
+  @@map("finance_user_permissions")
 }
 
 // ─── Events (Outbox) ─────────────────────────────────────────────────────────

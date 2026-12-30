@@ -25,6 +25,7 @@ import { AddressLookupModule } from './address-lookup/address-lookup.module';
 import { ContractsModule } from './contracts/contracts.module';
 import { FinanceModule } from './finance/finance.module';
 import { AiMemoryModule } from './ai-memory/ai-memory.module';
+import { FinanceManagementModule } from './finance-management/finance-management.module';
 import { BillingModule } from './billing/billing.module';
 import { WebhooksModule } from './webhooks/webhooks.module';
 import { EventsModule } from './events/events.module';
@@ -102,6 +103,7 @@ import { NotificationsModule } from './notifications/notifications.module';
     ContractsModule,
     FinanceModule,
     AiMemoryModule,
+    FinanceManagementModule,
     BillingModule,
     WebhooksModule,
     EventsModule,
