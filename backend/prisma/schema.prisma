@@ -369,6 +369,8 @@ model Tenant {
   webhookInboundEvents    WebhookInboundEvent[]
   webhookDeliveries       WebhookDelivery[]
   notificationDeliveries  NotificationDelivery[]
+  aiMemoryItems           AiMemoryItem[]
+  aiMemoryAccessLogs      AiMemoryAccessLog[]
 
   @@map("tenants")
 }
@@ -872,6 +874,89 @@ model ConversationMessage {
   @@index([tenantId])
   @@index([tenantId, conversationId, sentAt])
   @@map("conversation_messages")
+}
+
+/// Spec 075 — memória permanente (retenção b3: 12 meses p/ lead/conversa) do CRM
+enum MemoryScope {
+  TENANT
+  USER
+  CONTACT
+  COMPANY
+  LEAD
+  CONVERSATION
+}
+
+enum MemoryKind {
+  FACT
+  PREFERENCE
+  SUMMARY
+  EVENT
+  ENTITY
+  INSIGHT
+}
+
+enum MemoryStatus {
+  ACTIVE
+  ARCHIVED
+  FORGOTTEN
+}
+
+/// Spec 075 — item de memória durável por tenant e sujeito. subjectId é
+/// polimórfico por `scope` (validado no serviço + isolado por RLS). `embedding`
+/// é placeholder vetorial (null até a Fatia 3 com pgvector no ambiente).
+model AiMemoryItem {
+  id               String       @id @default(cuid())
+  tenantId         String       @map("tenant_id")
+  scope            MemoryScope
+  subjectId        String?      @map("subject_id")
+  kind             MemoryKind
+  title            String?
+  content          String
+  importance       Int          @default(0)
+  occurrences      Int          @default(1)
+  lastReinforcedAt DateTime?    @map("last_reinforced_at")
+  pii              Boolean      @default(true)
+  status           MemoryStatus @default(ACTIVE)
+  sourceType       String?      @map("source_type")
+  sourceId         String?      @map("source_id")
+  dedupeKey        String?      @map("dedupe_key")
+  expiresAt        DateTime?    @map("expires_at")
+  embedding        Json?
+  embeddingModel   String?      @map("embedding_model")
+  createdById      String?      @map("created_by_id")
+  createdAt        DateTime     @default(now()) @map("created_at")
+  updatedAt        DateTime     @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, dedupeKey])
+  @@index([tenantId])
+  @@index([tenantId, scope, subjectId])
+  @@index([tenantId, kind])
+  @@index([tenantId, status])
+  @@index([tenantId, expiresAt])
+  @@map("ai_memory_items")
+}
+
+/// Spec 075 — trilha de acesso (leitura/busca/esquecimento) para LGPD, já que o
+/// interceptor global só audita escrita.
+model AiMemoryAccessLog {
+  id          String       @id @default(cuid())
+  tenantId    String       @map("tenant_id")
+  actorId     String?      @map("actor_id")
+  action      String
+  scope       MemoryScope?
+  subjectId   String?      @map("subject_id")
+  query       String?
+  resultCount Int?         @map("result_count")
+  createdAt   DateTime     @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([tenantId, action, createdAt])
+  @@index([tenantId, subjectId])
+  @@map("ai_memory_access_log")
 }
 
 /// Spec 034 — agent-assist suggestions (summarize / reply / next_step)

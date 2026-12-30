@@ -1,5 +1,5 @@
 import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
-import { UserRole } from '../generated/prisma/client';
+import { MemoryKind, MemoryScope, UserRole } from '../generated/prisma/client';
 import { AiAgentsService } from './ai-agents.service';
 
 describe('AiAgentsService (Spec 039)', () => {
@@ -162,5 +162,132 @@ describe('AiAgentsService (Spec 039)', () => {
     await expect(
       service.decide('tenant-b', UserRole.ADMIN, 'u', 'run-1', 'approve'),
     ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  describe('memória como contexto (spec 075 fatia 4)', () => {
+    const mem = (id: string, over: Partial<Record<string, unknown>> = {}) => ({
+      id,
+      scope: MemoryScope.TENANT,
+      kind: MemoryKind.FACT,
+      title: `fato ${id}`,
+      importance: 50,
+      ...over,
+    });
+
+    it('sem AiMemoryService injetado, o run segue igual e memory vem vazio', async () => {
+      const run = await service.run(tenantA, UserRole.SALES, 'user-1', 'atendimento', {
+        context: 'Cliente quer orçamento de câmeras',
+      });
+      expect(run.status).toBe('pending_approval');
+      expect(run.memory).toEqual([]);
+    });
+
+    it('recupera memória nos escopos certos e anexa ao resultado e ao metadata', async () => {
+      const memory = {
+        context: jest
+          .fn()
+          .mockResolvedValueOnce([mem('t1', { importance: 90 })])
+          .mockResolvedValueOnce([mem('c1', { scope: MemoryScope.CONVERSATION, importance: 10 })]),
+      };
+      const svc = new AiAgentsService(prisma as never, events as never, undefined, memory as never);
+      const run = await svc.run(tenantA, UserRole.ADMIN, 'user-1', 'atendimento', {
+        context: 'Cliente quer agendar visita',
+        conversationId: 'conv-9',
+      });
+      // dois escopos: TENANT (sem subjectId) e CONVERSATION (subjectId = conversationId)
+      expect(memory.context).toHaveBeenCalledTimes(2);
+      expect(memory.context).toHaveBeenNthCalledWith(
+        1,
+        tenantA,
+        expect.objectContaining({ scope: MemoryScope.TENANT, q: 'Cliente quer agendar visita' }),
+        'user-1',
+      );
+      expect(memory.context).toHaveBeenNthCalledWith(
+        2,
+        tenantA,
+        expect.objectContaining({ scope: MemoryScope.CONVERSATION, subjectId: 'conv-9' }),
+        'user-1',
+      );
+      // ordenado por importância desc; forma compacta (sem conteúdo cru)
+      expect(run.memory?.map((m) => m.id)).toEqual(['t1', 'c1']);
+      expect(run.memory?.[0]).toEqual(
+        expect.objectContaining({ id: 't1', scope: MemoryScope.TENANT, importance: 90 }),
+      );
+      const data = prisma.aiSuggestion.create.mock.calls[0][0].data;
+      expect(data.metadata.memoryContext.map((m: { id: string }) => m.id)).toEqual(['t1', 'c1']);
+      // cópia persistida nunca leva título (Spec 075)
+      for (const entry of data.metadata.memoryContext) {
+        expect(entry).not.toHaveProperty('title');
+      }
+    });
+
+    it('memória não entra no rascunho enviável (preço na memória não quebra a guarda)', async () => {
+      const memory = {
+        context: jest.fn().mockResolvedValue([mem('p1', { title: 'orçamento anterior R$ 500' })]),
+      };
+      const svc = new AiAgentsService(prisma as never, events as never, undefined, memory as never);
+      const run = await svc.run(tenantA, UserRole.MANAGER, 'user-1', 'comercial', {
+        context: 'Lead pediu proposta de rede',
+      });
+      expect(run.content).not.toMatch(/R\$\s?\d/);
+      expect(run.memory?.[0].title).toContain('R$ 500');
+    });
+
+    it('busca de memória que lança degrada honesto: run segue, memory vazio', async () => {
+      const memory = { context: jest.fn().mockRejectedValue(new Error('memória fora do ar')) };
+      const svc = new AiAgentsService(prisma as never, events as never, undefined, memory as never);
+      const run = await svc.run(tenantA, UserRole.ADMIN, 'user-1', 'atendimento', {
+        context: 'Cliente quer orçamento',
+      });
+      expect(run.status).toBe('pending_approval');
+      expect(run.memory).toEqual([]);
+    });
+
+    it('SALES não recebe memória nem título via agente (Spec 075)', async () => {
+      const memory = {
+        context: jest.fn().mockResolvedValue([mem('t1', { title: 'segredo comercial' })]),
+      };
+      const svc = new AiAgentsService(prisma as never, events as never, undefined, memory as never);
+      const run = await svc.run(tenantA, UserRole.SALES, 'user-1', 'atendimento', {
+        context: 'Cliente quer orçamento',
+        conversationId: 'conv-9',
+      });
+      expect(memory.context).not.toHaveBeenCalled();
+      expect(run.memory).toEqual([]);
+      const data = prisma.aiSuggestion.create.mock.calls[0][0].data;
+      expect(data.metadata.memoryContext).toEqual([]);
+    });
+
+    it('replay/listagem reconstrói memory a partir do metadata.memoryContext', async () => {
+      prisma.aiSuggestion.findMany.mockResolvedValue([
+        {
+          id: 'run-9',
+          kind: 'agent:atendimento',
+          content: 'rascunho',
+          createdAt: new Date(),
+          metadata: {
+            agentId: 'atendimento',
+            action: 'draft_reply',
+            status: 'pending_approval',
+            memoryContext: [
+              {
+                id: 'm1',
+                scope: MemoryScope.TENANT,
+                kind: MemoryKind.PREFERENCE,
+                title: 'pref',
+                importance: 70,
+              },
+            ],
+          },
+        },
+      ]);
+      const runs = await service.listRuns(tenantA, UserRole.ADMIN);
+      expect(runs[0].memory).toEqual([
+        expect.objectContaining({ id: 'm1', scope: MemoryScope.TENANT, title: 'pref' }),
+      ]);
+      // cópia antiga com título não vaza para SALES na listagem
+      const salesRuns = await service.listRuns(tenantA, UserRole.SALES);
+      expect(salesRuns[0].memory?.[0].title).toBeNull();
+    });
   });
 });
