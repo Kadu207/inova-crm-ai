@@ -8,6 +8,7 @@ import {
   ClientAddressFields,
   Field,
   ItemsEditor,
+  PaymentFields,
   itemDraftsToPayload,
   type ItemDraft,
 } from '@/components/DocumentShared';
@@ -25,6 +26,10 @@ import {
   clientAddressPayload,
   clientLabel,
   emptyClientAddress,
+  emptyPayment,
+  paymentDraft,
+  paymentPayload,
+  paymentSummary,
   formatClientAddress,
   ENTRY_STATUS_LABEL,
   formatBrl,
@@ -85,7 +90,7 @@ export function ServiceOrderDetailClient() {
   const [scheduledFor, setScheduledFor] = useState('');
   const [travelValue, setTravelValue] = useState('0');
   const [discountValue, setDiscountValue] = useState('0');
-  const [paymentMethod, setPaymentMethod] = useState('');
+  const [payment, setPayment] = useState(emptyPayment());
   const [pixKey, setPixKey] = useState('');
   const [pixBeneficiary, setPixBeneficiary] = useState('');
   const [dueDate, setDueDate] = useState('');
@@ -218,7 +223,7 @@ export function ServiceOrderDetailClient() {
     setScheduledFor(order.scheduledFor ? order.scheduledFor.slice(0, 16) : '');
     setTravelValue(String(money(order.travelValue)));
     setDiscountValue(String(money(order.discountValue)));
-    setPaymentMethod(order.paymentMethod ?? '');
+    setPayment(paymentDraft(order));
     setPixKey(order.pixKey ?? '');
     setPixBeneficiary(order.pixBeneficiary ?? '');
     setDueDate(order.dueDate ? order.dueDate.slice(0, 10) : '');
@@ -261,7 +266,7 @@ export function ServiceOrderDetailClient() {
         scheduledFor: scheduledFor ? new Date(scheduledFor).toISOString() : undefined,
         travelValue: Number(travelValue.replace(',', '.')) || 0,
         discountValue: Number(discountValue.replace(',', '.')) || 0,
-        paymentMethod: paymentMethod || undefined,
+        ...paymentPayload(payment, ['SUPER_ADMIN', 'ADMIN', 'MANAGER'].includes(role)),
         pixKey: pixKey.trim() || undefined,
         pixBeneficiary: pixBeneficiary.trim() || undefined,
         dueDate: dueDate ? new Date(`${dueDate}T23:59:59`).toISOString() : undefined,
@@ -426,9 +431,7 @@ export function ServiceOrderDetailClient() {
         <div className="card-panel">
           <p className="text-xs uppercase tracking-wide text-faint">Pagamento</p>
           <p className="mt-1 text-base font-medium text-bone">
-            {order.paymentMethod
-              ? (PAYMENT_METHOD_LABEL[order.paymentMethod] ?? order.paymentMethod)
-              : 'A definir'}
+            {paymentSummary(order) ?? 'A definir'}
           </p>
           <p className="mt-1 text-xs text-smoke">
             {[
@@ -444,9 +447,15 @@ export function ServiceOrderDetailClient() {
           <p className="text-xs uppercase tracking-wide text-faint">Cliente</p>
           <p className="mt-1 text-base font-medium text-bone">{clientLabel(order)}</p>
           <p className="mt-1 text-xs text-smoke">
-            {[order.contact?.name, order.contact?.phone, order.contact?.email]
+            {[
+              order.clientDocument,
+              order.clientContactName ?? order.contact?.name,
+              order.clientPhone ?? order.contact?.phone,
+              order.clientWhatsapp,
+              order.clientEmail ?? order.contact?.email,
+            ]
               .filter(Boolean)
-              .join(' · ') || 'Sem contato vinculado'}
+              .join(' · ') || 'Dados do cliente não informados'}
           </p>
           {formatClientAddress(order) ? (
             <p className="mt-1 text-xs text-smoke">{formatClientAddress(order)}</p>
@@ -887,20 +896,11 @@ export function ServiceOrderDetailClient() {
                   onChange={(e) => setDiscountValue(e.target.value)}
                 />
               </Field>
-              <Field label="Forma de pagamento">
-                <select
-                  className="input-field"
-                  value={paymentMethod}
-                  onChange={(e) => setPaymentMethod(e.target.value)}
-                >
-                  <option value="">A definir</option>
-                  {Object.entries(PAYMENT_METHOD_LABEL).map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </Field>
+              <PaymentFields
+                value={payment}
+                onChange={setPayment}
+                canEditFee={['SUPER_ADMIN', 'ADMIN', 'MANAGER'].includes(role)}
+              />
               <Field label="Vencimento">
                 <input
                   className="input-field"

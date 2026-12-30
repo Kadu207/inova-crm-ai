@@ -50,10 +50,19 @@ export class ReportsController {
     return this.reportsService.sla(tenantId, query);
   }
 
+  @Get('overview')
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPER_ADMIN)
+  @ApiOperation({
+    summary: 'Complete period report series for pie/bar charts (spec 074, tenant-scoped)',
+  })
+  overview(@TenantId() tenantId: string, @Query() query: ReportPeriodQueryDto) {
+    return this.reportsService.overview(tenantId, query);
+  }
+
   @Get(':kind/export.csv')
   @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.SALES, UserRole.SUPER_ADMIN)
   @Header('Content-Type', 'text/csv; charset=utf-8')
-  @ApiOperation({ summary: 'Export report kind as CSV (pipeline|lead-conversion|revenue|sla)' })
+  @ApiOperation({ summary: 'Export report kind as CSV (pipeline|lead-conversion|revenue|sla|overview)' })
   exportCsv(
     @TenantId() tenantId: string,
     @Param('kind') kind: string,

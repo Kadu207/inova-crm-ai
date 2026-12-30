@@ -9,16 +9,24 @@ describe('ReportsService', () => {
   let prisma: {
     opportunity: { groupBy: jest.Mock; aggregate: jest.Mock; count: jest.Mock };
     pipelineStage: { findMany: jest.Mock };
-    lead: { count: jest.Mock };
-    conversation: { count: jest.Mock };
+    lead: { count: jest.Mock; groupBy: jest.Mock; findMany: jest.Mock };
+    conversation: { count: jest.Mock; groupBy: jest.Mock; findMany: jest.Mock };
+    proposal: { groupBy: jest.Mock };
+    serviceOrder: { groupBy: jest.Mock };
+    calendarEvent: { groupBy: jest.Mock };
+    user: { findMany: jest.Mock };
   };
 
   beforeEach(async () => {
     prisma = {
       opportunity: { groupBy: jest.fn(), aggregate: jest.fn(), count: jest.fn() },
       pipelineStage: { findMany: jest.fn() },
-      lead: { count: jest.fn() },
-      conversation: { count: jest.fn() },
+      lead: { count: jest.fn(), groupBy: jest.fn(), findMany: jest.fn() },
+      conversation: { count: jest.fn(), groupBy: jest.fn(), findMany: jest.fn() },
+      proposal: { groupBy: jest.fn() },
+      serviceOrder: { groupBy: jest.fn() },
+      calendarEvent: { groupBy: jest.fn() },
+      user: { findMany: jest.fn() },
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -313,6 +321,134 @@ describe('ReportsService', () => {
       await expect(service.exportCsv('tenant-a', 'unknown', {})).rejects.toBeInstanceOf(
         BadRequestException,
       );
+    });
+  });
+
+  describe('overview (spec 074 relatórios completos)', () => {
+    const query = { from: '2026-12-01T03:00:00.000Z', to: '2026-12-31T02:59:59.999Z' };
+
+    function mockOverview() {
+      prisma.lead.groupBy
+        .mockResolvedValueOnce([
+          { status: 'NEW', _count: { _all: 6 } },
+          { status: 'CONVERTED', _count: { _all: 4 } },
+        ])
+        .mockResolvedValueOnce([
+          { source: 'CHATWOOT', _count: { _all: 7 } },
+          { source: 'MANUAL', _count: { _all: 3 } },
+        ]);
+      prisma.conversation.groupBy
+        .mockResolvedValueOnce([
+          { channel: 'whatsapp', _count: { _all: 8 } },
+          { channel: 'Channel::Api', _count: { _all: 2 } },
+          { channel: 'telegram', _count: { _all: 5 } },
+        ])
+        .mockResolvedValueOnce([
+          { status: 'OPEN', _count: { _all: 9 } },
+          { status: 'RESOLVED', _count: { _all: 6 } },
+        ]);
+      prisma.proposal.groupBy.mockResolvedValue([
+        { status: 'ACCEPTED', _count: { _all: 2 }, _sum: { totalValue: 5000 } },
+        { status: 'SENT', _count: { _all: 3 }, _sum: { totalValue: 9000 } },
+      ]);
+      prisma.serviceOrder.groupBy
+        .mockResolvedValueOnce([
+          { status: 'COMPLETED', _count: { _all: 4 }, _sum: { totalValue: 4000 } },
+          { status: 'OPEN', _count: { _all: 1 }, _sum: { totalValue: 500 } },
+        ])
+        .mockResolvedValueOnce([
+          { type: 'INSTALLATION', _count: { _all: 3 } },
+          { type: 'OTHER', _count: { _all: 2 } },
+        ]);
+      prisma.calendarEvent.groupBy
+        .mockResolvedValueOnce([
+          { status: 'COMPLETED', _count: { _all: 7 } },
+          { status: 'CONFIRMED', _count: { _all: 2 } },
+        ])
+        .mockResolvedValueOnce([
+          { assignedToId: 'u1', _count: { _all: 6 } },
+          { assignedToId: null, _count: { _all: 3 } },
+        ]);
+      prisma.user.findMany.mockResolvedValue([{ id: 'u1', name: 'Admin Inova TI' }]);
+      prisma.lead.findMany.mockResolvedValue([
+        { createdAt: new Date('2026-12-02T12:00:00.000Z') },
+        { createdAt: new Date('2026-12-02T15:00:00.000Z') },
+      ]);
+      prisma.conversation.findMany.mockResolvedValue([
+        { createdAt: new Date('2026-12-03T12:00:00.000Z') },
+      ]);
+    }
+
+    it('agrega todas as séries do período com tenant e percentuais do backend', async () => {
+      mockOverview();
+      const r = await service.overview('tenant-a', query);
+      expect(r.meta).toMatchObject({ from: query.from, to: query.to });
+      expect(r.data.totals).toMatchObject({
+        leads: 10,
+        conversations: 15,
+        proposals: 5,
+        proposalsValue: 14000,
+        serviceOrders: 5,
+        serviceOrdersValue: 4500,
+        appointments: 9,
+      });
+      expect(r.data.leadsByStatus.slices[0]).toMatchObject({ key: 'NEW', value: 6, percent: 60 });
+      expect(r.data.leadsBySource.slices.map((s) => s.key)).toContain('CHATWOOT');
+      expect(r.data.conversationsByChannel.slices[0]).toMatchObject({
+        key: 'whatsapp',
+        value: 10,
+      });
+      expect(r.data.proposalsByStatus.bars.find((b) => b.key === 'ACCEPTED')).toMatchObject({
+        value: 2,
+        amount: 5000,
+      });
+      expect(r.data.serviceOrdersByType.slices[0]).toMatchObject({ key: 'INSTALLATION', value: 3 });
+      expect(r.data.appointmentsByTechnician.bars.map((b) => [b.label, b.value])).toEqual([
+        ['Admin Inova TI', 6],
+        ['Sem técnico', 3],
+      ]);
+      expect(r.data.trend.granularity).toBe('day');
+      expect(r.data.trend.bars).toHaveLength(30);
+      expect(r.data.trend.bars[1]).toMatchObject({ key: '2026-12-02', leads: 2, conversations: 0 });
+      expect(r.data.trend.bars[2]).toMatchObject({ key: '2026-12-03', leads: 0, conversations: 1 });
+      for (const mock of [
+        prisma.lead.groupBy,
+        prisma.conversation.groupBy,
+        prisma.proposal.groupBy,
+        prisma.serviceOrder.groupBy,
+        prisma.calendarEvent.groupBy,
+      ]) {
+        for (const call of mock.mock.calls) expect(call[0].where.tenantId).toBe('tenant-a');
+      }
+      expect(prisma.user.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ tenantId: 'tenant-a' }) }),
+      );
+    });
+
+    it('período longo usa tendência mensal e período inválido não consulta', async () => {
+      mockOverview();
+      const r = await service.overview('tenant-a', {
+        from: '2026-07-01T03:00:00.000Z',
+        to: '2026-12-31T02:59:59.999Z',
+      });
+      expect(r.data.trend.granularity).toBe('month');
+      expect(r.data.trend.bars.map((b) => b.key)).toEqual([
+        '2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12',
+      ]);
+      prisma.lead.groupBy.mockClear();
+      await expect(
+        service.overview('tenant-a', { from: query.to, to: query.from }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(prisma.lead.groupBy).not.toHaveBeenCalled();
+    });
+
+    it('exportCsv overview em formato longo', async () => {
+      mockOverview();
+      const csv = await service.exportCsv('tenant-a', 'overview', query);
+      expect(csv.split('\n')[0]).toBe('section,key,label,value,percent,amount,from,to');
+      expect(csv).toContain('leadsByStatus,NEW,');
+      expect(csv).toContain('proposalsByStatus,ACCEPTED,');
+      expect(csv).toContain(',5000,');
     });
   });
 });

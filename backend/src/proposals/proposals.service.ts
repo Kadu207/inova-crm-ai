@@ -1,12 +1,14 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   GoneException,
   Injectable,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
 import {
+  ClientType,
   DocumentSequenceKind,
   Prisma,
   ProposalItemKind,
@@ -20,8 +22,21 @@ import {
   generateAcceptanceToken,
   hashAcceptanceToken,
 } from '../common/acceptance-token';
-import { Actor, assertCommercial, assertDirector } from '../common/document-access';
+import { Actor, assertCommercial, assertDirector, isDirector } from '../common/document-access';
 import { normalizeClientAddress } from '../common/client-address';
+import {
+  assertClientComplete,
+  assertPaymentConfig,
+  assertSnapshotFormats,
+  CLIENT_DATA_FIELDS,
+  ClientSnapshot,
+  effectivePaymentOptions,
+  isValidWhatsapp,
+  legacyFromOptions,
+  normalizeClientData,
+  normalizePaymentOptions,
+  PAYMENT_FIELDS,
+} from '../common/client-data';
 import {
   assertTenantLink,
   auditDocumentEvent,
@@ -52,6 +67,27 @@ import {
 
 const ITEMS_INCLUDE = PROPOSAL_INCLUDE;
 
+/** Bloco editável em proposta APPROVED (spec 072): cliente/vínculos/endereço. */
+const CLIENT_BLOCK_FIELDS = [...CLIENT_DATA_FIELDS, 'leadId', 'contactId', 'companyId'] as const;
+
+/** Campos comerciais: presentes em PATCH de APPROVED ⇒ 409. */
+const COMMERCIAL_FIELDS = [
+  'title',
+  'objective',
+  'scope',
+  'outOfScope',
+  'validUntil',
+  'executionDeadline',
+  'scheduleSummary',
+  'warrantyTerms',
+  'discountValue',
+  'items',
+  'opportunityId',
+  ...PAYMENT_FIELDS,
+] as const;
+
+type ProposalDtoLike = CreateProposalDto | UpdateProposalDto;
+
 /**
  * Propostas comerciais (docs/spec-propostas-os.md).
  * Regra só no backend: totais calculados dos itens, aprovação do diretor
@@ -77,7 +113,7 @@ export class ProposalsService {
       include: ITEMS_INCLUDE,
       orderBy: { createdAt: 'desc' },
     });
-    return proposals.map((proposal) => presentProposal(proposal, actor));
+    return proposals.map((proposal) => presentProposal(proposal, actor, { list: true }));
   }
 
   async findOne(tenantId: string, actor: Actor, id: string): Promise<Record<string, unknown>> {
@@ -120,6 +156,8 @@ export class ProposalsService {
       create: async (tx) => {
         await this.assertLinks(tx, tenantId, dto);
         await this.assertItemLinks(tx, tenantId, items);
+        this.assertFeePermission(actor, dto, null);
+        const client = await this.buildClientSnapshot(tx, tenantId, dto, null);
         const number = await nextDocumentNumber(
           tx,
           tenantId,
@@ -131,16 +169,17 @@ export class ProposalsService {
             tenantId,
             number,
             title: dto.title,
-            leadId: dto.leadId,
-            contactId: dto.contactId,
-            companyId: dto.companyId,
-            opportunityId: dto.opportunityId,
-            ...normalizeClientAddress(dto),
+            leadId: client.leadId,
+            contactId: client.contactId,
+            companyId: client.companyId,
+            opportunityId: dto.opportunityId ?? null,
+            ...client.snapshot,
             objective: dto.objective,
             scope: dto.scope,
             outOfScope: dto.outOfScope,
             validUntil: dto.validUntil ? new Date(dto.validUntil) : undefined,
             paymentTerms: dto.paymentTerms,
+            ...client.payment,
             executionDeadline: dto.executionDeadline,
             scheduleSummary: dto.scheduleSummary,
             warrantyTerms: dto.warrantyTerms,
@@ -160,7 +199,7 @@ export class ProposalsService {
         });
         await auditDocumentEvent(tx, tenantId, actor.sub, 'Proposal', proposal.id, 'created', {
           number,
-          leadId: dto.leadId ?? null,
+          leadId: client.leadId ?? null,
         });
         return { ...presentProposal(proposal, actor), id: proposal.id };
       },
@@ -175,6 +214,13 @@ export class ProposalsService {
     return outcome;
   }
 
+  /**
+   * Spec 072: DRAFT edita tudo; APPROVED só o bloco do cliente e só o
+   * diretor (completa proposta aprovada órfã sem tocar valores — campo
+   * comercial presente é 409); PENDING/SENT+ cliente travado. Update
+   * condicional por status: corrida não edita quem mudou de estado.
+   * Repetir o mesmo PATCH sem mudança não duplica auditoria.
+   */
   async update(
     tenantId: string,
     actor: Actor,
@@ -191,11 +237,43 @@ export class ProposalsService {
       throw new BadRequestException('Total da proposta é calculado dos itens no backend');
     }
     const current = await this.getOrThrow(tenantId, id);
-    if (current.status !== ProposalStatus.DRAFT) {
+    const present = Object.keys(dto).filter(
+      (key) => (dto as Record<string, unknown>)[key] !== undefined,
+    );
+
+    if (current.status === ProposalStatus.APPROVED) {
+      if (!isDirector(actor)) {
+        throw new ForbiddenException(
+          'Só o diretor pode completar os dados do cliente de proposta aprovada',
+        );
+      }
+      // Completar pagamento ainda ausente (órfã legada) é permitido;
+      // alterar pagamento já definido é campo comercial congelado.
+      const commercialPresent = present.filter((key) => {
+        if (!(COMMERCIAL_FIELDS as readonly string[]).includes(key)) return false;
+        if (
+          effectivePaymentOptions(current).length < 2 &&
+          (PAYMENT_FIELDS as readonly string[]).includes(key)
+        ) {
+          return false;
+        }
+        return true;
+      });
+      if (commercialPresent.length > 0) {
+        throw new ConflictException(
+          `Proposta aprovada: valores e condições estão congelados (${commercialPresent.join(', ')}). ` +
+            'Para editar valores, devolva para rascunho e reaprove.',
+        );
+      }
+    } else if (current.status !== ProposalStatus.DRAFT) {
       throw new ConflictException(
-        'Proposta só pode ser editada em rascunho; depois de aprovada/enviada, crie uma nova proposta',
+        current.status === ProposalStatus.PENDING_APPROVAL
+          ? 'Proposta aguardando aprovação: dados travados. O diretor pode devolver para rascunho.'
+          : 'Proposta enviada/encerrada é imutável; crie uma nova proposta',
       );
     }
+
+    this.assertFeePermission(actor, dto, current);
     const items: ProposalItemDto[] =
       dto.items ??
       current.items.map((item) => ({
@@ -208,46 +286,80 @@ export class ProposalsService {
         serviceId: item.serviceId ?? undefined,
       }));
     const totals = computeProposalTotals(items, dto.discountValue ?? current.discountValue);
+
     const updated = await this.prisma.withTenant(tenantId, async (tx) => {
       await this.assertLinks(tx, tenantId, dto);
       if (dto.items) await this.assertItemLinks(tx, tenantId, items);
-      if (dto.items) {
-        await tx.proposalItem.deleteMany({
-          where: { tenantId, proposalId: id },
+      const client = await this.buildClientSnapshot(tx, tenantId, dto, current);
+      const scalarData =
+        current.status === ProposalStatus.APPROVED
+          ? {
+              leadId: client.leadId,
+              contactId: client.contactId,
+              companyId: client.companyId,
+              ...client.snapshot,
+              ...(effectivePaymentOptions(current).length >= 2
+                ? {}
+                : { paymentTerms: dto.paymentTerms, ...client.payment }),
+              updatedById: actor.sub,
+            }
+          : {
+              title: dto.title,
+              leadId: client.leadId,
+              contactId: client.contactId,
+              companyId: client.companyId,
+              opportunityId: dto.opportunityId,
+              ...client.snapshot,
+              objective: dto.objective,
+              scope: dto.scope,
+              outOfScope: dto.outOfScope,
+              validUntil: dto.validUntil ? new Date(dto.validUntil) : undefined,
+              paymentTerms: dto.paymentTerms,
+              ...client.payment,
+              executionDeadline: dto.executionDeadline,
+              scheduleSummary: dto.scheduleSummary,
+              warrantyTerms: dto.warrantyTerms,
+              subtotalEquipment: totals.subtotalEquipment,
+              subtotalServices: totals.subtotalServices,
+              optionalsTotal: totals.optionalsTotal,
+              discountValue: totals.discountValue,
+              totalValue: totals.totalValue,
+              totalCost: totals.totalCost,
+              updatedById: actor.sub,
+            };
+      // Claim condicional pelo status lido: se outra ação mudou o estado
+      // no meio, nada é editado (409) em vez de sobrescrever.
+      const claimed = await tx.proposal.updateMany({
+        where: { id, tenantId, status: current.status },
+        data: scalarData,
+      });
+      if (claimed.count === 0) {
+        throw new ConflictException(
+          'Proposta mudou de situação durante a edição; recarregue e tente de novo',
+        );
+      }
+      if (dto.items && current.status === ProposalStatus.DRAFT) {
+        await tx.proposalItem.deleteMany({ where: { tenantId, proposalId: id } });
+        await tx.proposal.update({
+          where: { id },
+          data: { items: { create: this.itemRows(tenantId, items, totals.lineTotals) } },
         });
       }
-      return tx.proposal.update({
-        where: { id },
-        data: {
-          title: dto.title,
-          leadId: dto.leadId,
-          contactId: dto.contactId,
-          companyId: dto.companyId,
-          opportunityId: dto.opportunityId,
-          ...normalizeClientAddress(dto),
-          objective: dto.objective,
-          scope: dto.scope,
-          outOfScope: dto.outOfScope,
-          validUntil: dto.validUntil ? new Date(dto.validUntil) : undefined,
-          paymentTerms: dto.paymentTerms,
-          executionDeadline: dto.executionDeadline,
-          scheduleSummary: dto.scheduleSummary,
-          warrantyTerms: dto.warrantyTerms,
-          subtotalEquipment: totals.subtotalEquipment,
-          subtotalServices: totals.subtotalServices,
-          optionalsTotal: totals.optionalsTotal,
-          discountValue: totals.discountValue,
-          totalValue: totals.totalValue,
-          totalCost: totals.totalCost,
-          updatedById: actor.sub,
-          ...(dto.items
-            ? {
-                items: {
-                  create: this.itemRows(tenantId, items, totals.lineTotals),
-                },
-              }
-            : {}),
-        },
+      const changedClientFields = CLIENT_BLOCK_FIELDS.filter((field) => {
+        const next = (scalarData as Record<string, unknown>)[field];
+        if (next === undefined) return false;
+        const before = (current as unknown as Record<string, unknown>)[field] ?? null;
+        return String(next ?? '') !== String(before ?? '');
+      });
+      if (changedClientFields.length > 0) {
+        // Auditoria só com nomes dos campos — nunca valores do cliente.
+        await auditDocumentEvent(tx, tenantId, actor.sub, 'Proposal', id, 'client_data_updated', {
+          fields: changedClientFields,
+          status: current.status,
+        });
+      }
+      return tx.proposal.findFirstOrThrow({
+        where: { id, tenantId },
         include: ITEMS_INCLUDE,
       });
     });
@@ -264,6 +376,8 @@ export class ProposalsService {
     if (current.status !== ProposalStatus.DRAFT) {
       throw new ConflictException('Só proposta em rascunho pode ir para aprovação');
     }
+    // Spec 072: portão do cliente completo + forma de pagamento.
+    assertClientComplete(current);
     const sellable = current.items.filter((item) => item.kind !== ProposalItemKind.OPTIONAL);
     if (sellable.length === 0) {
       throw new BadRequestException(
@@ -306,6 +420,7 @@ export class ProposalsService {
     if (current.status !== ProposalStatus.PENDING_APPROVAL) {
       throw new ConflictException('Só proposta aguardando aprovação pode ser aprovada');
     }
+    assertClientComplete(current);
     const updated = await this.prisma.withTenant(tenantId, async (tx) => {
       const claimed = await tx.proposal.updateMany({
         where: { id, tenantId, status: ProposalStatus.PENDING_APPROVAL },
@@ -334,7 +449,11 @@ export class ProposalsService {
     return presentProposal(updated, actor);
   }
 
-  /** Diretor devolve para rascunho com observação. */
+  /**
+   * Diretor devolve para rascunho com observação — de PENDING_APPROVAL ou
+   * de APPROVED (spec 072: editar valores exige reaprovação; limpa
+   * approvedBy/approvedAt/submittedAt).
+   */
   async returnToDraft(
     tenantId: string,
     actor: Actor,
@@ -343,26 +462,38 @@ export class ProposalsService {
   ): Promise<Record<string, unknown>> {
     assertDirector(actor);
     const current = await this.getOrThrow(tenantId, id);
-    if (current.status !== ProposalStatus.PENDING_APPROVAL) {
-      throw new ConflictException('Só proposta aguardando aprovação pode ser devolvida');
+    if (
+      current.status !== ProposalStatus.PENDING_APPROVAL &&
+      current.status !== ProposalStatus.APPROVED
+    ) {
+      throw new ConflictException(
+        'Só proposta aguardando aprovação ou aprovada pode ser devolvida para rascunho',
+      );
     }
     const updated = await this.prisma.withTenant(tenantId, async (tx) => {
       const claimed = await tx.proposal.updateMany({
-        where: { id, tenantId, status: ProposalStatus.PENDING_APPROVAL },
+        where: { id, tenantId, status: current.status },
         data: {
           status: ProposalStatus.DRAFT,
+          approvedById: null,
+          approvedAt: null,
+          submittedAt: null,
           approvalNote: dto.note,
           updatedById: actor.sub,
         },
       });
       if (claimed.count === 0) {
-        throw new ConflictException('Só proposta aguardando aprovação pode ser devolvida');
+        throw new ConflictException(
+          'Só proposta aguardando aprovação ou aprovada pode ser devolvida para rascunho',
+        );
       }
       const proposal = await tx.proposal.findFirstOrThrow({
         where: { id, tenantId },
         include: ITEMS_INCLUDE,
       });
-      await auditDocumentEvent(tx, tenantId, actor.sub, 'Proposal', id, 'returned_to_draft');
+      await auditDocumentEvent(tx, tenantId, actor.sub, 'Proposal', id, 'returned_to_draft', {
+        fromStatus: current.status,
+      });
       return proposal;
     });
     return presentProposal(updated, actor);
@@ -419,6 +550,8 @@ export class ProposalsService {
         if (current.validUntil && current.validUntil.getTime() < Date.now()) {
           throw new BadRequestException('Proposta vencida; ajuste a validade antes de enviar');
         }
+        // Spec 072: aprovada órfã legada não envia sem completar o cliente.
+        assertClientComplete(current);
         const { token, tokenHash } = generateAcceptanceToken();
         const expiresAt = acceptanceExpiry(current.validUntil);
         // Fencing pelo hash lido na transação: corrida com outra tentativa
@@ -558,6 +691,18 @@ export class ProposalsService {
           leadId: current.leadId,
           companyId: current.companyId,
           contactId: current.contactId,
+          clientType: current.clientType,
+          clientName: current.clientName,
+          clientDocument: current.clientDocument,
+          clientContactName: current.clientContactName,
+          clientPhone: current.clientPhone,
+          clientWhatsapp: current.clientWhatsapp,
+          clientEmail: current.clientEmail,
+          paymentMethod: current.paymentMethod,
+          paymentInstallments: current.paymentInstallments,
+          paymentCardFeePercent: current.paymentCardFeePercent,
+          paymentFeeBearer: current.paymentFeeBearer,
+          paymentOptions: (current.paymentOptions ?? effectivePaymentOptions(current)) as never,
           clientPostalCode: current.clientPostalCode,
           clientAddressLine: current.clientAddressLine,
           clientAddressNumber: current.clientAddressNumber,
@@ -614,7 +759,13 @@ export class ProposalsService {
     id: string,
   ): Promise<{ buffer: Buffer; filename: string }> {
     const proposal = await this.getOrThrow(tenantId, id);
-    const presented = presentProposal(proposal, null);
+    const presented = presentProposal(proposal, actor);
+    // PDF é documento do cliente: margem/custo nunca entram, mesmo gerado
+    // pelo diretor. Documento completo só para comercial (presenter).
+    delete presented.totalCost;
+    delete presented.marginValue;
+    delete presented.marginPercent;
+    delete presented.approvalNote;
     return {
       buffer: buildProposalPdf(presented),
       filename: `${proposal.number ?? 'proposta'}.pdf`,
@@ -797,14 +948,209 @@ export class ProposalsService {
     return proposal;
   }
 
+  /**
+   * Taxa da máquina é configuração de diretor/gestor (spec 072): comercial
+   * seleciona a forma, mas não altera taxa nem quem absorve. Reenviar o
+   * mesmo valor já gravado (formulário completo) não é alteração.
+   */
+  private assertFeePermission(
+    actor: Actor,
+    dto: ProposalDtoLike,
+    current: ProposalWithItems | null,
+  ): void {
+    if (
+      actor.role === UserRole.ADMIN ||
+      actor.role === UserRole.SUPER_ADMIN ||
+      actor.role === UserRole.MANAGER
+    ) {
+      return;
+    }
+    const feeChanged =
+      dto.paymentCardFeePercent !== undefined &&
+      Number(dto.paymentCardFeePercent ?? NaN) !== Number(current?.paymentCardFeePercent ?? NaN);
+    const bearerChanged =
+      dto.paymentFeeBearer !== undefined &&
+      (dto.paymentFeeBearer ?? null) !== (current?.paymentFeeBearer ?? null);
+    const currentByMethod = new Map(
+      effectivePaymentOptions(current ?? {}).map((o) => [o.method, o]),
+    );
+    const optionsFeeChanged = (dto.paymentOptions ?? []).some((o) => {
+      const cur = currentByMethod.get(o.method);
+      return (
+        (o.cardFeePercent !== undefined &&
+          o.cardFeePercent !== null &&
+          Number(o.cardFeePercent) !== Number(cur?.cardFeePercent ?? NaN)) ||
+        (o.feeBearer !== undefined &&
+          o.feeBearer !== null &&
+          o.feeBearer !== (cur?.feeBearer ?? null))
+      );
+    });
+    if (feeChanged || bearerChanged || optionsFeeChanged) {
+      throw new ForbiddenException(
+        'Taxa da máquina e quem absorve só podem ser alterados por diretor ou gestor',
+      );
+    }
+  }
+
+  /**
+   * Snapshot do cliente + pagamento mesclados (dto sobre o atual), com
+   * prefill ao vincular lead/contato/empresa: deriva só campos vazios e
+   * não informados explicitamente; valor explícito (inclusive null para
+   * limpar) sempre vence. Documento/telefone legados inválidos vindos do
+   * vínculo são gravados como estão para o usuário corrigir — o portão
+   * lista o que está inválido; campo digitado inválido é 400 na hora.
+   */
+  private async buildClientSnapshot(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    dto: ProposalDtoLike,
+    current: ProposalWithItems | null,
+  ): Promise<{
+    leadId: string | null;
+    contactId: string | null;
+    companyId: string | null;
+    snapshot: Record<string, unknown>;
+    payment: Record<string, unknown>;
+  }> {
+    const explicit = (field: string) => (dto as Record<string, unknown>)[field] !== undefined;
+
+    const leadId = explicit('leadId') ? (dto.leadId ?? null) : (current?.leadId ?? null);
+    let contactId = explicit('contactId') ? (dto.contactId ?? null) : (current?.contactId ?? null);
+    let companyId = explicit('companyId') ? (dto.companyId ?? null) : (current?.companyId ?? null);
+
+    const linkChanged = (field: 'leadId' | 'contactId' | 'companyId', value: string | null) =>
+      !current || (explicit(field) && value !== (current[field] ?? null));
+    const leadTriggered = !!leadId && linkChanged('leadId', leadId);
+    let contactTriggered = !!contactId && linkChanged('contactId', contactId);
+    let companyTriggered = !!companyId && linkChanged('companyId', companyId);
+
+    if (leadTriggered && leadId) {
+      const lead = await tx.lead.findFirst({ where: { id: leadId, tenantId } });
+      if (lead) {
+        if (!contactId && lead.contactId) {
+          contactId = lead.contactId;
+          contactTriggered = true;
+        }
+        if (!companyId && lead.companyId) {
+          companyId = lead.companyId;
+          companyTriggered = true;
+        }
+      }
+    }
+
+    const normalized = {
+      ...normalizeClientData(dto, current?.clientType ?? null),
+      ...normalizeClientAddress(dto),
+    };
+    const merged: ClientSnapshot = { ...(current ?? {}), ...normalized };
+
+    if (companyTriggered || contactTriggered) {
+      const candidate: Record<string, string | null> = {};
+      if (companyTriggered && companyId) {
+        const company = await tx.company.findFirst({ where: { id: companyId, tenantId } });
+        if (company) {
+          candidate.clientType = ClientType.PJ;
+          candidate.clientName = company.name;
+          candidate.clientDocument = company.document;
+        }
+      }
+      if (contactTriggered && contactId) {
+        const contact = await tx.contact.findFirst({ where: { id: contactId, tenantId } });
+        if (contact) {
+          candidate.clientContactName = contact.name;
+          candidate.clientEmail = contact.email;
+          candidate.clientPhone = contact.phone;
+          if (contact.whatsappExternalId && isValidWhatsapp(contact.whatsappExternalId)) {
+            candidate.clientWhatsapp = contact.whatsappExternalId;
+          }
+          if (!candidate.clientName && !merged.clientName) {
+            candidate.clientType = candidate.clientType ?? ClientType.PF;
+            candidate.clientName = contact.name;
+          }
+        }
+      }
+      for (const [field, raw] of Object.entries(candidate)) {
+        // null/vazio explícito é "não informado" para o prefill (a tela
+        // manda o formulário completo); valor preenchido sempre vence.
+        const informed =
+          explicit(field) &&
+          (dto as Record<string, unknown>)[field] !== null &&
+          (dto as Record<string, unknown>)[field] !== '';
+        if (!raw || informed) continue;
+        const currentValue = (merged as Record<string, unknown>)[field];
+        if (currentValue !== null && currentValue !== undefined && currentValue !== '') continue;
+        try {
+          const clean = normalizeClientData(
+            { [field]: raw },
+            (merged.clientType as ClientType | null) ?? (candidate.clientType as ClientType | null),
+          );
+          (normalized as Record<string, unknown>)[field] =
+            (clean as Record<string, unknown>)[field] ?? raw;
+        } catch {
+          // Legado inválido: grava cru para corrigir na tela; portão barra.
+          (normalized as Record<string, unknown>)[field] = raw;
+        }
+        (merged as Record<string, unknown>)[field] = (normalized as Record<string, unknown>)[field];
+      }
+    }
+
+    if (explicit('clientType') || explicit('clientDocument')) {
+      assertSnapshotFormats(merged);
+    }
+
+    // Pagamento mesclado (spec 073): paymentOptions explícito vence;
+    // campos singulares explícitos viram a primeira opção preservando as
+    // demais atuais; sem nada, preserva as atuais/legado.
+    let options = explicit('paymentOptions')
+      ? (normalizePaymentOptions(dto.paymentOptions) ?? [])
+      : effectivePaymentOptions(current ?? {});
+    if (
+      !explicit('paymentOptions') &&
+      ['paymentMethod', 'paymentInstallments', 'paymentCardFeePercent', 'paymentFeeBearer'].some(
+        explicit,
+      )
+    ) {
+      const firstMethod = explicit('paymentMethod') ? dto.paymentMethod : options[0]?.method;
+      if (!firstMethod) options = [];
+      else {
+        const first =
+          normalizePaymentOptions([
+            {
+              method: firstMethod,
+              installments: explicit('paymentInstallments')
+                ? dto.paymentInstallments
+                : options[0]?.installments,
+              cardFeePercent: explicit('paymentCardFeePercent')
+                ? dto.paymentCardFeePercent
+                : options[0]?.cardFeePercent,
+              feeBearer: explicit('paymentFeeBearer')
+                ? dto.paymentFeeBearer
+                : options[0]?.feeBearer,
+            },
+          ]) ?? [];
+        options = [...first, ...options.slice(1).filter((o) => o.method !== firstMethod)];
+      }
+    }
+    const payment = legacyFromOptions(options && options.length ? options : null);
+    assertPaymentConfig({ ...merged, ...payment });
+
+    return {
+      leadId,
+      contactId,
+      companyId,
+      snapshot: normalized as Record<string, unknown>,
+      payment,
+    };
+  }
+
   private async assertLinks(
     tx: Prisma.TransactionClient,
     tenantId: string,
     dto: {
-      leadId?: string;
-      contactId?: string;
-      companyId?: string;
-      opportunityId?: string;
+      leadId?: string | null;
+      contactId?: string | null;
+      companyId?: string | null;
+      opportunityId?: string | null;
     },
   ): Promise<void> {
     await assertTenantLink((args) => tx.lead.findFirst(args), tenantId, 'leadId', dto.leadId);

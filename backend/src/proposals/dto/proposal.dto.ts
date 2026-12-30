@@ -15,7 +15,7 @@ import {
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ProposalItemKind, ProposalStatus } from '../../generated/prisma/client';
-import { ClientAddressDto } from '../../common/client-address';
+import { ClientDataDto } from '../../common/client-data';
 
 export class ProposalItemDto {
   @ApiProperty({ enum: ProposalItemKind })
@@ -57,7 +57,7 @@ export class ProposalItemDto {
   serviceId?: string;
 }
 
-export class CreateProposalDto extends ClientAddressDto {
+export class CreateProposalDto extends ClientDataDto {
   @ApiProperty()
   @IsString()
   @IsNotEmpty()
@@ -67,22 +67,22 @@ export class CreateProposalDto extends ClientAddressDto {
   @ApiPropertyOptional({ description: 'Lead de origem da proposta' })
   @IsOptional()
   @IsString()
-  leadId?: string;
+  leadId?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  contactId?: string;
+  contactId?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  companyId?: string;
+  companyId?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  opportunityId?: string;
+  opportunityId?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -146,7 +146,7 @@ export class CreateProposalDto extends ClientAddressDto {
   items?: ProposalItemDto[];
 }
 
-export class UpdateProposalDto extends ClientAddressDto {
+export class UpdateProposalDto extends ClientDataDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
@@ -157,22 +157,22 @@ export class UpdateProposalDto extends ClientAddressDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  leadId?: string;
+  leadId?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  contactId?: string;
+  contactId?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  companyId?: string;
+  companyId?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  opportunityId?: string;
+  opportunityId?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()

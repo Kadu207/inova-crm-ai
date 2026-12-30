@@ -18,6 +18,12 @@ export class DashboardController {
     return this.dashboardService.getSummary(tenantId);
   }
 
+  @Get('charts')
+  @ApiOperation({ summary: 'Dashboard pie/bar chart series aggregated in backend (spec 074)' })
+  getCharts(@TenantId() tenantId: string) {
+    return this.dashboardService.getCharts(tenantId);
+  }
+
   @Get('activity')
   @ApiOperation({ summary: 'Recent tenant activity timeline' })
   @ApiQuery({ name: 'limit', required: false, type: Number })

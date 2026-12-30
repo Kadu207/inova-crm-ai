@@ -14,6 +14,7 @@ import {
   money,
   parseAcceptanceToken,
   PAYMENT_METHOD_LABEL,
+  paymentSummary,
   PRIORITY_LABEL,
   proposalPreviewTotal,
   SERVICE_ORDER_ITEM_KIND_LABEL,
@@ -291,10 +292,18 @@ export function PublicAcceptanceClient({
                   <InfoGrid
                     entries={[
                       { label: 'Cliente / Empresa', value: clientLabel(proposal) },
-                      { label: 'Contato responsável', value: proposal.contact?.name ?? '' },
+                      { label: 'CNPJ / CPF', value: proposal.clientDocument ?? '' },
                       {
-                        label: 'Telefone / E-mail',
-                        value: [proposal.contact?.phone, proposal.contact?.email]
+                        label: 'Contato responsável',
+                        value: proposal.clientContactName ?? proposal.contact?.name ?? '',
+                      },
+                      {
+                        label: 'Telefone / WhatsApp / E-mail',
+                        value: [
+                          proposal.clientPhone ?? proposal.contact?.phone,
+                          proposal.clientWhatsapp,
+                          proposal.clientEmail ?? proposal.contact?.email,
+                        ]
                           .filter(Boolean)
                           .join(' · '),
                       },
@@ -436,8 +445,8 @@ export function PublicAcceptanceClient({
                   <InfoGrid
                     entries={[
                       {
-                        label: 'Forma / condições de pagamento',
-                        value: proposal.paymentTerms ?? 'A combinar',
+                        label: 'Meios de pagamento',
+                        value: paymentSummary(proposal) ?? proposal.paymentTerms ?? 'A combinar',
                       },
                       { label: 'Validade da proposta', value: formatDate(proposal.validUntil) },
                       { label: 'Prazo de execução', value: proposal.executionDeadline ?? '' },
@@ -472,10 +481,18 @@ export function PublicAcceptanceClient({
                   <InfoGrid
                     entries={[
                       { label: 'Cliente / Empresa', value: clientLabel(order) },
-                      { label: 'Solicitante', value: order.contact?.name ?? '' },
+                      { label: 'CNPJ / CPF', value: order.clientDocument ?? '' },
                       {
-                        label: 'Telefone / E-mail',
-                        value: [order.contact?.phone, order.contact?.email]
+                        label: 'Solicitante',
+                        value: order.clientContactName ?? order.contact?.name ?? '',
+                      },
+                      {
+                        label: 'Telefone / WhatsApp / E-mail',
+                        value: [
+                          order.clientPhone ?? order.contact?.phone,
+                          order.clientWhatsapp,
+                          order.clientEmail ?? order.contact?.email,
+                        ]
                           .filter(Boolean)
                           .join(' · '),
                       },
@@ -635,10 +652,8 @@ export function PublicAcceptanceClient({
                     <InfoGrid
                       entries={[
                         {
-                          label: 'Forma de pagamento',
-                          value: order.paymentMethod
-                            ? (PAYMENT_METHOD_LABEL[order.paymentMethod] ?? order.paymentMethod)
-                            : '',
+                          label: 'Meios de pagamento',
+                          value: paymentSummary(order) ?? '',
                         },
                         { label: 'Chave PIX', value: order.pixKey ?? '' },
                         { label: 'Favorecido', value: order.pixBeneficiary ?? '' },

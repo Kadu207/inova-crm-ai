@@ -34,9 +34,29 @@ function makeServices() {
   };
 }
 
+// Spec 072: cliente completo + pagamento para passar no portão.
+const clienteCompleto = {
+  clientType: 'PJ' as const,
+  clientName: 'Empresa Exemplo LTDA',
+  clientDocument: '11.222.333/0001-81',
+  clientContactName: 'Maria Responsável',
+  clientPhone: '(31) 3333-4444',
+  clientWhatsapp: '(31) 99999-8888',
+  clientEmail: 'contato@empresaexemplo.com.br',
+  clientPostalCode: '36400-000',
+  clientAddressLine: 'Rua Exemplo',
+  clientAddressNumber: '123',
+  clientNeighborhood: 'Centro',
+  clientCity: 'Conselheiro Lafaiete',
+  clientState: 'MG',
+  paymentMethod: 'PIX' as const,
+  paymentOptions: [{ method: 'PIX' as const }, { method: 'CASH' as const }],
+};
+
 async function sentProposal(proposals: ProposalsService) {
   const draft = await proposals.create(TENANT, comercial, {
     title: 'CFTV loja (centro) — 4 câmeras',
+    ...clienteCompleto,
     leadId: 'lead-1',
     companyId: 'company-1',
     contactId: 'contact-1',
