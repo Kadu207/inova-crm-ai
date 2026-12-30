@@ -24,6 +24,7 @@ import { ServiceOrdersModule } from './service-orders/service-orders.module';
 import { AddressLookupModule } from './address-lookup/address-lookup.module';
 import { ContractsModule } from './contracts/contracts.module';
 import { FinanceModule } from './finance/finance.module';
+import { AiMemoryModule } from './ai-memory/ai-memory.module';
 import { BillingModule } from './billing/billing.module';
 import { WebhooksModule } from './webhooks/webhooks.module';
 import { EventsModule } from './events/events.module';
@@ -100,6 +101,7 @@ import { NotificationsModule } from './notifications/notifications.module';
     AddressLookupModule,
     ContractsModule,
     FinanceModule,
+    AiMemoryModule,
     BillingModule,
     WebhooksModule,
     EventsModule,
