@@ -29,6 +29,11 @@ import { LgpdController } from '../lgpd/lgpd.controller';
 import { IdempotencyController } from '../platform/idempotency.controller';
 import { WebhooksController } from '../webhooks/webhooks.controller';
 import { FinanceController } from '../finance/finance.controller';
+import { FinanceAccountsController } from '../finance-management/finance-accounts.controller';
+import { FinanceChartAccountsController } from '../finance-management/finance-chart-accounts.controller';
+import { FinanceCostCentersController } from '../finance-management/finance-cost-centers.controller';
+import { FinanceEntriesController } from '../finance-management/finance-entries.controller';
+import { FinancePermissionsController } from '../finance-management/finance-permissions.controller';
 import { IdentityController } from '../identity/identity.controller';
 import { LeadsController } from '../leads/leads.controller';
 import { OpportunitiesController } from '../opportunities/opportunities.controller';
@@ -123,6 +128,11 @@ const CONTROLLERS = [
   CustomFieldsController,
   DashboardController,
   FinanceController,
+  FinanceAccountsController,
+  FinanceChartAccountsController,
+  FinanceCostCentersController,
+  FinanceEntriesController,
+  FinancePermissionsController,
   IdentityController,
   LeadsController,
   OpportunitiesController,
