@@ -25,7 +25,7 @@ do repo):
 
 - **Não existe model `Customer`/`Client`/`Cliente`.** A identidade é `Contact` (+ `Company`).
 - **`Contact`** (`backend/prisma/schema.prisma:567`): `name, email, phone,
-  whatsappExternalId` (jid/wa_id da Evolution — **não** é o telefone digitado),
+whatsappExternalId` (jid/wa_id da Evolution — **não** é o telefone digitado),
   `telegramExternalId, telegramUsername, title, companyId, customFields`. **Sem** `document`/CPF,
   **sem** `instagram`, **sem** tipo PF/PJ, **sem** telefone secundário.
 - **`Company`** (`schema.prisma:537`): `name, document` (CNPJ), `website, industry`.
@@ -33,7 +33,7 @@ do repo):
 - **PR #95 = Spec 072** ("dados do cliente PF/PJ na **proposta**", merged 2026-12-29)
   lista, no próprio corpo, **"Cadastro PF/PJ em Company/Contact" como _fora de escopo_**.
   Ele só criou **snapshot congelado** na Proposta/OS (`client_type, client_document,
-  client_phone, client_whatsapp, client_email` — `schema.prisma:1086-1092`), que **não** é
+client_phone, client_whatsapp, client_email` — `schema.prisma:1086-1092`), que **não** é
   cadastro reutilizável.
 
 **Decisão de Carlos (2027-01-01):** Opção A — **fazer antes a Fatia 0 que estende o
@@ -42,12 +42,12 @@ essa decisão.
 
 ## 3. Escopo da feature (em fatias — um PR por fatia)
 
-| Fatia | Entrega | PR |
-| ----- | ------- | -- |
-| **0** | **Estender o cadastro de cliente PF/PJ** em `Contact`: `personType` (PF/PJ), `document` (CPF/CNPJ validado), `instagram`, `phoneSecondary`, `whatsapp` (telefone real, distinto do jid). Migration aditiva + RLS preservada + teste cross-tenant; validação no backend reusando `common/client-data.ts`; máscara de documento; DTO. **Esta é a fatia em implementação.** | `feat/076-cadastro-cliente-pf-pj` |
-| **1** | Núcleo backend da busca: `GET /contacts/search` (§4 normalização, §5 contrato, §7 permissões por contexto, §8 1–16 + performance). | `feat/076-busca-global-clientes-fatia1` |
-| 2 | Componente de autocomplete (frontend) | — |
-| 3–6 | Integração por módulo (relatórios, financeiro, propostas/OS, atendimento/SLA) | — |
+| Fatia | Entrega                                                                                                                                                                                                                                                                                                                                                                  | PR                                      |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------- |
+| **0** | **Estender o cadastro de cliente PF/PJ** em `Contact`: `personType` (PF/PJ), `document` (CPF/CNPJ validado), `instagram`, `phoneSecondary`, `whatsapp` (telefone real, distinto do jid). Migration aditiva + RLS preservada + teste cross-tenant; validação no backend reusando `common/client-data.ts`; máscara de documento; DTO. **Esta é a fatia em implementação.** | `feat/076-cadastro-cliente-pf-pj`       |
+| **1** | Núcleo backend da busca: `GET /contacts/search` (§4 normalização, §5 contrato, §7 permissões por contexto, §8 1–16 + performance).                                                                                                                                                                                                                                       | `feat/076-busca-global-clientes-fatia1` |
+| 2     | Componente de autocomplete (frontend)                                                                                                                                                                                                                                                                                                                                    | —                                       |
+| 3–6   | Integração por módulo (relatórios, financeiro, propostas/OS, atendimento/SLA)                                                                                                                                                                                                                                                                                            | —                                       |
 
 Fora de escopo de **toda** a feature: busca por endereço/cidade/UF/tags/observações/texto
 livre; busca multientidade; criação rápida de contato; dedupe/saneamento;
@@ -80,23 +80,23 @@ tabelas. Mantém o CNPJ só em `Company` (sem redundância), mas exige adicionar
 phone/whatsapp/email/instagram em `Company` e uma busca sobre duas entidades — mais
 complexo em performance, ordenação e paginação, e mais distante do modelo do snapshot.
 
-> **Pergunta de revisão 1:** confirmam `Contact` unificado (recomendado)?
+> **Decisão Carlos (2027-01-01):** `Contact` unificado. **Confirmado.**
 
 ### 4.2 Campos novos em `Contact`
 
-| Campo (Prisma) | Coluna | Tipo | Observação |
-| -------------- | ------ | ---- | ---------- |
-| `personType` | `person_type` | `ClientType?` (PF/PJ, enum **já existente**) | nulo em legado; UI passa a exigir no cadastro novo. Não obrigatório no DB (migration aditiva e segura). |
-| `document` | `document` | `String?` | CPF (PF) ou CNPJ (PJ), **guardado formatado** (como o snapshot, via `formatDocument`). Validação por `personType` no backend. |
-| `instagram` | `instagram` | `String?` | handle sem `@`, minúsculas, trim (normalizado na escrita). |
-| `phoneSecondary` | `phone_secondary` | `String?` | telefone secundário, validado+formatado. |
-| `whatsapp` | `whatsapp` | `String?` | **telefone de WhatsApp real** (celular DDD+9), distinto de `whatsappExternalId` (que é o jid/wa_id técnico da Evolution e continua existindo para roteamento de canal). |
+| Campo (Prisma)   | Coluna            | Tipo                                         | Observação                                                                                                                                                              |
+| ---------------- | ----------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `personType`     | `person_type`     | `ClientType?` (PF/PJ, enum **já existente**) | nulo em legado; UI passa a exigir no cadastro novo. Não obrigatório no DB (migration aditiva e segura).                                                                 |
+| `document`       | `document`        | `String?`                                    | CPF (PF) ou CNPJ (PJ), **guardado formatado** (como o snapshot, via `formatDocument`). Validação por `personType` no backend.                                           |
+| `instagram`      | `instagram`       | `String?`                                    | handle sem `@`, minúsculas, trim (normalizado na escrita).                                                                                                              |
+| `phoneSecondary` | `phone_secondary` | `String?`                                    | telefone secundário, validado+formatado.                                                                                                                                |
+| `whatsapp`       | `whatsapp`        | `String?`                                    | **telefone de WhatsApp real** (celular DDD+9), distinto de `whatsappExternalId` (que é o jid/wa_id técnico da Evolution e continua existindo para roteamento de canal). |
 
 `@@unique([tenantId, document])`? **Não nesta fatia** — há legado sem documento e possível
 repetição histórica; dedupe/saneamento é explicitamente fora de escopo. Pode vir em fatia
-futura após limpeza. (Ver Pergunta de revisão 2.)
+futura após limpeza.
 
-> **Pergunta de revisão 2:** documento único por tenant fica para depois (recomendado), certo?
+> **Decisão Carlos (2027-01-01):** adiar a unicidade; dedupe é tarefa futura. **Confirmado.**
 
 ### 4.3 Validação (backend, reusando `common/client-data.ts`)
 
@@ -108,17 +108,27 @@ futura após limpeza. (Ver Pergunta de revisão 2.)
 - Campo **incompleto** (nulo) pode salvar; campo **errado** é **400** — mesmo princípio do
   rascunho da 072.
 
-### 4.4 Máscara / LGPD
+#### 4.4 Máscara / LGPD
 
-- `document` **completo** só na **ficha** (`GET /contacts/:id`) e só para papéis com direito
-  (ADMIN/MANAGER/SALES). Para **VIEWER** (e, adiante, SUPPORT e público) a ficha devolve
-  `document` **mascarado** (`maskDocument`). Listagem (`GET /contacts`) e a busca (Fatia 1)
-  **sempre** mascaram o documento.
+> **Decisão Carlos (2027-01-01):** regra **mais restritiva** que a 072 — **só ADMIN/MANAGER**
+> (e SUPER_ADMIN, que é plataforma e já está acima de ADMIN) veem o `document` **completo**
+> na ficha. **SALES** passa a ver **mascarado** também. **Confirmado.**
+
+- `document` **completo** só na **ficha** (`GET /contacts/:id`) e só para **SUPER_ADMIN /
+  ADMIN / MANAGER**. Para **SALES, SUPPORT, VIEWER** (e público) a ficha devolve `document`
+  **mascarado** (`maskDocument`). Listagem (`GET /contacts`), a busca avançada
+  (`POST /contacts/search`) e a Busca Global (Fatia 1) **sempre** mascaram o documento, para
+  qualquer papel.
+- Implementado por um **presenter novo** (`contact-presenter.ts`) com um predicado novo
+  `canSeeFullClientDocument` (SUPER_ADMIN/ADMIN/MANAGER) em `common/document-access.ts` —
+  **distinto** de `isCommercial` (que inclui SALES e continua servindo a proposta/OS).
+- **Não altera a Spec 072.** No detalhe da proposta/OS, SALES continua vendo o documento do
+  cliente completo (regra vigente daquele snapshot). A ficha do contato é uma **superfície
+  nova** para um **campo novo** (`Contact.document`), então **não há mudança de comportamento
+  existente** — a regra mais restritiva nasce só para o campo novo. Este contraste
+  (contato mais restritivo que proposta) fica **documentado no PR**, conforme pedido de Carlos.
 - Nada de novo campo sensível além de `document`; instagram/whatsapp/telefone não são
   mascarados (já aparecem em telas de contato hoje).
-
-> **Pergunta de revisão 3:** manter CPF/CNPJ completo na ficha para SALES (além de ADMIN/
-> MANAGER), espelhando a 072? (recomendado: sim, SALES é comercial e já vê dado do cliente.)
 
 ### 4.5 Migration (aditiva, RLS preservada)
 
@@ -131,12 +141,11 @@ Padrão idêntico ao da Spec 072 (provado em prod):
   `app.tenant_id` — migration `20260720050000_tenant_rls`). Colunas novas **herdam** a
   política; grants de tabela a `crm_app` cobrem colunas futuras. Migration confirma grant
   defensivamente se necessário. **Sem tabela nova, sem policy nova.**
-- **Backfill:** recomendação conservadora — **sem backfill automático na Fatia 0** (campos
-  nascem nulos; o cadastro preenche ao longo do uso). Backfill a partir do snapshot da
-  proposta/OS (`contactId` → `Contact`) é possível mas arriscado (o "cliente" da proposta
-  pode não ser o contato vinculado) e fica como **passo opcional separado, só se aprovado**.
+- **Backfill:** **sem backfill automático na Fatia 0** — campos nascem nulos, preenchidos por
+  uso/edição. Nada de importar do snapshot da proposta/OS (o "cliente" da proposta pode não
+  ser o contato vinculado).
 
-> **Pergunta de revisão 4:** concordam em **não** fazer backfill automático na Fatia 0?
+> **Decisão Carlos (2027-01-01):** sem backfill. **Confirmado.**
 
 ### 4.6 Impacto / compatibilidade
 
@@ -152,10 +161,12 @@ Padrão idêntico ao da Spec 072 (provado em prod):
 1. Criar/editar contato PF com CPF válido grava formatado; CPF inválido → 400.
 2. Criar/editar contato PJ com CNPJ válido (numérico e alfanumérico) grava; inválido → 400.
 3. `whatsapp` não-celular → 400; `phoneSecondary` inválido → 400; válidos gravam formatados.
-4. `instagram` `@TiInova`/`TiInova`/`  tiinova ` normaliza para `tiinova`.
+4. `instagram` `@TiInova`/`TiInova`/` tiinova` normaliza para `tiinova`.
 5. Campo ausente (nulo) salva sem erro (incompleto pode; errado não).
-6. Ficha (`GET /contacts/:id`): ADMIN/MANAGER/SALES veem documento completo; VIEWER vê mascarado.
-7. Listagem (`GET /contacts`) devolve documento mascarado para todos.
+6. Ficha (`GET /contacts/:id`): SUPER_ADMIN/ADMIN/MANAGER veem documento completo; **SALES**,
+   SUPPORT e VIEWER veem **mascarado** (decisão de Carlos, mais restritiva que a 072).
+7. Listagem (`GET /contacts`) e busca avançada (`POST /contacts/search`) devolvem documento
+   mascarado para **todos** os papéis.
 8. Migration aplica de forma idempotente; **teste cross-tenant** prova que tenant A não lê/grava
    os campos novos de tenant B (RLS), rodável com Postgres real (`RUN_RLS_INTEGRATION=1`).
 9. Build, typecheck, lint/format e `npm run gate` verdes; suíte de `contacts` verde; vermelhos

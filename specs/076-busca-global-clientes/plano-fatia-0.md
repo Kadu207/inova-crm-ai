@@ -31,9 +31,12 @@ OK de Carlos + Ipê ao [`spec.md`](./spec.md) e ao [`modelo-de-dados.md`](./mode
    intacta (núcleo spec 061; identidade entra no payload/fingerprint de criação).
 
 6. **Máscara na ficha por papel.**
-   `findOne` (ou um mapper de saída) mascara `document` para VIEWER (e mantém completo p/
-   ADMIN/MANAGER/SALES). Listagem `findAll` sempre mascara. Usar `maskDocument`. Passar o papel
-   do `@CurrentUser()` ao service. Teste de controller/service cobrindo §5 itens 6–7.
+   Presenter novo `contact-presenter.ts` + predicado `canSeeFullClientDocument`
+   (SUPER_ADMIN/ADMIN/MANAGER) em `common/document-access.ts`. `findOne` mascara `document`
+   para **SALES/SUPPORT/VIEWER**; completo só SUPER_ADMIN/ADMIN/MANAGER. `findAll` e
+   `POST /contacts/search` **sempre** mascaram. Usar `maskDocument`. Passar o `@CurrentUser()`
+   (Actor) do controller ao service, como a 072 faz. **Não** alterar `isCommercial`/presenter
+   da proposta. Teste de controller/service cobrindo §5 itens 6–7.
 
 7. **Teste de RLS cross-tenant (gated).**
    `contact-cadastro-rls.spec.ts` (modelo-de-dados §4), `skip` sem `RUN_RLS_INTEGRATION=1`.
@@ -45,18 +48,18 @@ OK de Carlos + Ipê ao [`spec.md`](./spec.md) e ao [`modelo-de-dados.md`](./mode
 
 ## Arquivos previstos
 
-| Arquivo | Ação |
-| ------- | ---- |
-| `backend/src/contacts/contact-identity.ts` | novo (normalização pura) |
-| `backend/src/contacts/contact-identity.spec.ts` | novo (TDD) |
-| `backend/prisma/schema.prisma` | +5 campos em `Contact` |
-| `backend/prisma/migrations/<ts>_cadastro_cliente_pf_pj/migration.sql` | novo (aditivo) |
-| `backend/src/contacts/dto/contact.dto.ts` | +5 campos opcionais |
-| `backend/src/contacts/contacts.service.ts` | normalização na escrita + máscara na leitura |
-| `backend/src/contacts/contacts.controller.ts` | passar papel para máscara (se preciso) |
-| `backend/src/contacts/contacts.service.spec.ts` (ou novo) | máscara por papel + gravação |
-| `backend/src/contacts/contact-cadastro-rls.spec.ts` | novo (gated) |
-| `specs/076-busca-global-clientes/*` | esta spec |
+| Arquivo                                                               | Ação                                         |
+| --------------------------------------------------------------------- | -------------------------------------------- |
+| `backend/src/contacts/contact-identity.ts`                            | novo (normalização pura)                     |
+| `backend/src/contacts/contact-identity.spec.ts`                       | novo (TDD)                                   |
+| `backend/prisma/schema.prisma`                                        | +5 campos em `Contact`                       |
+| `backend/prisma/migrations/<ts>_cadastro_cliente_pf_pj/migration.sql` | novo (aditivo)                               |
+| `backend/src/contacts/dto/contact.dto.ts`                             | +5 campos opcionais                          |
+| `backend/src/contacts/contacts.service.ts`                            | normalização na escrita + máscara na leitura |
+| `backend/src/contacts/contacts.controller.ts`                         | passar papel para máscara (se preciso)       |
+| `backend/src/contacts/contacts.service.spec.ts` (ou novo)             | máscara por papel + gravação                 |
+| `backend/src/contacts/contact-cadastro-rls.spec.ts`                   | novo (gated)                                 |
+| `specs/076-busca-global-clientes/*`                                   | esta spec                                    |
 
 ## Riscos / pontos de atenção
 

@@ -108,4 +108,6 @@ a spec declara honestamente (EDD).
     `{personType, document, instagram, phoneSecondary, whatsapp}`, valida por tipo, formata,
     normaliza instagram; erro → `BadRequestException`. Testes: PF/PJ válido/ inválido,
     instagram com/sem `@`, whatsapp sem 9, telefone fixo em `whatsapp` → 400, nulos preservam.
-  - Máscara na ficha por papel: teste do service/controller (VIEWER mascara, SALES completo).
+  - Máscara na ficha por papel: teste do service/controller — **SALES, SUPPORT e VIEWER
+    mascaram**; SUPER_ADMIN/ADMIN/MANAGER veem completo (decisão de Carlos, mais restritiva
+    que a 072; usa predicado novo `canSeeFullClientDocument`, sem tocar `isCommercial`/072).
