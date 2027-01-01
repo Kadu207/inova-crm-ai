@@ -7,8 +7,11 @@ import { compileFilterToPrisma, parseSearchBody } from '../common/filter-engine/
 import { AdvancedSearchDto } from '../common/dto/advanced-search.dto';
 import { CustomFieldsService } from '../custom-fields/custom-fields.service';
 import { ftsSearchPage, orderByIds } from '../common/full-text-search';
+import { Actor } from '../common/document-access';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateContactDto, UpdateContactDto } from './dto/contact.dto';
+import { normalizeContactIdentity } from './contact-identity';
+import { presentContact } from './contact-presenter';
 import {
   IdempotencyAttempt,
   IdempotencyService,
@@ -26,7 +29,11 @@ export class ContactsService {
     this.idempotency = idempotency ?? new IdempotencyService(prisma);
   }
 
-  async findAll(tenantId: string, query: ListQueryInput = {}): Promise<ListResult<Contact>> {
+  async findAll(
+    tenantId: string,
+    query: ListQueryInput = {},
+    actor?: Actor,
+  ): Promise<ListResult<Contact>> {
     const q = parseListQuery(query);
     const fts = q.q
       ? await ftsSearchPage(this.prisma, 'contact', tenantId, q.q, q.skip, q.pageSize)
@@ -49,7 +56,12 @@ export class ContactsService {
     };
     if (fts) {
       const data = await this.prisma.contact.findMany({ where });
-      return listResult(orderByIds(data, fts.ids), fts.total, q.page, q.pageSize);
+      return listResult(
+        this.maskList(orderByIds(data, fts.ids), actor),
+        fts.total,
+        q.page,
+        q.pageSize,
+      );
     }
     const [data, total] = await Promise.all([
       this.prisma.contact.findMany({
@@ -60,10 +72,14 @@ export class ContactsService {
       }),
       this.prisma.contact.count({ where }),
     ]);
-    return listResult(data, total, q.page, q.pageSize);
+    return listResult(this.maskList(data, actor), total, q.page, q.pageSize);
   }
 
-  async search(tenantId: string, body: AdvancedSearchDto): Promise<ListResult<Contact>> {
+  async search(
+    tenantId: string,
+    body: AdvancedSearchDto,
+    actor?: Actor,
+  ): Promise<ListResult<Contact>> {
     const q = parseSearchBody(body);
     const where = compileFilterToPrisma('contact', tenantId, q.filter) as Prisma.ContactWhereInput;
     const [data, total] = await Promise.all([
@@ -75,16 +91,26 @@ export class ContactsService {
       }),
       this.prisma.contact.count({ where }),
     ]);
-    return listResult(data, total, q.page, q.pageSize);
+    return listResult(this.maskList(data, actor), total, q.page, q.pageSize);
   }
 
-  async findOne(tenantId: string, id: string) {
+  /** Listagem/busca: documento SEMPRE mascarado, qualquer papel (Spec 076). */
+  private maskList<T extends { document?: string | null }>(rows: T[], actor?: Actor): T[] {
+    return rows.map((row) => presentContact(row, actor, { list: true }));
+  }
+
+  /** Busca crua (sem máscara) para uso interno: existência, update, relações. */
+  private async getOrThrow(tenantId: string, id: string) {
     const contact = await this.prisma.contact.findFirst({
       where: { id, tenantId, ...notDeleted },
       include: detailAuditInclude,
     });
     if (!contact) throw new NotFoundException(`Contact ${id} not found`);
     return contact;
+  }
+
+  async findOne(tenantId: string, id: string, actor?: Actor) {
+    return presentContact(await this.getOrThrow(tenantId, id), actor);
   }
 
   async create(
@@ -108,7 +134,23 @@ export class ContactsService {
       'CONTACT',
       dto.customFields,
     );
-    const { customFields: _cf, ...rest } = dto;
+    const {
+      customFields: _cf,
+      personType,
+      document,
+      instagram,
+      phoneSecondary,
+      whatsapp,
+      ...rest
+    } = dto;
+    // Spec 076: valida/normaliza identidade PF/PJ no backend (reusa client-data).
+    const identity = normalizeContactIdentity({
+      personType,
+      document,
+      instagram,
+      phoneSecondary,
+      whatsapp,
+    });
     return this.idempotency.executeCreate<Contact>({
       tenantId,
       attempt: {
@@ -124,6 +166,7 @@ export class ContactsService {
           data: {
             tenantId,
             ...rest,
+            ...identity,
             customFields,
             ...actorCreateFields(actorUserId),
           },
@@ -137,27 +180,41 @@ export class ContactsService {
     id: string,
     dto: UpdateContactDto,
     actorUserId?: string,
+    actor?: Actor,
   ): Promise<Contact> {
-    await this.findOne(tenantId, id);
+    const current = await this.getOrThrow(tenantId, id);
     const customFields =
       dto.customFields !== undefined
         ? await this.customFields.validateCustomFields(tenantId, 'CONTACT', dto.customFields)
         : undefined;
-    const { customFields: _cf, ...rest } = dto;
+    const {
+      customFields: _cf,
+      personType,
+      document,
+      instagram,
+      phoneSecondary,
+      whatsapp,
+      ...rest
+    } = dto;
+    const identity = normalizeContactIdentity(
+      { personType, document, instagram, phoneSecondary, whatsapp },
+      current.personType,
+    );
     const result = await this.prisma.contact.updateMany({
       where: { id, tenantId },
       data: {
         ...rest,
+        ...identity,
         ...(customFields !== undefined ? { customFields } : {}),
         ...actorUpdateFields(actorUserId),
       },
     });
     if (result.count === 0) throw new NotFoundException(`Contact ${id} not found`);
-    return this.findOne(tenantId, id);
+    return presentContact(await this.getOrThrow(tenantId, id), actor);
   }
 
   async remove(tenantId: string, id: string): Promise<void> {
-    await this.findOne(tenantId, id);
+    await this.getOrThrow(tenantId, id);
     await this.prisma.contact.updateMany({
       where: { id, tenantId },
       data: { deletedAt: new Date() },
@@ -165,7 +222,7 @@ export class ContactsService {
   }
 
   async listLeads(tenantId: string, contactId: string) {
-    await this.findOne(tenantId, contactId);
+    await this.getOrThrow(tenantId, contactId);
     return this.prisma.lead.findMany({
       where: { tenantId, contactId, ...notDeleted },
       orderBy: { createdAt: 'desc' },
@@ -173,7 +230,7 @@ export class ContactsService {
   }
 
   async listOpportunities(tenantId: string, contactId: string) {
-    await this.findOne(tenantId, contactId);
+    await this.getOrThrow(tenantId, contactId);
     return this.prisma.opportunity.findMany({
       where: { tenantId, contactId, ...notDeleted },
       orderBy: { createdAt: 'desc' },
@@ -181,7 +238,7 @@ export class ContactsService {
   }
 
   async listConversations(tenantId: string, contactId: string) {
-    await this.findOne(tenantId, contactId);
+    await this.getOrThrow(tenantId, contactId);
     return this.prisma.conversation.findMany({
       where: { tenantId, contactId },
       orderBy: { updatedAt: 'desc' },

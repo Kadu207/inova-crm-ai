@@ -27,6 +27,22 @@ export function canSeeMargin(actor: Actor | null): boolean {
   return actor !== null && isCommercial(actor);
 }
 
+/**
+ * Spec 076 — quem vê o CPF/CNPJ COMPLETO na ficha do contato: só
+ * SUPER_ADMIN/ADMIN/MANAGER (decisão de Carlos, mais restritiva que a 072).
+ * Distinto de `isCommercial` de propósito: SALES NÃO vê o documento completo
+ * do contato (mas segue vendo no detalhe da proposta, regra da 072 intacta).
+ * Listagem/busca mascaram para todos, independente deste predicado.
+ */
+export function canSeeFullClientDocument(actor: Actor | null): boolean {
+  return (
+    actor !== null &&
+    (actor.role === UserRole.SUPER_ADMIN ||
+      actor.role === UserRole.ADMIN ||
+      actor.role === UserRole.MANAGER)
+  );
+}
+
 export function assertCommercial(actor: Actor): void {
   if (!isCommercial(actor)) {
     throw new ForbiddenException('Apenas diretor, gestor ou comercial podem fazer isso');
