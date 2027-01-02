@@ -67,15 +67,54 @@ describe('Spec 076 — normalizeContactIdentity', () => {
     expect(() => normalizeContactIdentity({ document: '123' })).toThrow(BadRequestException);
   });
 
-  it('no PATCH, o tipo atual (mergedType) decide a validação quando só o documento vem', () => {
+  it('no PATCH, o tipo atual (current.personType) decide a validação quando só o documento vem', () => {
     // muda nada de tipo, manda CNPJ, tipo atual é PJ → ok
-    expect(normalizeContactIdentity({ document: '11222333000181' }, ClientType.PJ).document).toBe(
-      '11.222.333/0001-81',
-    );
+    expect(
+      normalizeContactIdentity({ document: '11222333000181' }, { personType: ClientType.PJ })
+        .document,
+    ).toBe('11.222.333/0001-81');
     // tipo atual PF, manda um CNPJ → 400 (PF espera CPF)
-    expect(() => normalizeContactIdentity({ document: '11222333000181' }, ClientType.PF)).toThrow(
-      BadRequestException,
+    expect(() =>
+      normalizeContactIdentity({ document: '11222333000181' }, { personType: ClientType.PF }),
+    ).toThrow(BadRequestException);
+  });
+
+  it('troca de tipo sem reenviar o documento revalida o documento ATUAL (PF→PJ com CPF gravado é 400)', () => {
+    // CPF já gravado (formatado), PATCH muda só o tipo para PJ → documento atual
+    // incompatível com PJ → 400 (senão o CPF ficaria gravado sob PJ).
+    expect(() =>
+      normalizeContactIdentity(
+        { personType: ClientType.PJ },
+        { personType: ClientType.PF, document: '529.982.247-25' },
+      ),
+    ).toThrow(BadRequestException);
+  });
+
+  it('troca de tipo compatível com o documento atual é aceita (não força 400 nem reescreve)', () => {
+    // documento atual já é um CNPJ válido; troca PF→PJ → ok, document preservado (ausente na saída)
+    const out = normalizeContactIdentity(
+      { personType: ClientType.PJ },
+      { personType: ClientType.PF, document: '11.222.333/0001-81' },
     );
+    expect(out.personType).toBe(ClientType.PJ);
+    expect('document' in out).toBe(false);
+  });
+
+  it('troca de tipo reenviando um documento novo valida o enviado, não o atual', () => {
+    const out = normalizeContactIdentity(
+      { personType: ClientType.PJ, document: '11222333000181' },
+      { personType: ClientType.PF, document: '529.982.247-25' },
+    );
+    expect(out.document).toBe('11.222.333/0001-81');
+  });
+
+  it('troca de tipo limpando o documento (null) não dispara revalidação', () => {
+    const out = normalizeContactIdentity(
+      { personType: ClientType.PJ, document: null },
+      { personType: ClientType.PF, document: '529.982.247-25' },
+    );
+    expect(out.personType).toBe(ClientType.PJ);
+    expect(out.document).toBeNull();
   });
 
   it('whatsapp não-celular é 400; celular válido grava formatado', () => {

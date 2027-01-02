@@ -198,7 +198,7 @@ export class ContactsService {
     } = dto;
     const identity = normalizeContactIdentity(
       { personType, document, instagram, phoneSecondary, whatsapp },
-      current.personType,
+      { personType: current.personType, document: current.document },
     );
     const result = await this.prisma.contact.updateMany({
       where: { id, tenantId },

@@ -8,9 +8,11 @@ OK de Carlos + Ipê ao [`spec.md`](./spec.md) e ao [`modelo-de-dados.md`](./mode
 
 1. **Normalização/validação pura (vermelho→verde).**
    `backend/src/contacts/contact-identity.ts` + `contact-identity.spec.ts`:
-   `normalizeContactIdentity(dto, mergedType?)` reusando `common/client-data.ts`
+   `normalizeContactIdentity(dto, current?)` (onde `current` = tipo **e** documento atuais)
+   reusando `common/client-data.ts`
    (`isValidCpf/isValidCnpj/formatDocument/isValidPhone/isValidWhatsapp/formatPhone`) + regra
-   nova de `instagram` (strip `@`, lower, trim). Cobre critérios §5 itens 1–5.
+   nova de `instagram` (strip `@`, lower, trim) + revalidação da troca de tipo no PATCH
+   (só o tipo muda e o documento atual fica incompatível → 400). Cobre critérios §5 itens 1–6.
 
 2. **Schema + client Prisma.**
    Editar `backend/prisma/schema.prisma` (model `Contact`, §2 do modelo-de-dados).
@@ -27,8 +29,9 @@ OK de Carlos + Ipê ao [`spec.md`](./spec.md) e ao [`modelo-de-dados.md`](./mode
 
 5. **Service.**
    `ContactsService.createIdempotent`/`update` chamam `normalizeContactIdentity` antes de
-   gravar (merge do tipo atual no update, como `normalizeClientData` faz). Idempotência
-   intacta (núcleo spec 061; identidade entra no payload/fingerprint de criação).
+   gravar; no `update` passam o `current` (tipo **e** documento atuais) para casar PF/PJ↔doc
+   nos dois sentidos, como `normalizeClientData` faz. Idempotência intacta (núcleo spec 061;
+   identidade entra no payload/fingerprint de criação).
 
 6. **Máscara na ficha por papel.**
    Presenter novo `contact-presenter.ts` + predicado `canSeeFullClientDocument`

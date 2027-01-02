@@ -107,6 +107,13 @@ futura após limpeza.
   de existência (não chamamos a Meta).
 - Campo **incompleto** (nulo) pode salvar; campo **errado** é **400** — mesmo princípio do
   rascunho da 072.
+- **Troca de tipo no PATCH (consistência tipo↔documento):** se um PATCH muda `personType`
+  (ex. PF→PJ) e **não reenvia** `document`, o documento atual é **revalidado contra o novo
+  tipo**; se ficar incompatível (um CPF gravado sob PJ — registro que a criação recusaria) →
+  **400**. Para trocar o tipo é preciso reenviar o documento certo ou limpá-lo (`null`); troca
+  compatível com o documento atual é aceita e preserva o valor. Implementado em
+  `normalizeContactIdentity(dto, current)`, em que `current` leva tipo **e** documento atuais
+  (antes só o tipo) — fecha a ação pedida na revisão do PR #106.
 
 #### 4.4 Máscara / LGPD
 
@@ -127,8 +134,12 @@ futura após limpeza.
   nova** para um **campo novo** (`Contact.document`), então **não há mudança de comportamento
   existente** — a regra mais restritiva nasce só para o campo novo. Este contraste
   (contato mais restritivo que proposta) fica **documentado no PR**, conforme pedido de Carlos.
-- Nada de novo campo sensível além de `document`; instagram/whatsapp/telefone não são
-  mascarados (já aparecem em telas de contato hoje).
+- Nada de novo campo sensível além de `document`; instagram/whatsapp/telefone **não** são
+  mascarados nesta fatia (já aparecem em telas de contato hoje).
+- **Decisão de produto pendente (revisão do PR #106):** como o `document` ficou mais
+  restritivo, fica **em aberto com Carlos** se o `whatsapp` (celular real, campo novo) — e
+  possivelmente `phoneSecondary`/`instagram` — também deve mascarar para VIEWER/SUPPORT em
+  lista/busca. **Não implementar até a decisão dele.**
 
 ### 4.5 Migration (aditiva, RLS preservada)
 
@@ -163,14 +174,17 @@ Padrão idêntico ao da Spec 072 (provado em prod):
 3. `whatsapp` não-celular → 400; `phoneSecondary` inválido → 400; válidos gravam formatados.
 4. `instagram` `@TiInova`/`TiInova`/` tiinova` normaliza para `tiinova`.
 5. Campo ausente (nulo) salva sem erro (incompleto pode; errado não).
-6. Ficha (`GET /contacts/:id`): SUPER_ADMIN/ADMIN/MANAGER veem documento completo; **SALES**,
+6. **Troca de tipo no PATCH:** mudar `personType` (PF→PJ) **sem reenviar** `document`, com o
+   documento atual incompatível com o novo tipo → **400**; reenviar o documento certo ou
+   limpá-lo (`null`) é aceito; troca compatível preserva o documento.
+7. Ficha (`GET /contacts/:id`): SUPER_ADMIN/ADMIN/MANAGER veem documento completo; **SALES**,
    SUPPORT e VIEWER veem **mascarado** (decisão de Carlos, mais restritiva que a 072).
-7. Listagem (`GET /contacts`) e busca avançada (`POST /contacts/search`) devolvem documento
+8. Listagem (`GET /contacts`) e busca avançada (`POST /contacts/search`) devolvem documento
    mascarado para **todos** os papéis.
-8. Migration aplica de forma idempotente; **teste cross-tenant** prova que tenant A não lê/grava
+9. Migration aplica de forma idempotente; **teste cross-tenant** prova que tenant A não lê/grava
    os campos novos de tenant B (RLS), rodável com Postgres real (`RUN_RLS_INTEGRATION=1`).
-9. Build, typecheck, lint/format e `npm run gate` verdes; suíte de `contacts` verde; vermelhos
-   pré-existentes (ex. `calendar/field-photo-upload.spec.ts:454`) provados como anteriores a este PR.
+10. Build, typecheck, lint/format e `npm run gate` verdes; suíte de `contacts` verde; vermelhos
+    pré-existentes (ex. `calendar/field-photo-upload.spec.ts:454`) provados como anteriores a este PR.
 
 ## 6. Contrato da Fatia 1 (referência; **não** implementado neste PR)
 
@@ -182,6 +196,13 @@ instagram,matchedField}], limit, truncated }`; permissões por contexto espelhan
 vigente (finance = ADMIN/MANAGER; proposals +SALES; service_orders/support +SALES+SUPPORT
 com vínculo; reports +SALES); 403 genérico; leitura pura sem auditoria; p95<300ms com ~11k
 contatos via coluna normalizada + índice por tenant (pg_trgm/btree — decidir na Fatia 1).
+
+> **Nota de segurança para a Fatia 1 (revisão do PR #106):** hoje `document` **não** está no
+> allowlist do filter-engine (`id,name,email,phone,companyId,createdAt,updatedAt`), então a
+> busca avançada já bloqueia sondagem por documento. Quando a busca por documento entrar na
+> Fatia 1, `document` terá de ir ao allowlist — e a **sondagem por valor exato** (confirmar um
+> CPF/CNPJ observando se volta linha) vira risco real: tratar (ex. igualdade por documento só
+> para quem vê o valor completo). Deixar explícito no plano da Fatia 1.
 
 ## 7. Princípios do projeto respeitados
 

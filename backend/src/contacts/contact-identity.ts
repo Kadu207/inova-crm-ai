@@ -42,21 +42,32 @@ export function normalizeInstagram(value: string | null | undefined): string | n
   return handle ? handle : null;
 }
 
+/** Estado atual do registro no PATCH: usado para casar tipo↔documento. */
+export interface ContactIdentityCurrent {
+  personType?: ClientType | null;
+  document?: string | null;
+}
+
 /**
- * Normaliza só os campos enviados. `mergedType` é o tipo resultante (do dto ou
- * o atual do registro) para casar PF/PJ com o documento quando só um dos dois
- * vem no PATCH — mesma lógica de `normalizeClientData` (Spec 072).
+ * Normaliza só os campos enviados. `current` traz o estado atual do registro
+ * (no PATCH) para casar PF/PJ com o documento quando só um dos dois vem — mesma
+ * lógica de `normalizeClientData` (Spec 072). Duas direções:
+ *  - só o documento vem → valida contra o tipo ATUAL (`current.personType`);
+ *  - só o tipo vem (trocou) → revalida o documento ATUAL (`current.document`)
+ *    contra o novo tipo, 400 se incompatível (senão o CPF antigo ficaria
+ *    gravado sob PJ, um registro que a criação recusaria).
  */
 export function normalizeContactIdentity(
   dto: ContactIdentityInput,
-  mergedType?: ClientType | null,
+  current?: ContactIdentityCurrent,
 ): NormalizedContactIdentity {
   const normalized: NormalizedContactIdentity = {};
 
   if (dto.personType !== undefined) {
     normalized.personType = dto.personType ?? null;
   }
-  const type = dto.personType !== undefined ? dto.personType : mergedType;
+  const currentType = current?.personType;
+  const type = dto.personType !== undefined ? dto.personType : currentType;
 
   const document = cleanText(dto.document);
   if (document !== undefined) {
@@ -76,6 +87,19 @@ export function normalizeContactIdentity(
       normalized.document = formatDocument(document);
     } else {
       throw new BadRequestException('Informe um CPF ou CNPJ válido.');
+    }
+  } else if (dto.personType !== undefined && dto.personType !== currentType && current?.document) {
+    // PATCH trocou o tipo sem reenviar o documento: revalida o documento ATUAL
+    // contra o novo tipo (coerente com "formato errado = 400").
+    if (dto.personType === ClientType.PF && !isValidCpf(current.document)) {
+      throw new BadRequestException(
+        'Tipo alterado para PF, mas o documento atual não é um CPF válido. Reenvie o documento ou limpe-o.',
+      );
+    }
+    if (dto.personType === ClientType.PJ && !isValidCnpj(current.document)) {
+      throw new BadRequestException(
+        'Tipo alterado para PJ, mas o documento atual não é um CNPJ válido. Reenvie o documento ou limpe-o.',
+      );
     }
   }
 
