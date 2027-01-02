@@ -105,7 +105,12 @@ export function normalizeContactIdentity(
   } else if (dto.personType !== undefined && dto.personType !== currentType && current?.document) {
     // PATCH trocou o tipo sem reenviar o documento: revalida o documento ATUAL
     // contra o novo tipo (coerente com "formato errado = 400").
-    if (dto.personType === ClientType.PF && !isValidCpf(current.document)) {
+    if (
+      dto.personType === ClientType.PF &&
+      (hasLetters(current.document) || !isValidCpf(current.document))
+    ) {
+      // hasLetters espelha o guard do caminho principal (L87): isValidCpf ignora
+      // não-dígitos, então um legado alfanumérico não pode escorregar para PF.
       throw new BadRequestException(
         'Tipo alterado para PF, mas o documento atual não é um CPF válido. Reenvie o documento ou limpe-o.',
       );

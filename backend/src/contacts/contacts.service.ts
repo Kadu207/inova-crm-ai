@@ -204,12 +204,16 @@ export class ContactsService {
     // validada contra o estado lido (current). Condicionar a escrita a esse mesmo
     // estado (personType/document, inclusive null) impede que dois PATCHes
     // concorrentes gravem uma combinação PF+CNPJ que a criação recusaria.
+    // Re-review: só guardamos a identidade quando o PATCH a toca (personType ou
+    // document no dto — o caso de troca de tipo sem reenviar documento cai em
+    // personType !== undefined). Um PATCH só de name/customFields não passa a
+    // depender da identidade e não sofre 409 por mudança concorrente alheia.
+    const touchesIdentity = personType !== undefined || document !== undefined;
     const result = await this.prisma.contact.updateMany({
       where: {
         id,
         tenantId,
-        personType: current.personType,
-        document: current.document,
+        ...(touchesIdentity ? { personType: current.personType, document: current.document } : {}),
       },
       data: {
         ...rest,

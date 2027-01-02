@@ -88,4 +88,59 @@ describe('Spec 076 — update concorrente de contato (TOCTOU)', () => {
     // 2 leituras (início + final); nenhuma re-checagem de conflito.
     expect(prisma.contact.findFirst).toHaveBeenCalledTimes(2);
   });
+
+  // CodeRabbit #106 (re-review) item 2: cobrir o where com documento formatado
+  // (não só null) e provar que um PATCH que NÃO toca a identidade não passa a
+  // depender de personType/document no where (senão um PATCH só de nome sofreria
+  // 409 por uma mudança de identidade concorrente que não lhe diz respeito).
+  it('PATCH de identidade condiciona o where ao personType/document lidos (PF + documento formatado)', async () => {
+    const pfContact = {
+      id: 'c1',
+      tenantId: 't1',
+      name: 'Cliente',
+      personType: ClientType.PF,
+      document: '529.982.247-25',
+    };
+    const prisma: PrismaMock = {
+      contact: {
+        findFirst: jest
+          .fn()
+          .mockResolvedValueOnce(pfContact) // getOrThrow inicial (estado lido)
+          .mockResolvedValueOnce({ ...pfContact, document: '390.533.447-05' }), // final
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+    };
+    const service = makeService(prisma);
+
+    await service.update('t1', 'c1', { document: '39053344705' });
+
+    const where = prisma.contact.updateMany.mock.calls[0][0].where;
+    expect(where).toMatchObject({
+      id: 'c1',
+      tenantId: 't1',
+      personType: ClientType.PF,
+      document: '529.982.247-25',
+    });
+  });
+
+  it('PATCH só de name não depende da identidade no where (não sofre 409 por mudança de identidade concorrente)', async () => {
+    const prisma: PrismaMock = {
+      contact: {
+        findFirst: jest
+          .fn()
+          .mockResolvedValueOnce(baseContact) // getOrThrow inicial
+          .mockResolvedValueOnce({ ...baseContact, name: 'Novo Nome' }), // final
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+    };
+    const service = makeService(prisma);
+
+    const out = await service.update('t1', 'c1', { name: 'Novo Nome' });
+    expect(out.name).toBe('Novo Nome');
+
+    // Sem identidade no PATCH, o where não carrega personType/document: o update
+    // de nome acerta a linha por {id, tenantId} mesmo se a identidade mudou.
+    const where = prisma.contact.updateMany.mock.calls[0][0].where;
+    expect(where).toEqual({ id: 'c1', tenantId: 't1' });
+  });
 });

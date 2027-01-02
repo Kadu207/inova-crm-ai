@@ -116,6 +116,19 @@ describe('Spec 076 — normalizeContactIdentity', () => {
     ).toThrow(BadRequestException);
   });
 
+  // CodeRabbit #106 (re-review) item 1: o ramo de revalidação ao trocar para PF
+  // usava só isValidCpf(current.document), que ignora letras — um legado como
+  // 'X52998224725' escorregaria e ficaria sob PF. Espelha o guard do caminho
+  // principal (hasLetters antes de isValidCpf).
+  it('troca de tipo para PF rejeita documento atual com letra (legado alfanumérico é 400)', () => {
+    expect(() =>
+      normalizeContactIdentity(
+        { personType: ClientType.PF },
+        { personType: null, document: 'X52998224725' },
+      ),
+    ).toThrow(BadRequestException);
+  });
+
   it('troca de tipo compatível com o documento atual é aceita (não força 400 nem reescreve)', () => {
     // documento atual já é um CNPJ válido; troca PF→PJ → ok, document preservado (ausente na saída)
     const out = normalizeContactIdentity(
