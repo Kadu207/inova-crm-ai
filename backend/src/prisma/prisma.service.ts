@@ -275,6 +275,12 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
   get financeUserPermission() {
     return this.client.financeUserPermission;
   }
+  get financeSettlement() {
+    return this.client.financeSettlement;
+  }
+  get financeCardFeeRule() {
+    return this.client.financeCardFeeRule;
+  }
 
   $transaction(...args: Parameters<PrismaClient['$transaction']>) {
     return (

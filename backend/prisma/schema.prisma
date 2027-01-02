@@ -380,39 +380,39 @@ model Tenant {
   maxStorageMb     Int? @map("max_storage_mb")
   maxAiRequestsDay Int? @map("max_ai_requests_day")
 
-  users                  User[]
-  refreshTokens          RefreshToken[]
-  companies              Company[]
-  contacts               Contact[]
-  leads                  Lead[]
-  pipelines              Pipeline[]
-  opportunities          Opportunity[]
-  tasks                  Task[]
-  products               Product[]
-  services               Service[]
-  conversations          Conversation[]
-  conversationMessages   ConversationMessage[]
-  aiSuggestions          AiSuggestion[]
+  users                   User[]
+  refreshTokens           RefreshToken[]
+  companies               Company[]
+  contacts                Contact[]
+  leads                   Lead[]
+  pipelines               Pipeline[]
+  opportunities           Opportunity[]
+  tasks                   Task[]
+  products                Product[]
+  services                Service[]
+  conversations           Conversation[]
+  conversationMessages    ConversationMessage[]
+  aiSuggestions           AiSuggestion[]
   aiMemoryItems           AiMemoryItem[]
   aiMemoryAccessLogs      AiMemoryAccessLog[]
-  calendarEvents         CalendarEvent[]
-  calendarAccounts       CalendarAccount[]
-  auditLogs              AuditLog[]
-  proposals              Proposal[]
-  proposalItems          ProposalItem[]
-  serviceOrders          ServiceOrder[]
-  serviceOrderItems      ServiceOrderItem[]
-  serviceOrderEntries    ServiceOrderEntry[]
-  documentSequences      DocumentSequence[]
-  contracts              Contract[]
-  invoices               Invoice[]
-  payments               Payment[]
-  outboxEvents           OutboxEvent[]
-  tenantConfigs          TenantConfig[]
-  webhookSubscriptions   WebhookSubscription[]
-  bulkJobs               BulkJob[]
-  customFieldDefinitions CustomFieldDefinition[]
-  blueprintTransitions   BlueprintTransition[]
+  calendarEvents          CalendarEvent[]
+  calendarAccounts        CalendarAccount[]
+  auditLogs               AuditLog[]
+  proposals               Proposal[]
+  proposalItems           ProposalItem[]
+  serviceOrders           ServiceOrder[]
+  serviceOrderItems       ServiceOrderItem[]
+  serviceOrderEntries     ServiceOrderEntry[]
+  documentSequences       DocumentSequence[]
+  contracts               Contract[]
+  invoices                Invoice[]
+  payments                Payment[]
+  outboxEvents            OutboxEvent[]
+  tenantConfigs           TenantConfig[]
+  webhookSubscriptions    WebhookSubscription[]
+  bulkJobs                BulkJob[]
+  customFieldDefinitions  CustomFieldDefinition[]
+  blueprintTransitions    BlueprintTransition[]
   fieldExecutions         FieldExecution[]
   fieldChecklistItems     FieldChecklistItem[]
   fieldPhotos             FieldPhoto[]
@@ -435,6 +435,8 @@ model Tenant {
   financeEntries          FinanceEntry[]
   financeInstallments     FinanceInstallment[]
   financeUserPermissions  FinanceUserPermission[]
+  financeSettlements      FinanceSettlement[]
+  financeCardFeeRules     FinanceCardFeeRule[]
 
   @@map("tenants")
 }
@@ -456,38 +458,38 @@ model User {
   tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   refreshTokens RefreshToken[]
 
-  assignedLeads          Lead[]          @relation("LeadAssignee")
-  assignedOpportunities  Opportunity[]   @relation("OpportunityAssignee")
-  assignedTasks          Task[]          @relation("TaskAssignee")
-  assignedCalendarEvents CalendarEvent[] @relation("CalendarEventAssignee")
-  createdCalendarEvents  CalendarEvent[] @relation("CalendarEventCreatedBy")
-  updatedCalendarEvents  CalendarEvent[] @relation("CalendarEventUpdatedBy")
-  auditLogs              AuditLog[]
-  fieldReminderConfigs   FieldReminderConfig[]
+  assignedLeads           Lead[]                  @relation("LeadAssignee")
+  assignedOpportunities   Opportunity[]           @relation("OpportunityAssignee")
+  assignedTasks           Task[]                  @relation("TaskAssignee")
+  assignedCalendarEvents  CalendarEvent[]         @relation("CalendarEventAssignee")
+  createdCalendarEvents   CalendarEvent[]         @relation("CalendarEventCreatedBy")
+  updatedCalendarEvents   CalendarEvent[]         @relation("CalendarEventUpdatedBy")
+  auditLogs               AuditLog[]
+  fieldReminderConfigs    FieldReminderConfig[]
   fieldReminderDeliveries FieldReminderDelivery[]
 
-  createdCompanies      Company[]           @relation("CompanyCreatedBy")
-  updatedCompanies      Company[]           @relation("CompanyUpdatedBy")
-  createdContacts       Contact[]           @relation("ContactCreatedBy")
-  updatedContacts       Contact[]           @relation("ContactUpdatedBy")
-  createdLeads          Lead[]              @relation("LeadCreatedBy")
-  updatedLeads          Lead[]              @relation("LeadUpdatedBy")
-  createdOpportunities  Opportunity[]       @relation("OpportunityCreatedBy")
-  updatedOpportunities  Opportunity[]       @relation("OpportunityUpdatedBy")
-  createdTasks          Task[]              @relation("TaskCreatedBy")
-  updatedTasks          Task[]              @relation("TaskUpdatedBy")
-  createdProducts       Product[]           @relation("ProductCreatedBy")
-  updatedProducts       Product[]           @relation("ProductUpdatedBy")
-  createdServices       Service[]           @relation("ServiceCreatedBy")
-  updatedServices       Service[]           @relation("ServiceUpdatedBy")
-  createdBulkJobs       BulkJob[]           @relation("BulkJobCreatedBy")
-  createdProposals      Proposal[]          @relation("ProposalCreatedBy")
-  updatedProposals      Proposal[]          @relation("ProposalUpdatedBy")
-  approvedProposals     Proposal[]          @relation("ProposalApprovedBy")
-  assignedServiceOrders ServiceOrder[]      @relation("ServiceOrderAssignee")
-  createdServiceOrders  ServiceOrder[]      @relation("ServiceOrderCreatedBy")
-  updatedServiceOrders  ServiceOrder[]      @relation("ServiceOrderUpdatedBy")
-  serviceOrderEntries   ServiceOrderEntry[] @relation("ServiceOrderEntryTechnician")
+  createdCompanies           Company[]               @relation("CompanyCreatedBy")
+  updatedCompanies           Company[]               @relation("CompanyUpdatedBy")
+  createdContacts            Contact[]               @relation("ContactCreatedBy")
+  updatedContacts            Contact[]               @relation("ContactUpdatedBy")
+  createdLeads               Lead[]                  @relation("LeadCreatedBy")
+  updatedLeads               Lead[]                  @relation("LeadUpdatedBy")
+  createdOpportunities       Opportunity[]           @relation("OpportunityCreatedBy")
+  updatedOpportunities       Opportunity[]           @relation("OpportunityUpdatedBy")
+  createdTasks               Task[]                  @relation("TaskCreatedBy")
+  updatedTasks               Task[]                  @relation("TaskUpdatedBy")
+  createdProducts            Product[]               @relation("ProductCreatedBy")
+  updatedProducts            Product[]               @relation("ProductUpdatedBy")
+  createdServices            Service[]               @relation("ServiceCreatedBy")
+  updatedServices            Service[]               @relation("ServiceUpdatedBy")
+  createdBulkJobs            BulkJob[]               @relation("BulkJobCreatedBy")
+  createdProposals           Proposal[]              @relation("ProposalCreatedBy")
+  updatedProposals           Proposal[]              @relation("ProposalUpdatedBy")
+  approvedProposals          Proposal[]              @relation("ProposalApprovedBy")
+  assignedServiceOrders      ServiceOrder[]          @relation("ServiceOrderAssignee")
+  createdServiceOrders       ServiceOrder[]          @relation("ServiceOrderCreatedBy")
+  updatedServiceOrders       ServiceOrder[]          @relation("ServiceOrderUpdatedBy")
+  serviceOrderEntries        ServiceOrderEntry[]     @relation("ServiceOrderEntryTechnician")
   financeAccountsResponsible FinanceAccount[]        @relation("FinanceAccountResponsible")
   financeUserPermissions     FinanceUserPermission[] @relation("FinanceUserPermissionUser")
 
@@ -547,15 +549,15 @@ model Company {
   updatedAt   DateTime  @updatedAt @map("updated_at")
   deletedAt   DateTime? @map("deleted_at")
 
-  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  createdBy     User?          @relation("CompanyCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
-  updatedBy     User?          @relation("CompanyUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
-  contacts      Contact[]
-  leads         Lead[]
-  proposals     Proposal[]
-  serviceOrders ServiceOrder[]
-  contracts     Contract[]
-  invoices      Invoice[]
+  tenant         Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdBy      User?          @relation("CompanyCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy      User?          @relation("CompanyUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  contacts       Contact[]
+  leads          Lead[]
+  proposals      Proposal[]
+  serviceOrders  ServiceOrder[]
+  contracts      Contract[]
+  invoices       Invoice[]
   financeEntries FinanceEntry[] @relation("FinanceEntryCompany")
 
   @@unique([tenantId, id])
@@ -585,15 +587,15 @@ model Contact {
   updatedAt          DateTime  @updatedAt @map("updated_at")
   deletedAt          DateTime? @map("deleted_at")
 
-  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  company       Company?       @relation(fields: [companyId], references: [id], onDelete: SetNull)
-  createdBy     User?          @relation("ContactCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
-  updatedBy     User?          @relation("ContactUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
-  leads         Lead[]
-  opportunities Opportunity[]
-  conversations Conversation[]
-  proposals     Proposal[]
-  serviceOrders ServiceOrder[]
+  tenant         Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company        Company?       @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  createdBy      User?          @relation("ContactCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy      User?          @relation("ContactUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  leads          Lead[]
+  opportunities  Opportunity[]
+  conversations  Conversation[]
+  proposals      Proposal[]
+  serviceOrders  ServiceOrder[]
   financeEntries FinanceEntry[] @relation("FinanceEntryContact")
 
   @@unique([tenantId, id])
@@ -880,16 +882,16 @@ model CalendarEvent {
   createdAt          DateTime             @default(now()) @map("created_at")
   updatedAt          DateTime             @updatedAt @map("updated_at")
 
-  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  conversation  Conversation?  @relation(fields: [conversationId], references: [id], onDelete: SetNull)
-  lead          Lead?          @relation(fields: [leadId], references: [id], onDelete: SetNull)
-  task          Task?          @relation(fields: [taskId], references: [id], onDelete: SetNull)
-  assignedTo    User?          @relation("CalendarEventAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
-  createdBy     User?          @relation("CalendarEventCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
-  updatedBy     User?          @relation("CalendarEventUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
-  serviceOrders ServiceOrder[]
-  fieldExecution FieldExecution?
-  fieldClientLinks FieldClientLink[]
+  tenant                  Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversation            Conversation?           @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  lead                    Lead?                   @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  task                    Task?                   @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  assignedTo              User?                   @relation("CalendarEventAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  createdBy               User?                   @relation("CalendarEventCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy               User?                   @relation("CalendarEventUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  serviceOrders           ServiceOrder[]
+  fieldExecution          FieldExecution?
+  fieldClientLinks        FieldClientLink[]
   fieldReminderDeliveries FieldReminderDelivery[]
 
   @@unique([tenantId, provider, externalId])
@@ -1072,74 +1074,74 @@ model AuditLog {
 // ─── Phase 5 — Finance ───────────────────────────────────────────────────────
 
 model Proposal {
-  id                       String         @id @default(cuid())
-  tenantId                 String         @map("tenant_id")
+  id                       String            @id @default(cuid())
+  tenantId                 String            @map("tenant_id")
   /// Sequential per tenant/year (PROP-2026-0001); null on legacy rows.
   number                   String?
-  leadId                   String?        @map("lead_id")
-  contactId                String?        @map("contact_id")
-  opportunityId            String?        @map("opportunity_id")
-  companyId                String?        @map("company_id")
+  leadId                   String?           @map("lead_id")
+  contactId                String?           @map("contact_id")
+  opportunityId            String?           @map("opportunity_id")
+  companyId                String?           @map("company_id")
   /// Snapshot dos dados do cliente (spec 072): PF/PJ, documento validado
   /// no backend, telefone e WhatsApp. Congela com a aprovação; diretor pode
   /// completar o bloco em APPROVED sem tocar valores.
-  clientType               ClientType?    @map("client_type")
-  clientName               String?        @map("client_name")
-  clientDocument           String?        @map("client_document")
-  clientContactName        String?        @map("client_contact_name")
-  clientPhone              String?        @map("client_phone")
-  clientWhatsapp           String?        @map("client_whatsapp")
-  clientEmail              String?        @map("client_email")
+  clientType               ClientType?       @map("client_type")
+  clientName               String?           @map("client_name")
+  clientDocument           String?           @map("client_document")
+  clientContactName        String?           @map("client_contact_name")
+  clientPhone              String?           @map("client_phone")
+  clientWhatsapp           String?           @map("client_whatsapp")
+  clientEmail              String?           @map("client_email")
   /// Snapshot do endereço do cliente (BuscaCEP facilita; backend valida).
-  clientPostalCode         String?        @map("client_postal_code")
-  clientAddressLine        String?        @map("client_address_line")
-  clientAddressNumber      String?        @map("client_address_number")
-  clientAddressComplement  String?        @map("client_address_complement")
-  clientNeighborhood       String?        @map("client_neighborhood")
-  clientCity               String?        @map("client_city")
-  clientState              String?        @map("client_state")
+  clientPostalCode         String?           @map("client_postal_code")
+  clientAddressLine        String?           @map("client_address_line")
+  clientAddressNumber      String?           @map("client_address_number")
+  clientAddressComplement  String?           @map("client_address_complement")
+  clientNeighborhood       String?           @map("client_neighborhood")
+  clientCity               String?           @map("client_city")
+  clientState              String?           @map("client_state")
   title                    String
   objective                String?
   scope                    String?
-  outOfScope               String?        @map("out_of_scope")
-  status                   ProposalStatus @default(DRAFT)
+  outOfScope               String?           @map("out_of_scope")
+  status                   ProposalStatus    @default(DRAFT)
   /// Totals are always computed by the backend from items (spec-propostas-os).
-  subtotalEquipment        Decimal        @default(0) @map("subtotal_equipment") @db.Decimal(15, 2)
-  subtotalServices         Decimal        @default(0) @map("subtotal_services") @db.Decimal(15, 2)
-  optionalsTotal           Decimal        @default(0) @map("optionals_total") @db.Decimal(15, 2)
-  discountValue            Decimal        @default(0) @map("discount_value") @db.Decimal(15, 2)
-  totalValue               Decimal        @default(0) @map("total_value") @db.Decimal(15, 2)
+  subtotalEquipment        Decimal           @default(0) @map("subtotal_equipment") @db.Decimal(15, 2)
+  subtotalServices         Decimal           @default(0) @map("subtotal_services") @db.Decimal(15, 2)
+  optionalsTotal           Decimal           @default(0) @map("optionals_total") @db.Decimal(15, 2)
+  discountValue            Decimal           @default(0) @map("discount_value") @db.Decimal(15, 2)
+  totalValue               Decimal           @default(0) @map("total_value") @db.Decimal(15, 2)
   /// Internal cost snapshot for margin; never exposed to SUPPORT/VIEWER/public.
-  totalCost                Decimal        @default(0) @map("total_cost") @db.Decimal(15, 2)
-  validUntil               DateTime?      @map("valid_until")
-  paymentTerms             String?        @map("payment_terms")
+  totalCost                Decimal           @default(0) @map("total_cost") @db.Decimal(15, 2)
+  validUntil               DateTime?         @map("valid_until")
+  paymentTerms             String?           @map("payment_terms")
   /// Forma de pagamento + simulação da taxa da máquina (spec 072). Taxa
   /// informada por diretor/gestor, nunca inventada; congela na aprovação.
-  paymentMethod            PaymentMethod? @map("payment_method")
-  paymentInstallments      Int?           @map("payment_installments")
-  paymentCardFeePercent    Decimal?       @map("payment_card_fee_percent") @db.Decimal(5, 2)
+  paymentMethod            PaymentMethod?    @map("payment_method")
+  paymentInstallments      Int?              @map("payment_installments")
+  paymentCardFeePercent    Decimal?          @map("payment_card_fee_percent") @db.Decimal(5, 2)
   paymentFeeBearer         PaymentFeeBearer? @map("payment_fee_bearer")
-  paymentOptions           Json?          @map("payment_options")
-  executionDeadline        String?        @map("execution_deadline")
-  scheduleSummary          String?        @map("schedule_summary")
-  warrantyTerms            String?        @map("warranty_terms")
-  createdById              String?        @map("created_by_id")
-  updatedById              String?        @map("updated_by_id")
-  submittedAt              DateTime?      @map("submitted_at")
-  approvedById             String?        @map("approved_by_id")
-  approvedAt               DateTime?      @map("approved_at")
-  approvalNote             String?        @map("approval_note")
-  sentAt                   DateTime?      @map("sent_at")
+  paymentOptions           Json?             @map("payment_options")
+  executionDeadline        String?           @map("execution_deadline")
+  scheduleSummary          String?           @map("schedule_summary")
+  warrantyTerms            String?           @map("warranty_terms")
+  createdById              String?           @map("created_by_id")
+  updatedById              String?           @map("updated_by_id")
+  submittedAt              DateTime?         @map("submitted_at")
+  approvedById             String?           @map("approved_by_id")
+  approvedAt               DateTime?         @map("approved_at")
+  approvalNote             String?           @map("approval_note")
+  sentAt                   DateTime?         @map("sent_at")
   /// SHA-256 of the client acceptance token; raw token is shown once on send.
-  acceptanceTokenHash      String?        @map("acceptance_token_hash")
-  acceptanceTokenExpiresAt DateTime?      @map("acceptance_token_expires_at")
-  acceptedAt               DateTime?      @map("accepted_at")
-  acceptedByName           String?        @map("accepted_by_name")
-  acceptedByDocument       String?        @map("accepted_by_document")
-  rejectedAt               DateTime?      @map("rejected_at")
-  rejectionReason          String?        @map("rejection_reason")
-  createdAt                DateTime       @default(now()) @map("created_at")
-  updatedAt                DateTime       @updatedAt @map("updated_at")
+  acceptanceTokenHash      String?           @map("acceptance_token_hash")
+  acceptanceTokenExpiresAt DateTime?         @map("acceptance_token_expires_at")
+  acceptedAt               DateTime?         @map("accepted_at")
+  acceptedByName           String?           @map("accepted_by_name")
+  acceptedByDocument       String?           @map("accepted_by_document")
+  rejectedAt               DateTime?         @map("rejected_at")
+  rejectionReason          String?           @map("rejection_reason")
+  createdAt                DateTime          @default(now()) @map("created_at")
+  updatedAt                DateTime          @updatedAt @map("updated_at")
 
   tenant       Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   lead         Lead?          @relation(fields: [leadId], references: [id], onDelete: SetNull)
@@ -1401,17 +1403,17 @@ model Invoice {
 }
 
 model Payment {
-  id        String        @id @default(cuid())
-  tenantId  String        @map("tenant_id")
-  invoiceId String        @map("invoice_id")
-  amount    Decimal       @db.Decimal(15, 2)
-  status    PaymentStatus @default(PENDING)
-  method    PaymentMethod @default(PIX)
-  paidAt    DateTime?     @map("paid_at")
-  reference String?
-  destinationAccount String? @map("destination_account")
-  createdAt DateTime      @default(now()) @map("created_at")
-  updatedAt DateTime      @updatedAt @map("updated_at")
+  id                 String        @id @default(cuid())
+  tenantId           String        @map("tenant_id")
+  invoiceId          String        @map("invoice_id")
+  amount             Decimal       @db.Decimal(15, 2)
+  status             PaymentStatus @default(PENDING)
+  method             PaymentMethod @default(PIX)
+  paidAt             DateTime?     @map("paid_at")
+  reference          String?
+  destinationAccount String?       @map("destination_account")
+  createdAt          DateTime      @default(now()) @map("created_at")
+  updatedAt          DateTime      @updatedAt @map("updated_at")
 
   tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
@@ -1446,9 +1448,10 @@ model FinanceAccount {
   createdAt          DateTime           @default(now()) @map("created_at")
   updatedAt          DateTime           @updatedAt @map("updated_at")
 
-  tenant          Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  responsibleUser User?          @relation("FinanceAccountResponsible", fields: [tenantId, responsibleUserId], references: [tenantId, id], onDelete: SetNull)
+  tenant          Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  responsibleUser User?               @relation("FinanceAccountResponsible", fields: [tenantId, responsibleUserId], references: [tenantId, id], onDelete: SetNull)
   entries         FinanceEntry[]
+  settlements     FinanceSettlement[]
 
   @@unique([tenantId, id])
   @@index([tenantId])
@@ -1536,6 +1539,7 @@ model FinanceEntry {
   company      Company?             @relation("FinanceEntryCompany", fields: [tenantId, companyId], references: [tenantId, id], onDelete: SetNull)
   contact      Contact?             @relation("FinanceEntryContact", fields: [tenantId, contactId], references: [tenantId, id], onDelete: SetNull)
   installments FinanceInstallment[]
+  settlements  FinanceSettlement[]
 
   @@unique([tenantId, originKey])
   @@unique([tenantId, id])
@@ -1558,8 +1562,9 @@ model FinanceInstallment {
   createdAt DateTime           @default(now()) @map("created_at")
   updatedAt DateTime           @updatedAt @map("updated_at")
 
-  tenant Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  entry  FinanceEntry @relation(fields: [tenantId, entryId], references: [tenantId, id], onDelete: Cascade)
+  tenant      Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  entry       FinanceEntry        @relation(fields: [tenantId, entryId], references: [tenantId, id], onDelete: Cascade)
+  settlements FinanceSettlement[]
 
   @@unique([tenantId, entryId, number])
   @@unique([tenantId, id])
@@ -1590,6 +1595,77 @@ model FinanceUserPermission {
   @@index([tenantId])
   @@index([tenantId, userId])
   @@map("finance_user_permissions")
+}
+
+// ─── Spec 071 fatia 3 — Baixas e maquininha ──────────────────────────────────
+// Baixa (total/parcial) de lançamento/parcela, com forma de pagamento e
+// conta/caixa; taxa e líquido de maquininha; estorno que não apaga. Aditivo:
+// NÃO toca invoices/payments (a ligação comercial proposta/OS/fatura é a fatia
+// 3b). FKs compostas (tenant_id, id); created_by_id/reversed_by_id são FK só no
+// SQL (como created_by_id em finance_entries). RLS forçada na migration.
+// Dinheiro em Decimal(15,2), nunca float.
+
+model FinanceSettlement {
+  id                     String        @id @default(cuid())
+  tenantId               String        @map("tenant_id")
+  entryId                String        @map("entry_id")
+  installmentId          String?       @map("installment_id")
+  accountId              String        @map("account_id")
+  amount                 Decimal       @db.Decimal(15, 2)
+  method                 PaymentMethod
+  destinationAccount     String?       @map("destination_account")
+  feeAmount              Decimal       @default(0) @map("fee_amount") @db.Decimal(15, 2)
+  netAmount              Decimal       @map("net_amount") @db.Decimal(15, 2)
+  cardFeeRuleId          String?       @map("card_fee_rule_id")
+  cardBrand              String?       @map("card_brand")
+  cardInstallments       Int?          @map("card_installments")
+  expectedSettlementDate DateTime?     @map("expected_settlement_date")
+  reference              String?
+  reversed               Boolean       @default(false)
+  reversedAt             DateTime?     @map("reversed_at")
+  reversedById           String?       @map("reversed_by_id")
+  settledAt              DateTime      @default(now()) @map("settled_at")
+  createdById            String?       @map("created_by_id")
+  createdAt              DateTime      @default(now()) @map("created_at")
+  updatedAt              DateTime      @updatedAt @map("updated_at")
+
+  tenant      Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  entry       FinanceEntry        @relation(fields: [tenantId, entryId], references: [tenantId, id], onDelete: Cascade)
+  installment FinanceInstallment? @relation(fields: [tenantId, installmentId], references: [tenantId, id], onDelete: Cascade)
+  account     FinanceAccount      @relation(fields: [tenantId, accountId], references: [tenantId, id], onDelete: Restrict)
+  cardFeeRule FinanceCardFeeRule? @relation(fields: [tenantId, cardFeeRuleId], references: [tenantId, id], onDelete: SetNull)
+
+  @@unique([tenantId, id])
+  @@index([tenantId])
+  @@index([tenantId, entryId])
+  @@index([tenantId, installmentId])
+  @@index([tenantId, accountId])
+  @@index([tenantId, settledAt])
+  @@index([tenantId, reversed])
+  @@map("finance_settlements")
+}
+
+model FinanceCardFeeRule {
+  id             String        @id @default(cuid())
+  tenantId       String        @map("tenant_id")
+  brand          String
+  method         PaymentMethod
+  installments   Int
+  feePercent     Decimal       @map("fee_percent") @db.Decimal(5, 2)
+  settlementDays Int           @map("settlement_days")
+  active         Boolean       @default(true)
+  createdById    String?       @map("created_by_id")
+  createdAt      DateTime      @default(now()) @map("created_at")
+  updatedAt      DateTime      @updatedAt @map("updated_at")
+
+  tenant      Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  settlements FinanceSettlement[]
+
+  @@unique([tenantId, brand, method, installments])
+  @@unique([tenantId, id])
+  @@index([tenantId])
+  @@index([tenantId, active])
+  @@map("finance_card_fee_rules")
 }
 
 // ─── Events (Outbox) ─────────────────────────────────────────────────────────
@@ -1678,7 +1754,6 @@ model CustomFieldDefinition {
   @@index([tenantId])
   @@map("custom_field_definitions")
 }
-
 
 // ─── Spec 038: execução em campo (app do técnico) ───────────────────────────
 // Tabelas novas nascem com RLS + política tenant_isolation na mesma migration

@@ -19,6 +19,12 @@ export async function writeFinanceAudit(
     entityId: string;
     before: Record<string, unknown> | null;
     after: Record<string, unknown> | null;
+    /**
+     * Ação de domínio (Spec 071 D-05): SETTLE/REVERSE/RECONCILE/CLOSE. Vai em
+     * metadata.action; o AuditAction do enum segue UPDATE/CREATE para o
+     * interceptor global e as telas de auditoria existentes (spec 051).
+     */
+    metaAction?: string;
   },
 ): Promise<void> {
   await tx.auditLog.create({
@@ -29,6 +35,7 @@ export async function writeFinanceAudit(
       entityType: input.entityType,
       entityId: input.entityId,
       metadata: sanitizeAuditMetadata({
+        ...(input.metaAction ? { action: input.metaAction } : {}),
         before: input.before ?? undefined,
         after: input.after ?? undefined,
       }) as Prisma.InputJsonValue,
