@@ -26,6 +26,8 @@ import { FinanceChartAccountsController } from './finance-chart-accounts.control
 import { FinanceCostCentersController } from './finance-cost-centers.controller';
 import { FinanceEntriesController } from './finance-entries.controller';
 import { FinancePermissionsController } from './finance-permissions.controller';
+import { FinanceCardFeeRulesController } from './finance-card-fee-rules.controller';
+import { FinanceSettlementsController } from './finance-settlements.controller';
 import { FinancePermissionGuard } from './permissions/finance-permission.guard';
 import { FinancePermissionsService } from './permissions/finance-permissions.service';
 import { FinanceEntriesService } from './finance-entries.service';
@@ -71,6 +73,8 @@ const FINANCE_CONTROLLERS = [
   FinanceCostCentersController,
   FinanceEntriesController,
   FinancePermissionsController,
+  FinanceCardFeeRulesController,
+  FinanceSettlementsController,
 ];
 
 /** Prisma falso: override gravado liberando tudo (pior caso legado). */
@@ -147,6 +151,50 @@ describe('acesso negado direto na API (RolesGuard + FinancePermissionGuard)', ()
     await expect(
       financeGuard.canActivate(
         contextFor(FinanceController, FinanceController.prototype.reopen, UserRole.MANAGER),
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('baixa permite MANAGER, mas estorno e cadastro de taxa são só-ADMIN (mesmo com override)', async () => {
+    const permissions = new FinancePermissionsService(prismaWithOverride(true));
+    const financeGuard = new FinancePermissionGuard(new Reflector(), permissions);
+    // Baixa (FIN_SETTLE): MANAGER pode.
+    await expect(
+      financeGuard.canActivate(
+        contextFor(
+          FinanceSettlementsController,
+          FinanceSettlementsController.prototype.settle,
+          UserRole.MANAGER,
+        ),
+      ),
+    ).resolves.toBe(true);
+    // Estorno (FIN_REVERSE): teto só-ADMIN — MANAGER negado, ADMIN liberado.
+    await expect(
+      financeGuard.canActivate(
+        contextFor(
+          FinanceSettlementsController,
+          FinanceSettlementsController.prototype.reverse,
+          UserRole.MANAGER,
+        ),
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      financeGuard.canActivate(
+        contextFor(
+          FinanceSettlementsController,
+          FinanceSettlementsController.prototype.reverse,
+          UserRole.ADMIN,
+        ),
+      ),
+    ).resolves.toBe(true);
+    // Cadastro de taxa de maquininha (FIN_MANAGE_ACCOUNTS): só-ADMIN.
+    await expect(
+      financeGuard.canActivate(
+        contextFor(
+          FinanceCardFeeRulesController,
+          FinanceCardFeeRulesController.prototype.create,
+          UserRole.MANAGER,
+        ),
       ),
     ).rejects.toBeInstanceOf(ForbiddenException);
   });

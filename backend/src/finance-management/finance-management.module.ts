@@ -10,6 +10,10 @@ import { FinanceEntriesService } from './finance-entries.service';
 import { FinancePermissionsController } from './finance-permissions.controller';
 import { FinancePermissionsService } from './permissions/finance-permissions.service';
 import { FinancePermissionGuard } from './permissions/finance-permission.guard';
+import { FinanceCardFeeRulesController } from './finance-card-fee-rules.controller';
+import { FinanceCardFeeRulesService } from './finance-card-fee-rules.service';
+import { FinanceSettlementsController } from './finance-settlements.controller';
+import { FinanceSettlementsService } from './finance-settlements.service';
 
 /**
  * Spec 071 fatia 2 — financeiro de gestão: contas/caixas, plano de contas,
@@ -23,6 +27,8 @@ import { FinancePermissionGuard } from './permissions/finance-permission.guard';
     FinanceCostCentersController,
     FinanceEntriesController,
     FinancePermissionsController,
+    FinanceCardFeeRulesController,
+    FinanceSettlementsController,
   ],
   providers: [
     FinanceAccountsService,
@@ -31,6 +37,8 @@ import { FinancePermissionGuard } from './permissions/finance-permission.guard';
     FinanceEntriesService,
     FinancePermissionsService,
     FinancePermissionGuard,
+    FinanceCardFeeRulesService,
+    FinanceSettlementsService,
   ],
   exports: [FinancePermissionsService, FinancePermissionGuard],
 })

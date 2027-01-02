@@ -35,6 +35,8 @@ import { FinanceChartAccountsController } from '../finance-management/finance-ch
 import { FinanceCostCentersController } from '../finance-management/finance-cost-centers.controller';
 import { FinanceEntriesController } from '../finance-management/finance-entries.controller';
 import { FinancePermissionsController } from '../finance-management/finance-permissions.controller';
+import { FinanceCardFeeRulesController } from '../finance-management/finance-card-fee-rules.controller';
+import { FinanceSettlementsController } from '../finance-management/finance-settlements.controller';
 import { IdentityController } from '../identity/identity.controller';
 import { LeadsController } from '../leads/leads.controller';
 import { OpportunitiesController } from '../opportunities/opportunities.controller';
@@ -135,6 +137,8 @@ const CONTROLLERS = [
   FinanceCostCentersController,
   FinanceEntriesController,
   FinancePermissionsController,
+  FinanceCardFeeRulesController,
+  FinanceSettlementsController,
   IdentityController,
   LeadsController,
   OpportunitiesController,
