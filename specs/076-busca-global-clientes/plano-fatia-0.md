@@ -36,10 +36,10 @@ OK de Carlos + Ipê ao [`spec.md`](./spec.md) e ao [`modelo-de-dados.md`](./mode
 6. **Máscara na ficha por papel.**
    Presenter novo `contact-presenter.ts` + predicado `canSeeFullClientDocument`
    (SUPER_ADMIN/ADMIN/MANAGER) em `common/document-access.ts`. `findOne` mascara `document`
-   para **SALES/SUPPORT/VIEWER**; completo só SUPER_ADMIN/ADMIN/MANAGER. `findAll` e
-   `POST /contacts/search` **sempre** mascaram. Usar `maskDocument`. Passar o `@CurrentUser()`
-   (Actor) do controller ao service, como a 072 faz. **Não** alterar `isCommercial`/presenter
-   da proposta. Teste de controller/service cobrindo §5 itens 6–7.
+   **e `whatsapp`** para **SALES/SUPPORT/VIEWER**; completos só SUPER_ADMIN/ADMIN/MANAGER.
+   `findAll` e `POST /contacts/search` **sempre** mascaram. Usar `maskDocument`/`maskPhone`.
+   Passar o `@CurrentUser()` (Actor) do controller ao service, como a 072 faz. **Não** alterar
+   `isCommercial`/presenter da proposta. Teste do presenter cobrindo §5 itens 7–8.
 
 7. **Teste de RLS cross-tenant (gated).**
    `contact-cadastro-rls.spec.ts` (modelo-de-dados §4), `skip` sem `RUN_RLS_INTEGRATION=1`.

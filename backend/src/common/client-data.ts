@@ -283,6 +283,20 @@ export function formatPhone(value: string): string {
     : `(${ddd}) ${rest.slice(0, 4)}-${rest.slice(4)}`;
 }
 
+/**
+ * Máscara de telefone/WhatsApp: mantém o DDD e os 2 últimos dígitos, oculta o
+ * miolo (ex. "(31) 9****-**88"). Não reconhecido → "***"; vazio → null.
+ */
+export function maskPhone(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const digits = phoneDigits(value);
+  if (!digits) return '***';
+  const ddd = digits.slice(0, 2);
+  const last2 = digits.slice(-2);
+  // Celular (DDD + 9 + 8) mantém o 9 inicial; fixo (DDD + 8) só as pontas.
+  return digits.length === 11 ? `(${ddd}) ${digits[2]}****-**${last2}` : `(${ddd}) ****-**${last2}`;
+}
+
 export function isValidEmail(value: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(value.trim());
 }

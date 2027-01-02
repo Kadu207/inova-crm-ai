@@ -7,6 +7,7 @@ import {
   isValidCnpj,
   isValidCpf,
   maskDocument,
+  maskPhone,
 } from '../common/client-data';
 
 /**
@@ -81,6 +82,14 @@ describe('Spec 072 — validação de documento/telefone (backend)', () => {
     expect(maskDocument('11.222.333/0001-81')).not.toContain('222');
     expect(maskDocument('529.982.247-25')).not.toContain('982');
     expect(maskDocument(null)).toBeNull();
+  });
+
+  it('máscara de telefone mantém DDD e 2 últimos dígitos, oculta o miolo', () => {
+    expect(maskPhone('(31) 99999-8888')).toBe('(31) 9****-**88');
+    expect(maskPhone('31999998888')).toBe('(31) 9****-**88');
+    expect(maskPhone('(31) 3333-4444')).toBe('(31) ****-**44');
+    expect(maskPhone('99999-8888')).toBe('***');
+    expect(maskPhone(null)).toBeNull();
   });
 
   it('recusa documento inválido, WhatsApp sem 9 e e-mail inválido ao gravar', async () => {
