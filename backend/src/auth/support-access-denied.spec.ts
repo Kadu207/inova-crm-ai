@@ -106,6 +106,10 @@ const SUPPORT_ALLOWED = new Set([
   'ServiceOrdersController.addEntry',
   'TasksController.findAll',
   'TasksController.findOne',
+  // Spec 076 Fatia 1 — Busca Global: SUPPORT acessa a rota; o teto POR CONTEXTO
+  // (só service_orders/support) e o vínculo (só clientes das OS dele) são
+  // aplicados no ContactsService.searchGlobal, não no @Roles da rota.
+  'ContactsController.searchGlobal',
 ]);
 
 const CONTROLLERS = [

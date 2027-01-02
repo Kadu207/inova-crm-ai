@@ -45,7 +45,7 @@ essa decisão.
 | Fatia | Entrega                                                                                                                                                                                                                                                                                                                                                                  | PR                                      |
 | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------- |
 | **0** | **Estender o cadastro de cliente PF/PJ** em `Contact`: `personType` (PF/PJ), `document` (CPF/CNPJ validado), `instagram`, `phoneSecondary`, `whatsapp` (telefone real, distinto do jid). Migration aditiva + RLS preservada + teste cross-tenant; validação no backend reusando `common/client-data.ts`; máscara de documento; DTO. **Esta é a fatia em implementação.** | `feat/076-cadastro-cliente-pf-pj`       |
-| **1** | Núcleo backend da busca: `GET /contacts/search` (§4 normalização, §5 contrato, §7 permissões por contexto, §8 1–16 + performance).                                                                                                                                                                                                                                       | `feat/076-busca-global-clientes-fatia1` |
+| **1** | Núcleo backend da busca: `GET /contacts/search` — contrato, normalização, matriz de permissão por contexto e critérios de aceite **consolidados no §6** desta spec. **Fatia em implementação** (empilhada no #106).                                                                                                                                                      | `feat/076-busca-global-clientes-fatia1` |
 | 2     | Componente de autocomplete (frontend)                                                                                                                                                                                                                                                                                                                                    | —                                       |
 | 3–6   | Integração por módulo (relatórios, financeiro, propostas/OS, atendimento/SLA)                                                                                                                                                                                                                                                                                            | —                                       |
 
@@ -187,28 +187,146 @@ Padrão idêntico ao da Spec 072 (provado em prod):
 10. Build, typecheck, lint/format e `npm run gate` verdes; suíte de `contacts` verde; vermelhos
     pré-existentes (ex. `calendar/field-photo-upload.spec.ts:454`) provados como anteriores a este PR.
 
-## 6. Contrato da Fatia 1 (referência; **não** implementado neste PR)
+## 6. Fatia 1 — Busca Global de Clientes (ESCOPO DO PR `feat/076-busca-global-clientes-fatia1`)
 
-Resumo para alinhamento (detalhe completo será consolidado na spec antes da Fatia 1):
-`GET /contacts/search?q=&fields=&context=&limit=` — endpoint único; `context` obrigatório
-(`reports|finance|proposals|service_orders|support`); normalização §4 reusando
-`client-data.ts`; resposta `{ data:[{id,type,name,document(mascarado),phone,whatsapp,email,
-instagram,matchedField}], limit, truncated }`; permissões por contexto espelhando o teto
-vigente (finance = ADMIN/MANAGER; proposals +SALES; service_orders/support +SALES+SUPPORT
-com vínculo; reports +SALES); 403 genérico; leitura pura sem auditoria; p95<300ms com ~11k
-contatos via coluna normalizada + índice por tenant (pg_trgm/btree — decidir na Fatia 1).
+Spec autoritativa consolidada a partir do prompt original da Fatia 1 (decisão de Carlos +
+sessão de revisão, 2027-01-02). PR **empilhado** sobre o `feat/076-cadastro-cliente-pf-pj`
+(#106, que traz as 5 colunas de identidade); descrição do PR declara a dependência; rebase
+na `main` quando o #106 entrar. **Sem merge/deploy/publish.**
 
-> **Nota de segurança para a Fatia 1 (revisão do PR #106):** hoje `document` **não** está no
-> allowlist do filter-engine (`id,name,email,phone,companyId,createdAt,updatedAt`), então a
-> busca avançada já bloqueia sondagem por documento. Quando a busca por documento entrar na
-> Fatia 1, `document` terá de ir ao allowlist — e a **sondagem por valor exato** (confirmar um
-> CPF/CNPJ observando se volta linha) vira risco real: tratar (ex. igualdade por documento só
-> para quem vê o valor completo). Deixar explícito no plano da Fatia 1.
+### 6.1 Endpoint e parâmetros
+
+`GET /contacts/search?q=&fields=&context=&limit=` — **endpoint único** que todos os módulos
+consomem (`ContactsService.searchGlobal`). Declarado **antes** de `@Get(':id')` (senão `search`
+cai na rota `:id`). Coexiste com o `POST /contacts/search` (filtro avançado) já existente.
+
+| Param     | Regra                                                                                                                                             |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `q`       | Texto cru. Após normalizar: **mín. 3 chars** (**2** se numérico puro). Abaixo / vazio / só formatação → **200 com `data:[]`** (nunca lista tudo). |
+| `fields`  | Opcional. CSV ⊆ `name,document,email,phone,instagram`. Ausente = todos. Token fora do enum → **400**.                                             |
+| `context` | **Obrigatório**: `reports\|finance\|proposals\|service_orders\|support`. Ausente/inválido → **400**.                                              |
+| `limit`   | Opcional. Padrão **10**, mín **1**, máx **25**. Acima de 25 → **limita a 25** (não é erro). Limite aplicado **na query**, não em memória.         |
+
+### 6.2 Normalização da query (funções puras no backend, reusando `common/client-data.ts`)
+
+- **Nome/razão/fantasia:** `trim`, colapsa espaços, **accent-insensitive**; parcial **por
+  palavra**; 2+ palavras = **AND** de todas.
+- **CPF:** só dígitos; parcial por trecho (**mín. 3 dígitos**).
+- **CNPJ:** só dígitos; parcial por trecho (mín. 3). O tipo PF/PJ vem do **cadastro**, não do termo.
+- **Telefone/WhatsApp:** só dígitos; remove `+`, DDI `55` inicial, DDD e máscara; parcial por
+  trecho (mín. 3); casa contra **telefone principal, secundário E whatsapp**.
+- **E-mail:** `trim`, minúsculas; parcial (contém).
+- **Instagram:** remove `@` inicial, minúsculas, `trim`; parcial (contém) sobre o handle.
+- **Classificação do termo:** numérico puro → CPF/CNPJ/telefone; `@` no meio → e-mail; começa
+  com `@` → instagram; demais → nome **+ reserva** e-mail/instagram. `fields` pode restringir.
+- **Gerais:** vazio / só formatação → `data:[]` (nunca lista todos). Nada de outro tenant — nem
+  em contagem, ordenação ou tempo observável. **Ordenação:** (1) exato (2) prefixo (3) parcial
+  (4) alfabético; desempate estável por `id`.
+
+### 6.3 Resposta (200)
+
+```jsonc
+{ "data": [ { "id", "type" /*PF|PJ*/, "name", "document" /*SEMPRE mascarado*/,
+              "phone", "whatsapp", "email", "instagram", "matchedField" } ],
+  "limit", "truncated" }
+```
+
+- `document` **SEMPRE mascarado** (`maskDocument` via `presentContact(..., { list:true })`),
+  qualquer contexto/papel — completo só na ficha (`GET /contacts/:id`, regra da Fatia 0).
+- `matchedField ∈ name|document|email|phone|instagram` (whatsapp casa como `phone`).
+- `truncated=true` quando há mais que `limit` (sem expor total). Campos vazios → `null`. **Só**
+  esses campos (sem endereço, sem financeiro, sem documento completo).
+- **Erros:** `401` sem auth; `403` papel sem permissão no `context` (corpo genérico, **sem**
+  lista/contagem/indício); `400` `context`/`fields` inválido; `200` termo curto/formatação
+  (`data:[]`); `500` padrão.
+
+### 6.4 Permissões por `context` (backend; rota nasce fechada — spec 048)
+
+| `context`        | Papéis permitidos                           | Negados                | Vínculo                                                                     |
+| ---------------- | ------------------------------------------- | ---------------------- | --------------------------------------------------------------------------- |
+| `finance`        | SUPER_ADMIN, ADMIN, MANAGER                 | SALES, SUPPORT, VIEWER | — (espelha o teto do financeiro, Spec 071)                                  |
+| `proposals`      | SUPER_ADMIN, ADMIN, MANAGER, SALES          | SUPPORT, VIEWER        | —                                                                           |
+| `reports`        | SUPER_ADMIN, ADMIN, MANAGER, SALES          | SUPPORT, VIEWER        | SALES: carteira **só se for a regra vigente** (hoje **não é** → sem escopo) |
+| `service_orders` | SUPER_ADMIN, ADMIN, MANAGER, SALES, SUPPORT | VIEWER                 | **SUPPORT:** só clientes vinculados às OS atribuídas a ele                  |
+| `support` (SLA)  | SUPER_ADMIN, ADMIN, MANAGER, SALES, SUPPORT | VIEWER                 | **SUPPORT:** mesma restrição de `service_orders`                            |
+
+- Negação = **403 genérico** idêntico exista ou não resultado (confere permissão **antes** da
+  query). `VIEWER` negado em **todos** os contextos (autocomplete é ferramenta comercial/ops,
+  mais restritiva que a leitura de propostas). Override granular **não fura** o teto; negado é
+  403 mesmo com termo exato. Nenhum papel recebe documento completo/endereço/financeiro.
+- **Gate da rota (`@Roles`):** união dos papéis que podem em **algum** contexto — `ADMIN,
+MANAGER, SALES, SUPPORT` (SUPER_ADMIN fura o guard; VIEWER fora → 403 do guard em todo
+  contexto). O teto **por contexto** (ex. SALES em `finance`) é aplicado no service → 403.
+
+#### 6.4.1 Vínculo do SUPPORT — **espelho da regra vigente** (confirmado no código)
+
+A regra vigente existe: `service-orders.service.ts#findAll` força, para SUPPORT,
+`assignedToId = actor.sub` ("o técnico só enxerga a própria fila"). A busca **espelha** isso:
+SUPPORT em `service_orders`/`support` só acha contatos que sejam `contactId` de alguma
+`ServiceOrder` do tenant com `assignedToId = actor.sub`. `Conversation` **não tem** campo de
+responsável no schema — por isso o `support` reutiliza o mesmo vínculo por OS (decisão registrada).
+`reports`/SALES **não** tem regra de carteira vigente (relatórios são tenant-scoped) → **sem**
+escopo extra para SALES. _(Se alguma dessas regras vigentes mudar, a busca deve reespelhar.)_
+
+### 6.5 Performance, índices e migration
+
+- Alvo: **~11k contatos, p95 < 300 ms**, sem varredura que degrade.
+- **Estratégia (decisão da Fatia 1):** **índices de expressão GIN `pg_trgm`** para casamento
+  parcial acento-insensível, **sem colunas novas** na tabela (schema Prisma intacto; linhas
+  existentes cobertas na hora do `CREATE INDEX`). Extensões `pg_trgm` e `unaccent` +
+  `immutable_unaccent(text)` (wrapper IMMUTABLE do `unaccent`, padrão conhecido) para indexar
+  o nome. Índices parciais `WHERE deleted_at IS NULL` sobre: `lower(immutable_unaccent(name))`,
+  dígitos de `document`, `lower(email)`, dígitos de `phone|phone_secondary|whatsapp`,
+  `lower(instagram)`. Match via `ILIKE` parametrizado (trgm-acelerado); ranking exato/prefixo/
+  parcial por `CASE` e `LIMIT` na própria query (`limit+1` detecta `truncated`).
+- Migration aditiva: **só extensões + função IMMUTABLE + índices** (sem DDL de coluna, sem
+  backfill). `contacts` já tem RLS `tenant_isolation` (migration `20260720050000_tenant_rls`);
+  toda a busca roda em `prisma.withTenant(tenantId, …)` com `WHERE tenant_id = $tenant` (mesmo
+  padrão de `common/full-text-search.ts`). **Requisito de ambiente:** as extensões precisam ser
+  criáveis pelo dono do banco (Postgres self-hosted do Carlos) — documentado no PR.
+
+### 6.6 Segurança — sondagem por documento (supera o item 3 da revisão do PR #106)
+
+A revisão do #106 cogitou restringir o casamento por documento a quem vê o valor completo. A
+spec autoritativa **reverte** isso: o **critério 2 exige** que a busca por trecho de CPF/CNPJ
+(mín. 3 dígitos) funcione para **todos os papéis permitidos no contexto**, com o `document`
+**mascarado na resposta**. O risco de sondagem por valor exato já está tratado pelo **desenho**:
+(i) o **portão por `context`** limita _quem_ busca; (ii) a resposta **sempre mascara** o
+`document` (nunca confirma um valor exato de volta). Portanto **não** se restringe o casamento
+por documento por papel. _(O `document` não usa o allowlist do filter-engine — a Busca Global é
+um caminho próprio, separado do `POST /contacts/search`.)_
+
+### 6.7 Critérios de aceite — Fatia 1 (§8 1–16 + performance = 17)
+
+Fixtures sempre (nunca dado real). Comportamento de banco em teste de integração _gated_
+(`RUN_RLS_INTEGRATION=1`, como a Fatia 0); normalização e matriz de permissão em testes puros.
+
+1. "joao silva" / "joão silva" / "Silva, João" acham "João da Silva".
+2. "123456" / "123.456" / "456789" acham o dono do CPF; idem CNPJ com/sem máscara — para **todos** os papéis permitidos, com `document` mascarado.
+3. "31997840377" / "(31) 99784-0377" / "+55 31 99784-0377" / "9784" acham o dono do telefone/WhatsApp.
+4. "@tiinova" / "tiinova" / "tii" acham o Instagram; "MARIA@" acha o e-mail.
+5. Termo 1–2 chars não numérico / vazio / só formatação → **200** com `data:[]`.
+6. `fields=document`: termo que só casa no nome **não** retorna.
+7. `limit` padrão 10; 25 respeitado; 100 → máx 25 e `truncated` correto.
+8. Ordenação exato > prefixo > parcial > alfabético, estável por `id`.
+9. `context=finance` com SALES/SUPPORT/VIEWER → **403** sem nenhum dado, mesmo com nome exato existente.
+10. Os mesmos papéis negados em `finance` buscam normal onde são permitidos (SALES em `proposals`).
+11. `context` ausente/inválido → **400**; sem token → **401**.
+12. Tenant A buscando dado exato de contato do tenant B → **200** `data:[]` (nunca o contato, nunca erro revelador).
+13. SUPPORT em `service_orders`/`support` **não** acha cliente sem vínculo e **acha** o vinculado.
+14. Nenhuma resposta traz CPF/CNPJ completo / endereço / financeiro (formato mascarado).
+15. Repetir o GET 3× → idêntico (ids/ordem) e **não** altera contagens (contatos/propostas/OS/lançamentos/atendimentos).
+16. A busca **não** cria auditoria nem altera `updated_at`.
+17. p95 < 300 ms com ~11k semeados; estratégia + índices no relatório com comando/saída.
+
+> Os itens 17–19 do prompt original (autocomplete no front e integrações por módulo) são as
+> Fatias 2–6 — **fora** deste PR.
 
 ## 7. Princípios do projeto respeitados
 
 Tenant-first + RLS (mesma migration); backend é a fonte da regra; `@Roles` nasce fechada
-(spec 048); auditoria só em escrita (GET não audita); `Decimal` não se aplica aqui; FTS
-`to_tsvector('portuguese')` para nome na Fatia 1 (princípio 7), com coluna normalizada para
-documento/telefone/handle (autocomplete por prefixo de dígito não é FTS). Quality Gate é
-hard-stop antes de DONE.
+(spec 048); auditoria só em escrita (GET não audita); `Decimal` não se aplica aqui. A Busca
+Global (Fatia 1) é **autocomplete por trecho** (prefixo/substring acento-insensível), não FTS
+por palavra inteira: usa índices de expressão **GIN `pg_trgm`** + `unaccent` para nome/e-mail/
+instagram e dígitos para documento/telefone (§6.5), separada do `POST /contacts/search`. Quality
+Gate é hard-stop antes de DONE.

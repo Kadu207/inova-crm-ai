@@ -15,6 +15,8 @@ import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { UserRole } from '../generated/prisma/client';
 import { ContactsService } from './contacts.service';
 import { CreateContactDto, UpdateContactDto } from './dto/contact.dto';
+import { ContactSearchQueryDto } from './dto/contact-search.dto';
+import { SEARCH_ROUTE_ROLES } from './contact-search-access';
 import { CurrentUser, TenantId } from '../common/decorators/tenant.decorator';
 import { JwtPayload, Roles } from '../common/constants';
 import { resolveActorId } from '../common/audit-fields';
@@ -48,6 +50,20 @@ export class ContactsController {
     @CurrentUser() user: JwtPayload,
   ) {
     return this.contactsService.search(tenantId, body, user);
+  }
+
+  // Spec 076 Fatia 1 — Busca Global. Declarada ANTES de @Get(':id') para não
+  // cair na rota de parâmetro. Gate de papel (SUPER_ADMIN fura o guard; VIEWER
+  // negado); o teto por `context` é aplicado no service (403 genérico).
+  @Get('search')
+  @Roles(...SEARCH_ROUTE_ROLES)
+  @ApiOperation({ summary: 'Busca global de clientes com autocomplete (Spec 076)' })
+  searchGlobal(
+    @TenantId() tenantId: string,
+    @Query() query: ContactSearchQueryDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.contactsService.searchGlobal(tenantId, query, user);
   }
 
   @Get(':id/leads')
