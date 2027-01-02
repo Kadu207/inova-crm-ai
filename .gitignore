@@ -71,3 +71,9 @@ temp/
 
 # Prisma generated client
 backend/src/generated/
+
+# Agent tooling / alternate package managers (espúrios neste workspace npm)
+.agents/
+.codex/
+pnpm-lock.yaml
+pnpm-workspace.yaml
