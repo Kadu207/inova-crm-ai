@@ -21,6 +21,7 @@ import { resolveActorId } from '../common/audit-fields';
 import { ListQueryInput } from '../common/list-query';
 import { AdvancedSearchDto } from '../common/dto/advanced-search.dto';
 import { IdempotencyKey, unwrapIdempotent } from '../idempotency/idempotency-key.decorator';
+import { presentContact } from './contact-presenter';
 import type { Response } from 'express';
 
 @ApiTags('contacts')
@@ -31,14 +32,22 @@ export class ContactsController {
   constructor(private readonly contactsService: ContactsService) {}
 
   @Get()
-  findAll(@TenantId() tenantId: string, @Query() query: ListQueryInput) {
-    return this.contactsService.findAll(tenantId, query);
+  findAll(
+    @TenantId() tenantId: string,
+    @Query() query: ListQueryInput,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.contactsService.findAll(tenantId, query, user);
   }
 
   @Post('search')
   @ApiOperation({ summary: 'Advanced filter search (AND/OR + custom fields)' })
-  search(@TenantId() tenantId: string, @Body() body: AdvancedSearchDto) {
-    return this.contactsService.search(tenantId, body);
+  search(
+    @TenantId() tenantId: string,
+    @Body() body: AdvancedSearchDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.contactsService.search(tenantId, body, user);
   }
 
   @Get(':id/leads')
@@ -57,8 +66,8 @@ export class ContactsController {
   }
 
   @Get(':id')
-  findOne(@TenantId() tenantId: string, @Param('id') id: string) {
-    return this.contactsService.findOne(tenantId, id);
+  findOne(@TenantId() tenantId: string, @Param('id') id: string, @CurrentUser() user: JwtPayload) {
+    return this.contactsService.findOne(tenantId, id, user);
   }
 
   @Post()
@@ -70,13 +79,14 @@ export class ContactsController {
     @IdempotencyKey() idempotencyKey: string | undefined,
     @Res({ passthrough: true }) response: Response,
   ) {
-    return unwrapIdempotent(
+    const created = unwrapIdempotent(
       response,
       await this.contactsService.createIdempotent(tenantId, dto, resolveActorId(user?.sub), {
         actorId: resolveActorId(user?.sub),
         idempotencyKey,
       }),
     );
+    return presentContact(created, user);
   }
 
   @Patch(':id')
@@ -87,7 +97,7 @@ export class ContactsController {
     @CurrentUser() user: JwtPayload | undefined,
     @Body() dto: UpdateContactDto,
   ) {
-    return this.contactsService.update(tenantId, id, dto, resolveActorId(user?.sub));
+    return this.contactsService.update(tenantId, id, dto, resolveActorId(user?.sub), user);
   }
 
   @Delete(':id')

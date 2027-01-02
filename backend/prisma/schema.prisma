@@ -569,6 +569,16 @@ model Contact {
   tenantId           String    @map("tenant_id")
   companyId          String?   @map("company_id")
   name               String
+  /// Spec 076 Fatia 0 — cadastro de cliente PF/PJ (identidade unificada).
+  personType         ClientType? @map("person_type")
+  /// CPF (PF) ou CNPJ (PJ), validado no backend e guardado formatado.
+  document           String?
+  /// Handle do Instagram sem @, minúsculas.
+  instagram          String?
+  /// Telefone secundário, validado e formatado.
+  phoneSecondary     String?   @map("phone_secondary")
+  /// Telefone de WhatsApp real (celular DDD+9); distinto de whatsappExternalId (jid técnico).
+  whatsapp           String?
   email              String?
   phone              String?
   /// WhatsApp identity: Evolution jid/wa_id or future Meta BSUID
