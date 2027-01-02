@@ -2,18 +2,12 @@ import { UserRole } from '../generated/prisma/client';
 import { presentContact } from './contact-presenter';
 
 /**
- * Spec 076 Fatia 0 — máscara de documento na ficha por papel (§5 itens 6–7).
- * Mais restritiva que a 072: SALES vê mascarado no contato.
+ * Spec 076 Fatia 0 — máscara de documento na ficha por papel (§5 itens 7–8).
+ * Mais restritiva que a 072: SALES vê o documento mascarado no contato. Decisão
+ * final de Carlos: `whatsapp` e os demais campos novos permanecem VISÍVEIS.
  */
 
-const contact = {
-  id: 'c1',
-  name: 'Fulano',
-  document: '529.982.247-25',
-  instagram: 'tiinova',
-  whatsapp: '(31) 99999-8888',
-  phoneSecondary: '(31) 3333-4444',
-};
+const contact = { id: 'c1', name: 'Fulano', document: '529.982.247-25', instagram: 'tiinova' };
 
 const director = { sub: 'a', role: UserRole.ADMIN };
 const manager = { sub: 'm', role: UserRole.MANAGER };
@@ -56,39 +50,12 @@ describe('Spec 076 — presentContact (máscara de documento)', () => {
     expect(full.name).toBe('Fulano');
     expect(full.instagram).toBe('tiinova');
   });
-});
 
-describe('Spec 076 — presentContact (máscara de WhatsApp, decisão de Carlos)', () => {
-  it('ficha: SUPER_ADMIN/ADMIN/MANAGER veem o WhatsApp completo', () => {
-    for (const actor of [superAdmin, director, manager]) {
-      expect(presentContact(contact, actor).whatsapp).toBe('(31) 99999-8888');
+  it('whatsapp NÃO é mascarado (decisão final): visível p/ SALES/VIEWER na ficha e em lista/busca', () => {
+    const c = { id: 'c4', name: 'Z', document: '529.982.247-25', whatsapp: '(31) 99999-8888' };
+    for (const actor of [sales, viewer]) {
+      expect(presentContact(c, actor).whatsapp).toBe('(31) 99999-8888');
+      expect(presentContact(c, actor, { list: true }).whatsapp).toBe('(31) 99999-8888');
     }
-  });
-
-  it('ficha: SALES, SUPPORT e VIEWER veem o WhatsApp mascarado', () => {
-    for (const actor of [sales, support, viewer]) {
-      const out = presentContact(contact, actor);
-      expect(out.whatsapp).toBe('(31) 9****-**88');
-      expect(out.whatsapp).not.toContain('9999');
-    }
-  });
-
-  it('listagem/busca mascaram o WhatsApp para TODOS (inclusive ADMIN)', () => {
-    for (const actor of [superAdmin, director, manager, sales, viewer]) {
-      expect(presentContact(contact, actor, { list: true }).whatsapp).toBe('(31) 9****-**88');
-    }
-  });
-
-  it('sem ator, mascara o WhatsApp (fail-safe)', () => {
-    expect(presentContact(contact, null).whatsapp).toBe('(31) 9****-**88');
-    expect(presentContact(contact, undefined).whatsapp).toBe('(31) 9****-**88');
-  });
-
-  it('WhatsApp nulo permanece nulo; phoneSecondary e instagram seguem visíveis', () => {
-    const out = presentContact({ id: 'c3', name: 'Y', document: null, whatsapp: null }, viewer);
-    expect(out.whatsapp).toBeNull();
-    const masked = presentContact(contact, sales);
-    expect(masked.phoneSecondary).toBe('(31) 3333-4444');
-    expect(masked.instagram).toBe('tiinova');
   });
 });

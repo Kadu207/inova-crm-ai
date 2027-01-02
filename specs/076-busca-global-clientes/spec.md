@@ -121,25 +121,25 @@ futura após limpeza.
 > (e SUPER_ADMIN, que é plataforma e já está acima de ADMIN) veem o `document` **completo**
 > na ficha. **SALES** passa a ver **mascarado** também. **Confirmado.**
 
-- `document` **e** `whatsapp` (telefone de WhatsApp real) **completos** só na **ficha**
-  (`GET /contacts/:id`) e só para **SUPER_ADMIN / ADMIN / MANAGER**. Para **SALES, SUPPORT,
-  VIEWER** (e público) a ficha devolve os dois **mascarados** (`maskDocument` / `maskPhone`).
-  Listagem (`GET /contacts`), a busca avançada (`POST /contacts/search`) e a Busca Global
-  (Fatia 1) **sempre** mascaram ambos, para qualquer papel.
-- Implementado pelo **presenter** (`contact-presenter.ts`) com o predicado
+- `document` **completo** só na **ficha** (`GET /contacts/:id`) e só para **SUPER_ADMIN /
+  ADMIN / MANAGER**. Para **SALES, SUPPORT, VIEWER** (e público) a ficha devolve `document`
+  **mascarado** (`maskDocument`). Listagem (`GET /contacts`), a busca avançada
+  (`POST /contacts/search`) e a Busca Global (Fatia 1) **sempre** mascaram o documento, para
+  qualquer papel.
+- Implementado por um **presenter novo** (`contact-presenter.ts`) com um predicado novo
   `canSeeFullClientDocument` (SUPER_ADMIN/ADMIN/MANAGER) em `common/document-access.ts` —
-  **distinto** de `isCommercial` (que inclui SALES e continua servindo a proposta/OS). O mesmo
-  predicado governa `document` e `whatsapp` num **único caminho** (sem rota nova).
+  **distinto** de `isCommercial` (que inclui SALES e continua servindo a proposta/OS).
 - **Não altera a Spec 072.** No detalhe da proposta/OS, SALES continua vendo o documento do
   cliente completo (regra vigente daquele snapshot). A ficha do contato é uma **superfície
   nova** para um **campo novo** (`Contact.document`), então **não há mudança de comportamento
   existente** — a regra mais restritiva nasce só para o campo novo. Este contraste
   (contato mais restritivo que proposta) fica **documentado no PR**, conforme pedido de Carlos.
-- **Decisão Carlos (revisão do PR #106, 2027-01-01):** **mascarar também o `whatsapp`**
-  (celular real), espelhando exatamente a regra do `document` (mesmo predicado, mesmos papéis,
-  sempre mascarado em lista/busca, fail-safe sem ator). `phoneSecondary` e `instagram`
-  **seguem visíveis** (decisão dele: por ora só o WhatsApp). Helper novo `maskPhone`
-  (`common/client-data.ts`, com teste) mantém DDD e os 2 últimos dígitos (ex. `(31) 9****-**88`).
+- **Decisão final de Carlos (revisão do PR #106, 2027-01-01):** **só o `document` é
+  mascarado.** Os demais campos novos — `whatsapp` (telefone de WhatsApp real),
+  `phoneSecondary` e `instagram` — **permanecem visíveis** para todos os papéis, na ficha e em
+  lista/busca (já aparecem nas telas de contato hoje). Chegou-se a cogitar mascarar o `whatsapp`
+  espelhando o `document`, mas a decisão final é **mantê-lo visível** (nenhum helper de máscara
+  de telefone é usado na Fatia 0).
 
 ### 4.5 Migration (aditiva, RLS preservada)
 
@@ -177,11 +177,11 @@ Padrão idêntico ao da Spec 072 (provado em prod):
 6. **Troca de tipo no PATCH:** mudar `personType` (PF→PJ) **sem reenviar** `document`, com o
    documento atual incompatível com o novo tipo → **400**; reenviar o documento certo ou
    limpá-lo (`null`) é aceito; troca compatível preserva o documento.
-7. Ficha (`GET /contacts/:id`): SUPER_ADMIN/ADMIN/MANAGER veem `document` **e** `whatsapp`
-   completos; **SALES**, SUPPORT e VIEWER veem **ambos mascarados** (decisão de Carlos, mais
-   restritiva que a 072). `phoneSecondary`/`instagram` seguem visíveis.
-8. Listagem (`GET /contacts`) e busca avançada (`POST /contacts/search`) devolvem `document`
-   **e** `whatsapp` mascarados para **todos** os papéis; `maskPhone` mantém DDD + 2 últimos.
+7. Ficha (`GET /contacts/:id`): SUPER_ADMIN/ADMIN/MANAGER veem documento completo; **SALES**,
+   SUPPORT e VIEWER veem **mascarado** (decisão de Carlos, mais restritiva que a 072). `whatsapp`,
+   `phoneSecondary` e `instagram` **permanecem visíveis** para todos os papéis (decisão final).
+8. Listagem (`GET /contacts`) e busca avançada (`POST /contacts/search`) devolvem **o documento**
+   mascarado para **todos** os papéis; `whatsapp`/`phoneSecondary`/`instagram` seguem visíveis.
 9. Migration aplica de forma idempotente; **teste cross-tenant** prova que tenant A não lê/grava
    os campos novos de tenant B (RLS), rodável com Postgres real (`RUN_RLS_INTEGRATION=1`).
 10. Build, typecheck, lint/format e `npm run gate` verdes; suíte de `contacts` verde; vermelhos

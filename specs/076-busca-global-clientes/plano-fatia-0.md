@@ -35,9 +35,10 @@ OK de Carlos + Ipê ao [`spec.md`](./spec.md) e ao [`modelo-de-dados.md`](./mode
 
 6. **Máscara na ficha por papel.**
    Presenter novo `contact-presenter.ts` + predicado `canSeeFullClientDocument`
-   (SUPER_ADMIN/ADMIN/MANAGER) em `common/document-access.ts`. `findOne` mascara `document`
-   **e `whatsapp`** para **SALES/SUPPORT/VIEWER**; completos só SUPER_ADMIN/ADMIN/MANAGER.
-   `findAll` e `POST /contacts/search` **sempre** mascaram. Usar `maskDocument`/`maskPhone`.
+   (SUPER_ADMIN/ADMIN/MANAGER) em `common/document-access.ts`. `findOne` mascara **só o
+   `document`** para **SALES/SUPPORT/VIEWER**; completo só SUPER_ADMIN/ADMIN/MANAGER. `findAll`
+   e `POST /contacts/search` **sempre** mascaram o documento. Usar `maskDocument`.
+   `whatsapp`/`phoneSecondary`/`instagram` **permanecem visíveis** (decisão final de Carlos).
    Passar o `@CurrentUser()` (Actor) do controller ao service, como a 072 faz. **Não** alterar
    `isCommercial`/presenter da proposta. Teste do presenter cobrindo §5 itens 7–8.
 
