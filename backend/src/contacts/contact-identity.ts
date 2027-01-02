@@ -34,6 +34,16 @@ function cleanText(value: string | null | undefined): string | null | undefined 
   return trimmed ? trimmed : null;
 }
 
+/**
+ * Um CPF nunca tem letras (só o CNPJ alfanumérico tem). `isValidCpf` ignora
+ * não-dígitos e `formatDocument` preserva alfanuméricos, então sem esta guarda
+ * um 'X52998224725' passaria como CPF e seria gravado inválido. Pontuação do
+ * CPF (`.`/`-`) continua ok; o CNPJ alfanumérico é tratado no caminho de PJ.
+ */
+function hasLetters(value: string): boolean {
+  return /[A-Za-z]/.test(value);
+}
+
 /** Handle do Instagram: remove `@` inicial, minúsculas, trim. Vazio → null. */
 export function normalizeInstagram(value: string | null | undefined): string | null | undefined {
   if (value === undefined) return undefined;
@@ -74,7 +84,7 @@ export function normalizeContactIdentity(
     if (document === null) {
       normalized.document = null;
     } else if (type === ClientType.PF) {
-      if (!isValidCpf(document)) {
+      if (hasLetters(document) || !isValidCpf(document)) {
         throw new BadRequestException('Informe um CPF válido para cliente PF.');
       }
       normalized.document = formatDocument(document);
@@ -83,7 +93,11 @@ export function normalizeContactIdentity(
         throw new BadRequestException('Informe um CNPJ válido para cliente PJ.');
       }
       normalized.document = formatDocument(document);
-    } else if (isValidCpf(document) || isValidCnpj(document)) {
+    } else if (isValidCnpj(document)) {
+      // Sem tipo: o CNPJ (numérico ou alfanumérico) é checado primeiro.
+      normalized.document = formatDocument(document);
+    } else if (!hasLetters(document) && isValidCpf(document)) {
+      // CPF só é aceito sem letras (letra aqui = pseudo-CPF, não CPF real).
       normalized.document = formatDocument(document);
     } else {
       throw new BadRequestException('Informe um CPF ou CNPJ válido.');

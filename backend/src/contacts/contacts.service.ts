@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { Contact, Prisma, UserRole } from '../generated/prisma/client';
 import { actorCreateFields, actorUpdateFields, detailAuditInclude } from '../common/audit-fields';
 import { listResult, ListQueryInput, ListResult, parseListQuery } from '../common/list-query';
@@ -200,8 +200,17 @@ export class ContactsService {
       { personType, document, instagram, phoneSecondary, whatsapp },
       { personType: current.personType, document: current.document },
     );
+    // Optimistic concurrency (Spec 076, CodeRabbit #106 item 2): a identidade foi
+    // validada contra o estado lido (current). Condicionar a escrita a esse mesmo
+    // estado (personType/document, inclusive null) impede que dois PATCHes
+    // concorrentes gravem uma combinação PF+CNPJ que a criação recusaria.
     const result = await this.prisma.contact.updateMany({
-      where: { id, tenantId },
+      where: {
+        id,
+        tenantId,
+        personType: current.personType,
+        document: current.document,
+      },
       data: {
         ...rest,
         ...identity,
@@ -209,7 +218,19 @@ export class ContactsService {
         ...actorUpdateFields(actorUserId),
       },
     });
-    if (result.count === 0) throw new NotFoundException(`Contact ${id} not found`);
+    if (result.count === 0) {
+      // 0 linhas: ou o contato sumiu (404) ou mudou entre leitura e escrita (409).
+      const stillExists = await this.prisma.contact.findFirst({
+        where: { id, tenantId, ...notDeleted },
+        select: { id: true },
+      });
+      if (stillExists) {
+        throw new ConflictException(
+          'O cadastro do cliente mudou durante a edição (tipo/documento). Recarregue e tente novamente.',
+        );
+      }
+      throw new NotFoundException(`Contact ${id} not found`);
+    }
     return presentContact(await this.getOrThrow(tenantId, id), actor);
   }
 

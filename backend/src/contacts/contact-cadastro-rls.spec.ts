@@ -128,6 +128,26 @@ isolationDescribe('RLS isolation cadastro contacts (integration)', () => {
     expect(seenAsB[0]?.document).toBe('529.982.247-25');
     expect(seenAsB[0]?.instagram).toBe('clienteb');
 
+    // Controle POSITIVO de escrita: no contexto do próprio tenant B, o UPDATE dos
+    // campos novos atinge a própria linha (count === 1) — complementa o count === 0
+    // do update cruzado acima — e o valor é confirmado na leitura seguinte.
+    const ownUpdate = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.tenant_id', ${tenantB.id}, true)`;
+      return tx.contact.updateMany({
+        where: { id: contact.id },
+        data: { document: '390.533.447-05', instagram: 'clienteb-atualizado' },
+      });
+    });
+    expect(ownUpdate.count).toBe(1);
+
+    const afterOwnUpdate = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.tenant_id', ${tenantB.id}, true)`;
+      return tx.$queryRaw<{ document: string | null; instagram: string | null }[]>`
+        SELECT document, instagram FROM contacts WHERE id = ${contact.id}`;
+    });
+    expect(afterOwnUpdate[0]?.document).toBe('390.533.447-05');
+    expect(afterOwnUpdate[0]?.instagram).toBe('clienteb-atualizado');
+
     await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.tenant_id', ${tenantB.id}, true)`;
       await tx.contact.deleteMany({ where: { tenantId: tenantB.id } });

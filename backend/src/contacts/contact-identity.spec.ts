@@ -67,6 +67,32 @@ describe('Spec 076 — normalizeContactIdentity', () => {
     expect(() => normalizeContactIdentity({ document: '123' })).toThrow(BadRequestException);
   });
 
+  // CodeRabbit #106 item 1: letra num "CPF" não pode escorregar. isValidCpf
+  // ignora não-dígitos e formatDocument preserva alfanumérico (por causa do CNPJ
+  // alfanumérico), então 'X52998224725' seria gravado como CPF inválido sob PF.
+  it('PF com documento contendo letra é 400 (não grava CPF alfanumérico inválido)', () => {
+    expect(() =>
+      normalizeContactIdentity({ personType: ClientType.PF, document: 'X52998224725' }),
+    ).toThrow(BadRequestException);
+    // CPF numérico e pontuado seguem válidos.
+    expect(
+      normalizeContactIdentity({ personType: ClientType.PF, document: '52998224725' }).document,
+    ).toBe('529.982.247-25');
+    expect(
+      normalizeContactIdentity({ personType: ClientType.PF, document: '529.982.247-25' }).document,
+    ).toBe('529.982.247-25');
+  });
+
+  it('sem personType, documento com letra "parecendo CPF" é 400; CNPJ alfanumérico segue ok', () => {
+    expect(() => normalizeContactIdentity({ document: 'X52998224725' })).toThrow(
+      BadRequestException,
+    );
+    // CNPJ alfanumérico (14 chars) continua aceito no caminho sem tipo.
+    expect(normalizeContactIdentity({ document: '12.ABC.345/01DE-35' }).document).toBe(
+      '12.ABC.345/01DE-35',
+    );
+  });
+
   it('no PATCH, o tipo atual (current.personType) decide a validação quando só o documento vem', () => {
     // muda nada de tipo, manda CNPJ, tipo atual é PJ → ok
     expect(
